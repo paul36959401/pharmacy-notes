@@ -65,7 +65,7 @@ const noteSearchNavigation = (() => {
             let count = 0;
             for (const content of item.querySelectorAll('.note-title-display,.note-text')) {
                 content.normalize();
-                const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {acceptNode:node => node.parentElement.closest('script,style,button,textarea') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+                const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {acceptNode:node => node.parentElement.closest('script,style,button,textarea,[data-note-math]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
                 const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
                 for (const text of nodes) {
                     if (count >= 150) break;

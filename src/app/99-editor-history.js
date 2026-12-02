@@ -177,6 +177,8 @@ const noteEditorHistory = (() => {
         }
         refresh();
     }
-    return {start, undo, redo, checkpoint, state: () => history && {steps: history.states.length, index: history.index, dirty}};
+    // Close the current step now (used by actions that should be one undo step, such as inserting a formula).
+    function step() {if (!history) return; const records = observer?.takeRecords(); if (records?.length) onMutation(records); checkpoint();}
+    return {start, undo, redo, checkpoint, step, state: () => history && {steps: history.states.length, index: history.index, dirty}};
 })();
 noteEditorHistory.start();

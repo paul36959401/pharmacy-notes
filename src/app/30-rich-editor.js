@@ -26,6 +26,7 @@
         editingNoteId = note.id;
         document.getElementById('note-title-input').value = note.title || '';
         document.getElementById('modal-text').innerHTML = sanitizeNoteHtml(note.text); 
+        noteMath.convertDelimiters(document.getElementById('modal-text'));   // 舊筆記裡的 $$…$$ 變成公式
         currentPastedImages = collectLegacyGalleryImages(note);
         currentGalleryImageEdits = { ...(note.galleryImageEdits || {}) };
         // 編輯視窗雖然不顯示分類欄，但仍保留原本分類，
@@ -2069,7 +2070,14 @@
             e.preventDefault();
 
             const html = clipboardData.getData('text/html');
-            if (html) {
+            // 公式（Claude、網頁上的 KaTeX／MathML，或 $$…$$）貼上後保留成可排版的公式。
+            const mathHtml = html ? noteMath.preparePaste(html) : null;
+            const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
+            if (mathHtml) {
+                document.execCommand('insertHTML', false, noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found));
+            } else if (mathText) {
+                document.execCommand('insertHTML', false, noteMath.finishPaste(noteClipboardContent.text(mathText.text), mathText.found));
+            } else if (html) {
                 document.execCommand(
                     'insertHTML',
                     false,

@@ -34,6 +34,7 @@ const noteSafeContent = (() => {
     const discard = new Set('script style iframe object embed link meta base template svg math form input button select textarea audio video source canvas'.split(' '));
     const attributes = new Set('class title dir lang align color face size width height colspan rowspan span start reversed type scope valign border cellpadding cellspacing alt loading decoding role aria-label'.split(' '));
     const dataAttributes = new Set('data-inline-image data-note-image-edit data-note-table data-note-link data-note-arrow-list data-note-arrow-item data-arrow-note data-arrow-list data-arrow-item'.split(' '));
+    const mathModes = new Set(['inline', 'block']);   // 公式：<span data-note-math> 裡面放 LaTeX 原始碼（純文字）
     const styles = new Set('color background-color font font-family font-size font-weight font-style text-decoration text-decoration-line text-decoration-color text-align text-indent line-height letter-spacing word-spacing white-space overflow-wrap word-break vertical-align width height min-width min-height max-width max-height margin margin-top margin-right margin-bottom margin-left padding padding-top padding-right padding-bottom padding-left border border-top border-right border-bottom border-left border-width border-style border-color border-collapse border-spacing border-radius table-layout list-style-type list-style-position display float clear object-fit'.split(' '));
     const cache = new Map();let cacheSize=0;
     function url(value, image = false) {
@@ -70,12 +71,15 @@ const noteSafeContent = (() => {
                 } else if (name === 'href' && tag === 'a' || name === 'src' && tag === 'img') {
                     const safe = url(attribute.value, tag === 'img');
                     if (safe) element.setAttribute(name, safe); else element.removeAttribute(name);
-                } else if (name === 'contenteditable' && attribute.value === 'false' && (element.hasAttribute('data-inline-image') || element.hasAttribute('data-note-table'))) {
+                } else if (name === 'contenteditable' && attribute.value === 'false' && (element.hasAttribute('data-inline-image') || element.hasAttribute('data-note-table') || element.hasAttribute('data-note-math'))) {
                     // Atomic editor blocks retain their browser selection behavior.
+                } else if (name === 'data-note-math' && tag === 'span' && mathModes.has(attribute.value)) {
+                    // A formula keeps only its LaTeX source as text (rendered separately, never saved).
                 } else if (!(attributes.has(name) || dataAttributes.has(name))) {
                     element.removeAttribute(attribute.name);
                 }
             }
+            if (element.hasAttribute('data-note-math') && element.children.length) element.textContent = element.textContent;   // formulas hold plain text only
             if (tag === 'a') {
                 element.setAttribute('rel', 'noopener noreferrer');
                 if (/^https?:/i.test(element.getAttribute('href')||'')) element.setAttribute('target','_blank');

@@ -5,7 +5,7 @@ const noteClipboardContent=(()=>{
     const inlineTags=new Set('a b strong i em u s strike sub sup font mark code'.split(' '));
     const textStyles='color background-color font-family font-size font-weight font-style font-variant text-decoration text-decoration-line text-decoration-color vertical-align'.split(' ');
     const blockTags=new Set('p div h1 h2 h3 h4 h5 h6 blockquote li td th caption section article header footer'.split(' '));
-    const structures='table,ol,ul,img,pre,hr,[data-note-table],[data-inline-image]';
+    const structures='table,ol,ul,img,pre,hr,[data-note-table],[data-inline-image],[data-note-math]';
     const hiddenSelector='[hidden],[aria-hidden="true"],[data-selection-bookmark],.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker';
     const asciiSpace=/[\t\n\r\f ]+/g;
     function selectedHtml(raw){
@@ -62,8 +62,8 @@ const noteClipboardContent=(()=>{
             const rows=[...tables[0].rows],lines=plain.split('\n');if(lines.at(-1)===''&&lines.length===rows.length+1)lines.pop();const cells=lines.map(line=>line.split('\t'));
             if(rows.length===cells.length&&rows.every((row,i)=>row.cells.length===cells[i].length&&[...row.cells].every(c=>c.colSpan===1&&c.rowSpan===1)))for(let i=0;i<rows.length;i++)for(let j=0;j<rows[i].cells.length;j++){const cell=rows[i].cells[j],exact=selectedTextMarkup(cell,cells[i][j]);if(exact!==null){cell.innerHTML=exact;preformatted.add(cell);}}
         }
-        const keepSpace=node=>{for(let p=node.parentElement;p&&p!==root;p=p.parentElement)if(preformatted.has(p))return true;return false;};
-        const atomic=node=>!!node.closest('img,table,[data-inline-image],[data-note-table]');
+        const keepSpace=node=>{if(node.parentElement?.closest('[data-note-math]'))return true;for(let p=node.parentElement;p&&p!==root;p=p.parentElement)if(preformatted.has(p))return true;return false;};
+        const atomic=node=>!!node.closest('img,table,[data-inline-image],[data-note-table],[data-note-math]');
         for(const node of root.querySelectorAll('*')){
             if(atomic(node))continue;
             for(const key of [...node.style]){if(key==='white-space'&&preformatted.has(node))continue;if(/^(?:margin|padding)(?:-|$)/.test(key)||['width','height','min-width','min-height','max-width','max-height','text-indent','letter-spacing','word-spacing','line-height','white-space','float','clear'].includes(key))node.style.removeProperty(key);}

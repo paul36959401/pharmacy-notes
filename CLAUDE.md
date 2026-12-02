@@ -12,6 +12,9 @@
   redirect URI on the notes site's OAuth client. `node tools/build.mjs` packs it into `assets/shopping-helper.zip`
   (the download on the 購物紀錄 page). Bump `version` in `extension/manifest.json` when it changes, so the page
   tells the owner to update. Test: `node test/shopping-e2e.mjs` (all must PASS; also loads the real extension).
+- Formulas in notes: write LaTeX as `$$…$$` (own line) or `\(…\)` (inline); they are stored as
+  `<span data-note-math="block|inline" contenteditable="false">LaTeX</span>` and drawn by KaTeX (assets/katex, MIT),
+  loaded only when a formula is on screen (src/app/99-math.js). Never write formulas as plain √[…] text.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`

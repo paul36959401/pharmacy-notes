@@ -12,10 +12,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-11-27-pages-v31">
-<link rel="stylesheet" href="css/icons.css?v=2026-11-27-pages-v31">
-<link rel="stylesheet" href="css/site.css?v=2026-11-27-pages-v31">
-<link rel="stylesheet" href="css/theme.css?v=2026-11-27-pages-v31">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03-pages-v32">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-03-pages-v32">
+<link rel="stylesheet" href="css/site.css?v=2026-12-03-pages-v32">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-03-pages-v32">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -112,6 +112,7 @@
             <span><b>Tab／Shift+Tab</b> 增加／減少縮排</span>
             <span>空白箭頭按 <b>Enter</b> 退一層／結束</span>
             <span>箭頭行首按 <b>Backspace</b> 取消箭頭、保留文字</span>
+            <span><b>$$公式$$</b> 打完自動變成公式；<b>雙擊</b>公式可修改</span>
         </div>
 
         <div class="editor-toolbar">
@@ -143,6 +144,8 @@
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openTableCreateModal" title="建立可整塊拖曳、可多格選取的表格"><i class="fas fa-table"></i> 建立表格</button>
 
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openNoteLinkModal" title="連結到網站中的另一則筆記"><i class="fas fa-link"></i> 連結筆記</button>
+
+                <button type="button" id="editor-math" class="editor-math-button" title="插入公式：分數、根號、上下標、化學式…（也可以在筆記裡打 $$公式$$；雙擊公式可修改）"><span class="editor-math-icon" aria-hidden="true">∑</span> 公式</button>
 
                 <div class="toolbar-divider"></div>
 
@@ -254,6 +257,41 @@
     </div>
 </div>
 
+
+<div class="modal-overlay" id="mathModal">
+    <div class="modal-content math-modal-content">
+        <h3 style="color:#6d28d9;"><span aria-hidden="true">∑</span> 公式</h3>
+        <div class="math-help">用 LaTeX 寫法輸入，下面會即時顯示排好的樣子。點下面的按鈕可以快速插入常用寫法。</div>
+        <div class="math-snippets" role="group" aria-label="常用寫法">
+            <button type="button" data-math-snippet="\frac{}{}" title="\frac{分子}{分母}">分數</button>
+            <button type="button" data-math-snippet="\sqrt{}" title="\sqrt{…}">根號</button>
+            <button type="button" data-math-snippet="^{}" title="x^{2}">上標</button>
+            <button type="button" data-math-snippet="_{}" title="C_{s}">下標</button>
+            <button type="button" data-math-snippet="\times " title="\times">×</button>
+            <button type="button" data-math-snippet="\cdot " title="\cdot">·</button>
+            <button type="button" data-math-snippet="\pm " title="\pm">±</button>
+            <button type="button" data-math-snippet="\Delta " title="\Delta">Δ</button>
+            <button type="button" data-math-snippet="\log " title="\log">log</button>
+            <button type="button" data-math-snippet="\ln " title="\ln">ln</button>
+            <button type="button" data-math-snippet="\rightarrow " title="\rightarrow">→</button>
+            <button type="button" data-math-snippet="\rightleftharpoons " title="\rightleftharpoons">⇌</button>
+            <button type="button" data-math-snippet="\le " title="\le">≤</button>
+            <button type="button" data-math-snippet="\ge " title="\ge">≥</button>
+            <button type="button" data-math-snippet="\approx " title="\approx">≈</button>
+            <button type="button" data-math-snippet="\text{}" title="\text{中文或單位}">文字</button>
+            <button type="button" data-math-snippet="\ce{}" title="\ce{H2O}：化學式、反應式">化學式</button>
+        </div>
+        <textarea id="math-input" rows="3" spellcheck="false" autocomplete="off" aria-label="公式（LaTeX）" placeholder="例如：Q = \sqrt{\frac{2AD}{C_s}}"></textarea>
+        <label class="math-mode"><input type="checkbox" id="math-block"> 獨立一行、置中（適合大公式）</label>
+        <div id="math-preview" class="math-preview" aria-live="polite"></div>
+        <div class="math-tip">小技巧：請 Claude 把公式寫成 <code>$$公式$$</code>，貼進筆記就會自動變成漂亮的公式；Ctrl+Enter 直接插入。</div>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel math-delete" id="math-delete" hidden><i class="fas fa-trash"></i> 刪除公式</button>
+            <button type="button" class="btn-cancel" data-on-click="closeMathModal">取消</button>
+            <button type="button" class="btn-save" id="math-insert">插入公式</button>
+        </div>
+    </div>
+</div>
 
 <div class="modal-overlay" id="moveModal">
     <div class="modal-content" style="max-width: 520px;">
@@ -418,9 +456,9 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-11-27-pages-v31"></script>
-<script src="js/auth.js?v=2026-11-27-pages-v31"></script>
-<script src="js/drive-server.js?v=2026-11-27-pages-v31"></script>
-<script src="js/boot.js?v=2026-11-27-pages-v31"></script>
+<script src="js/config.js?v=2026-12-03-pages-v32"></script>
+<script src="js/auth.js?v=2026-12-03-pages-v32"></script>
+<script src="js/drive-server.js?v=2026-12-03-pages-v32"></script>
+<script src="js/boot.js?v=2026-12-03-pages-v32"></script>
 </body>
 </html>

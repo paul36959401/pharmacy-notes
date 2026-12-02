@@ -767,6 +767,101 @@ try {
         check(after.n === before + 1 && after.left > 50 * 60000, 'sign-in renews on a click when under 10 minutes remain: ' + JSON.stringify({before, ...after}));
         await other.context.close();
     }
+    // 公式: KaTeX loads only when a formula exists; formulas render in a shadow root, only LaTeX is saved.
+    {
+        const loadedBefore = await page.evaluate(() => typeof katex !== 'undefined' || !!document.querySelector('script[src*="katex"]'));
+        await page.evaluate(() => {
+            notesData.unshift(
+                {id: 'math-a', title: '公式', text: '<p>EOQ：<span data-note-math="block" contenteditable="false">Q = \\sqrt{\\frac{2AD}{C_s}}</span>溶解 <span data-note-math="inline" contenteditable="false">\\ce{H2O}</span> 完</p>', categoryIds: [], createdAt: '2026-12-01T00:00:00Z'},
+                {id: 'math-b', title: '', text: '<p>寫成文字：$$k = \\frac{0.693}{t_{1/2}}$$ 結束</p>', categoryIds: [], createdAt: '2026-12-01T00:00:01Z'});
+            filterNotes();
+        });
+        const rendered = await page.waitForFunction(() => {
+            const hosts = document.querySelectorAll('.note-item[data-id="math-a"] [data-note-math]');
+            return hosts.length === 2 && hosts[0].shadowRoot?.querySelector('.katex-display .mfrac') && hosts[0].shadowRoot.querySelector('.sqrt') && hosts[1].shadowRoot?.querySelector('.katex') ? true : null;
+        }, null, {timeout: 15000}).then(() => true).catch(() => false);
+        check(!loadedBefore && rendered, 'formula tool loads only when a note has a formula, and fractions / roots / \\ce render: ' + JSON.stringify({loadedBefore, rendered}));
+        const shownB = await page.evaluate(() => {const host = document.querySelector('.note-item[data-id="math-b"] [data-note-math]'); return {host: host?.textContent, stored: notesData.find(n => n.id === 'math-b').text};});
+        check(shownB.host === 'k = \\frac{0.693}{t_{1/2}}' && /\$\$/.test(shownB.stored), '$$…$$ written as text shows as a formula without changing the saved note');
+        const safe = await page.evaluate(() => [
+            sanitizeNoteHtml('<span data-note-math="inline" contenteditable="false"><b onclick="x()">x</b>^2</span>'),
+            sanitizeNoteHtml('<span data-note-math="evil" contenteditable="false">y</span>'),
+            sanitizeNoteHtml('<div data-note-math="block">z</div>')]);
+        check(safe[0] === '<span data-note-math="inline" contenteditable="false">x^2</span>' && !/data-note-math|contenteditable/.test(safe[1]) && !/data-note-math/.test(safe[2]),
+            'the cleaner keeps formulas as plain LaTeX only: ' + JSON.stringify(safe));
+        const lineHeight = await page.evaluate(() => {const host = document.querySelector('.note-item[data-id="math-a"] [data-note-math="block"]'); const r = host.getBoundingClientRect(); return {w: Math.round(r.width), h: Math.round(r.height)};});
+        check(lineHeight.h > 30 && lineHeight.h < 140, 'a block formula takes its own line at a normal height: ' + JSON.stringify(lineHeight));
+        await page.fill('#search-input', 'EOQ'); await page.evaluate(() => filterNotes()); await page.waitForTimeout(500);
+        const searched = await page.evaluate(() => {const item = document.querySelector('.note-item[data-id="math-a"]'); return {mark: !!item?.querySelector('mark, .search-highlight, [class*="highlight"]'), host: !!item?.querySelector('[data-note-math]')?.shadowRoot?.querySelector('.katex')};});
+        await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(300);
+        check(searched.host, 'search highlighting leaves formulas intact: ' + JSON.stringify(searched));
+
+        // Editor: old $$…$$ becomes a formula; paste from Claude (KaTeX HTML) and Markdown; typing; the ∑ dialog; undo.
+        await page.evaluate(() => openEditModal('math-b'));
+        await page.waitForSelector('#noteModal.active #modal-text');
+        await page.waitForTimeout(600);
+        const inEditor = await page.evaluate(() => {const h = document.querySelector('#modal-text [data-note-math]'); return {tex: h?.textContent, mode: h?.getAttribute('data-note-math'), editable: h?.getAttribute('contenteditable'), drawn: !!h?.shadowRoot?.querySelector('.katex')};});
+        check(inEditor.tex === 'k = \\frac{0.693}{t_{1/2}}' && inEditor.mode === 'block' && inEditor.editable === 'false' && inEditor.drawn, 'opening the note turns $$…$$ into a formula in the editor: ' + JSON.stringify(inEditor));
+        await page.evaluate(() => {
+            const editor = document.getElementById('modal-text'), r = document.createRange(); r.selectNodeContents(editor); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r);
+            const html = '<p>從 Claude 複製：</p><span class="katex-display"><span class="katex">' + katex.renderToString('C_{ss} = \\dfrac{F \\times D}{CL \\times \\tau}', {output: 'htmlAndMathml'}).replace(/^<span class="katex">|<\/span>$/g, '') + '</span></span><p>行內 ' + katex.renderToString('t_{1/2}', {output: 'htmlAndMathml'}) + ' 完</p>';
+            const dt = new DataTransfer(); dt.setData('text/html', html); dt.setData('text/plain', 'garbled');
+            editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+        });
+        await page.waitForTimeout(300);
+        const pasted = await page.evaluate(() => [...document.querySelectorAll('#modal-text [data-note-math]')].map(h => h.getAttribute('data-note-math') + ':' + h.textContent));
+        check(pasted.includes('block:C_{ss} = \\dfrac{F \\times D}{CL \\times \\tau}') && pasted.includes('inline:t_{1/2}') && !await page.evaluate(() => !!document.querySelector('#modal-text .katex')), 'pasting a formula copied from Claude keeps it as a real formula: ' + JSON.stringify(pasted));
+        await page.evaluate(() => {
+            const editor = document.getElementById('modal-text'), r = document.createRange(); r.selectNodeContents(editor); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r);
+            const dt = new DataTransfer(); dt.setData('text/plain', '速率 $$v = \\frac{V_{max}[S]}{K_m + [S]}$$ 與 $C_0$，價錢 $5 和 $10');
+            editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+        });
+        await page.waitForTimeout(300);
+        const plain = await page.evaluate(() => ({hosts: [...document.querySelectorAll('#modal-text [data-note-math]')].map(h => h.textContent), text: document.getElementById('modal-text').textContent}));
+        check(plain.hosts.includes('v = \\frac{V_{max}[S]}{K_m + [S]}') && plain.hosts.includes('C_0') && /價錢 \$5 和 \$10/.test(plain.text), 'pasting Markdown with $$…$$ / $…$ makes formulas, money stays text: ' + JSON.stringify(plain.hosts));
+        await page.waitForTimeout(1200);
+        const countBeforeTyping = await page.$$eval('#modal-text [data-note-math]', l => l.length);
+        await page.evaluate(() => {const editor = document.getElementById('modal-text'), r = document.createRange(); r.selectNodeContents(editor); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r);});
+        await page.keyboard.type(' 打字 $$\\frac{1}{2}$$ 後面');
+        await page.waitForTimeout(300);
+        const typed = await page.evaluate(() => ({hosts: [...document.querySelectorAll('#modal-text [data-note-math]')].map(h => h.textContent), tail: document.getElementById('modal-text').textContent.slice(-3)}));
+        await page.waitForTimeout(1200); await page.keyboard.press('Control+z'); await page.waitForTimeout(200); await page.keyboard.press('Control+z'); await page.waitForTimeout(200);
+        typed.undo = await page.evaluate(() => document.getElementById('modal-text').textContent.slice(-20).replace(/^.*?(?=\$\$)/, ''));
+        await page.keyboard.press('Control+y'); await page.waitForTimeout(200); await page.keyboard.press('Control+y'); await page.waitForTimeout(300);
+        typed.redo = await page.evaluate(() => document.getElementById('modal-text').textContent.slice(-3) + [...document.querySelectorAll('#modal-text [data-note-math]')].length);
+        check(typed.redo === ' 後面' + typed.hosts.length && typed.hosts.length === countBeforeTyping + 1 && typed.hosts.includes('\\frac{1}{2}') && typed.tail === ' 後面' && typed.undo === '$$\\frac{1}{2}$$', 'typing $$…$$ turns it into a formula and keeps typing after it: ' + JSON.stringify(typed));
+        await page.waitForTimeout(1200);
+        await page.click('#editor-math');
+        await page.waitForSelector('#mathModal.active');
+        await page.click('.math-snippets button:has-text("分數")');
+        await page.keyboard.type('a');
+        const previewDrawn = await page.waitForFunction(() => document.querySelector('#math-preview .katex .mfrac'), null, {timeout: 5000}).then(() => true).catch(() => false);
+        const inputValue = await page.$eval('#math-input', el => el.value);
+        await page.keyboard.press('Control+Enter');
+        await page.waitForTimeout(300);
+        const dialogHosts = await page.$$eval('#modal-text [data-note-math]', l => l.map(h => h.textContent));
+        check(previewDrawn && inputValue === '\\frac{a}{}' && dialogHosts.includes('\\frac{a}{}') && !await page.$('#mathModal.active'), '∑ 公式 dialog: snippet buttons, live preview, Ctrl+Enter inserts: ' + JSON.stringify({previewDrawn, inputValue}));
+        await page.evaluate(() => {const hosts = document.querySelectorAll('#modal-text [data-note-math]'); hosts[hosts.length - 1].dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true}));});
+        await page.waitForSelector('#mathModal.active');
+        const editing = await page.evaluate(() => ({value: document.getElementById('math-input').value, button: document.getElementById('math-insert').textContent, del: !document.getElementById('math-delete').hidden}));
+        await page.fill('#math-input', '\\frac{a}{b}');
+        await page.click('#math-insert'); await page.waitForTimeout(300);
+        const updated = await page.$$eval('#modal-text [data-note-math]', l => l.map(h => h.textContent));
+        check(editing.value === '\\frac{a}{}' && editing.button === '更新公式' && editing.del && updated.includes('\\frac{a}{b}') && !updated.includes('\\frac{a}{}'), 'double-clicking a formula opens it for changes: ' + JSON.stringify(editing));
+        await page.waitForTimeout(1200);
+        await page.click('#editor-undo'); await page.waitForTimeout(300);
+        const undone = await page.evaluate(() => [...document.querySelectorAll('#modal-text [data-note-math]')].map(h => h.textContent + (h.shadowRoot?.querySelector('.katex') ? '✓' : '✗')));
+        await page.click('#editor-redo'); await page.waitForTimeout(400);
+        const redone = await page.evaluate(() => [...document.querySelectorAll('#modal-text [data-note-math]')].map(h => h.textContent + (h.shadowRoot?.querySelector('.katex') ? '✓' : '✗')));
+        check(undone.includes('\\frac{a}{}✓') && redone.includes('\\frac{a}{b}✓'), 'undo / redo bring formulas back already drawn: ' + JSON.stringify({undone: undone.slice(-1), redone: redone.slice(-1)}));
+        await page.keyboard.press('Escape'); await page.waitForTimeout(800);
+        const saved = await page.evaluate(() => notesData.find(n => n.id === 'math-b').text);
+        check(/<span data-note-math="block" contenteditable="false">k = \\frac\{0\.693\}\{t_\{1\/2\}\}<\/span>/.test(saved) && /C_\{ss\}/.test(saved) && !/katex|<math|class="m/.test(saved) && saved.split('data-note-math').length - 1 === 7,
+            'the saved note holds only the LaTeX of every formula (no drawing code): ' + saved.length + ' chars ' + saved.slice(0, 300));
+        const listDrawn = await page.waitForFunction(() => {const hosts = document.querySelectorAll('.note-item[data-id="math-b"] [data-note-math]'); return hosts.length === 7 && [...hosts].every(h => h.shadowRoot?.querySelector('.katex')) ? true : null;}, null, {timeout: 8000}).then(() => true).catch(() => false);
+        check(listDrawn, 'after closing, the note list shows all formulas drawn');
+        await page.evaluate(() => {notesData = notesData.filter(n => !String(n.id).startsWith('math-')); autoSave(100); filterNotes();});
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);
