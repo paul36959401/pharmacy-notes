@@ -7754,13 +7754,59 @@ const noteSearchNavigation = (() => {
         const start = Math.max(0, first[0]-40), end = Math.min(compact.length, first[1]+90);
         return (start ? '…' : '') + markedText(compact.slice(start,end), term) + (end < compact.length ? '…' : '');
     }
+    // Text that reads as one line, even when part of it is bold / coloured / underlined (「<b>防</b>風」),
+    // so a search word can be found across those formatting changes. Paragraphs, line breaks, tables,
+    // pictures and formulas end a run, so words are never joined across them.
+    const INLINE = new Set('a abbr b big cite code del dfn em font i ins kbd mark q s samp small span strike strong sub sup time u var'.split(' '));
+    const SKIP = 'script,style,button,textarea,template,[data-note-math]';
+    const ATOMIC = '[data-inline-image],[data-note-table],[data-note-math]';
+    function textRuns(root) {
+        const runs = []; let run = [];
+        const flush = () => {if (run.length) runs.push(run); run = [];};
+        const visit = node => {
+            for (let child = node.firstChild; child; child = child.nextSibling) {
+                if (child.nodeType === 3) {if (child.data) run.push(child); continue;}
+                if (child.nodeType !== 1) continue;
+                if (child.matches(SKIP)) {flush(); continue;}
+                const breaks = !INLINE.has(child.localName) || child.matches(ATOMIC);
+                if (breaks) flush();
+                visit(child);
+                if (breaks) flush();
+            }
+        };
+        visit(root); flush();
+        return runs;
+    }
+    // Wrap the found words of one run in <mark>s. A word split over several pieces gets one mark per
+    // piece: the first is the stop for 上一處／下一處／F3 (data-search-hit), the rest follow it (data-search-part).
+    function markRun(run, found, firstGroup) {
+        let base = 0;
+        for (const node of run) {
+            const start = base, end = base + node.data.length; base = end;
+            const pieces = [];
+            found.forEach(([a, b], k) => {
+                const from = Math.max(a, start), to = Math.min(b, end);
+                if (from < to) pieces.push([from - start, to - start, firstGroup + k, a >= start]);
+            });
+            if (!pieces.length) continue;
+            const fragment = document.createDocumentFragment(), data = node.data; let offset = 0;
+            for (const [a, b, group, first] of pieces) {
+                fragment.append(data.slice(offset, a));
+                const mark = document.createElement('mark');
+                if (first) mark.dataset.searchHit = '1'; else mark.dataset.searchPart = '1';
+                mark.dataset.searchGroup = String(group); mark.textContent = data.slice(a, b);
+                fragment.append(mark); offset = b;
+            }
+            fragment.append(data.slice(offset)); node.replaceWith(fragment);
+        }
+    }
     function decorate(root, options = {}) {
         if (!root) return;
         const hit=options.preserveViewport&&!noteBrowse.isFlipping()&&!document.querySelector('.modal-overlay.active')?document.elementFromPoint(innerWidth*.5,innerHeight*.45):null;
         const anchor=hit?.closest('.note-text,.note-images-container,.note-title-display');
         const anchorTop=anchor&&root.contains(anchor)?anchor.getBoundingClientRect().top:null;
         const term = query();
-        root.querySelectorAll('mark[data-search-hit]').forEach(mark => mark.replaceWith(...mark.childNodes));
+        root.querySelectorAll('mark[data-search-hit],mark[data-search-part]').forEach(mark => mark.replaceWith(...mark.childNodes));
         root.querySelectorAll('.note-search-excerpt').forEach(node => node.remove());
         if (!term) { update(); return; }
         for (const item of root.querySelectorAll('.note-item')) {
@@ -7768,19 +7814,16 @@ const noteSearchNavigation = (() => {
             let count = 0;
             for (const content of item.querySelectorAll('.note-title-display,.note-text')) {
                 content.normalize();
-                const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {acceptNode:node => node.parentElement.closest('script,style,button,textarea,[data-note-math]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
-                const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
-                for (const text of nodes) {
+                for (const run of textRuns(content)) {
                     if (count >= 150) break;
-                    const found = ranges(text.data, term, 150-count); if (!found.length) continue;
-                    const fragment = document.createDocumentFragment(); let offset = 0;
-                    for (const [a,b] of found) {
-                        fragment.append(text.data.slice(offset,a)); const mark = document.createElement('mark');
-                        mark.dataset.searchHit = '1'; mark.textContent = text.data.slice(a,b); fragment.append(mark); offset = b; count++;
-                    }
-                    fragment.append(text.data.slice(offset)); text.replaceWith(fragment);
+                    const text = run.length === 1 ? run[0].data : run.map(node => node.data).join('');
+                    const found = ranges(text, term, 150-count); if (!found.length) continue;
+                    markRun(run, found, count); count += found.length;
                 }
             }
+            // The list is sometimes redrawn right after a jump (scrolling, loading more notes): keep the current word lit.
+            if (cursor && term === lastQuery && cursor.id === String(item.dataset.id))
+                item.querySelectorAll('mark[data-search-group="'+cursor.hit+'"]').forEach(mark => mark.classList.add('note-current-search-hit'));
             const ocr = noteImageSearch.text(note), ocrSnippet = excerpt(ocr, term);
             const textSnippet = !count ? excerpt(notePlainText(note.text), term) : '';
             if (ocrSnippet || textSnippet) {
@@ -7834,6 +7877,8 @@ const noteSearchNavigation = (() => {
             cursor = {id:String(list[index].id),hit};
             const target = targets[hit] || item;
             document.querySelectorAll('.note-current-search-hit').forEach(node=>node.classList.remove('note-current-search-hit'));
+            const group = target?.dataset?.searchGroup;
+            if (group != null && item) item.querySelectorAll('mark[data-search-part][data-search-group="'+group+'"]').forEach(part=>part.classList.add('note-current-search-hit'));
             if (target) { target.classList.add('note-current-search-hit'); target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
         } finally { busy = false; update(); }
     }

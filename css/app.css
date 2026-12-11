@@ -3405,7 +3405,8 @@ img.note-image-text-match {
   color: #172119;
   border-radius: 2px;
 }
-#note-list mark[data-search-hit] {
+#note-list mark[data-search-hit],
+#note-list mark[data-search-part] {
   background: transparent;
   color: inherit;
   outline: 1px solid #3b82f6;
@@ -3414,6 +3415,7 @@ img.note-image-text-match {
   box-decoration-break: clone;
 }
 #note-list mark[data-search-hit].note-current-search-hit,
+#note-list mark[data-search-part].note-current-search-hit,
 #note-list .note-current-search-hit {
   outline: 3px solid #1d4ed8;
   outline-offset: 2px;
@@ -3611,6 +3613,7 @@ img.note-image-text-match {
     color: inherit;
   }
   #note-list mark[data-search-hit],
+  #note-list mark[data-search-part],
   #note-list mark[data-search-hit].note-current-search-hit,
   #note-list .note-current-search-hit {
     outline: none;

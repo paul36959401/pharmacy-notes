@@ -862,6 +862,31 @@ try {
         check(listDrawn, 'after closing, the note list shows all formulas drawn');
         await page.evaluate(() => {notesData = notesData.filter(n => !String(n.id).startsWith('math-')); autoSave(100); filterNotes();});
     }
+    // 搜尋跨粗體：「<b>防</b>風」 counts as 防風 and 上一處／下一處／F3 stop there; line breaks and paragraphs never join words.
+    {
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);   // let the previous test's save finish first
+        await page.evaluate(() => {
+            notesData.unshift({id: 'find-a', title: '解表藥', text: '<p>第一行：<b>防</b>風 是一味藥，<span style="color:#dc2626">防</span><u>風</u>也是</p><p>斷行：防<br>風，跨段落：防</p><p>風 不算；<b>荊芥防</b>風 也算</p>', categoryIds: [], createdAt: '2026-12-02T00:00:00Z'});
+            filterNotes();
+        });
+        const before = await page.evaluate(() => document.querySelector('.note-item[data-id="find-a"] .note-text')?.innerHTML);
+        await page.fill('#search-input', '防風'); await page.evaluate(() => filterNotes()); await page.waitForTimeout(600);
+        const marks = await page.evaluate(() => {const item = document.querySelector('.note-item[data-id="find-a"]'); return {hits: item.querySelectorAll('mark[data-search-hit]').length, parts: item.querySelectorAll('mark[data-search-part]').length, excerpt: !!item.querySelector('.note-search-excerpt'), bold: item.querySelector('.note-text b mark[data-search-hit]')?.textContent};});
+        check(marks.hits === 3 && marks.parts === 3 && !marks.excerpt && marks.bold === '防', 'search finds a word that is half bold / coloured (「防」bold +「風」plain), not across line breaks or paragraphs: ' + JSON.stringify(marks));
+        await page.keyboard.press('F3'); await page.waitForTimeout(900);
+        const first = await page.evaluate(() => [...document.querySelectorAll('.note-current-search-hit')].map(m => m.textContent).join('|') + '@' + document.querySelector('.note-current-search-hit')?.closest('.note-item')?.dataset.id);
+        await page.keyboard.press('F3'); await page.waitForTimeout(900);
+        const second = await page.evaluate(() => [...document.querySelectorAll('.note-current-search-hit')].map(m => m.closest('u,span,b')?.localName + ':' + m.textContent).join('|'));
+        await page.keyboard.press('F3'); await page.waitForTimeout(900);
+        const third = await page.evaluate(() => [...document.querySelectorAll('.note-current-search-hit')].map(m => m.textContent).join('|') + ' ' + document.querySelector('[data-search-count]').textContent);
+        await page.keyboard.press('Shift+F3'); await page.waitForTimeout(900);
+        const back = await page.evaluate(() => [...document.querySelectorAll('.note-current-search-hit')].map(m => m.textContent).join('|'));
+        check(first === '防|風@find-a' && second === 'span:防|u:風' && third.startsWith('防|風 ') && /第 3 處/.test(third) && back === '防|風', 'F3 / Shift+F3 jump to each 防風, the whole word lights up: ' + JSON.stringify({first, second, third, back}));
+        await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(400);
+        const after = await page.evaluate(() => document.querySelector('.note-item[data-id="find-a"] .note-text')?.innerHTML);
+        check(after === before, 'clearing the search leaves the note exactly as it was');
+        await page.evaluate(() => {notesData = notesData.filter(n => n.id !== 'find-a'); autoSave(100); filterNotes();});
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);
