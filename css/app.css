@@ -3405,7 +3405,8 @@ img.note-image-text-match {
   color: #172119;
   border-radius: 2px;
 }
-/* 搜尋命中的字平常不加框；按 F3／上一處／下一處跳過去時，只在那個詞上閃一下黃色（約 1.8 秒，畫面捲到之前就開始亮）。 */
+/* 搜尋命中的字平常不加框；按 F3／上一處／下一處跳過去時，那個詞閃一下深藍底白字（約 1.8 秒，畫面捲到之前就開始亮）。
+   用深藍是為了和螢光筆（淺色底）分得出來。 */
 #note-list mark[data-search-hit],
 #note-list mark[data-search-part] {
   background: transparent;
@@ -3426,11 +3427,11 @@ img.note-image-text-match {
   animation: note-search-flash-box 1.8s ease-out 1 both;
 }
 @keyframes note-search-flash {
-  0%, 50% { background-color: #fde047; box-shadow: 0 0 0 3px #fde047; }
+  0%, 50% { background-color: #1e40af; color: #fff; box-shadow: 0 0 0 3px #1e40af; }
   100% { background-color: transparent; box-shadow: 0 0 0 3px transparent; }
 }
 @keyframes note-search-flash-box {
-  0%, 50% { box-shadow: 0 0 0 3px #fde047; }
+  0%, 50% { box-shadow: 0 0 0 3px #1e40af; }
   100% { box-shadow: 0 0 0 3px transparent; }
 }
 .note-search-excerpt {
