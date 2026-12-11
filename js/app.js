@@ -7705,6 +7705,15 @@ const noteImageSearch=(()=>{
 /* Search decorations affect reader DOM only; canonical note HTML is unchanged. */
 const noteSearchNavigation = (() => {
     let initialized = false, cursor = null, lastQuery = '', busy = false, layoutFrame = 0;
+    // The word you jump to flashes once (1.8 s, see css: note-search-flash) and then looks like normal text again.
+    const FLASH_MS = 1800; let flashStart = 0, flashTimer = 0;
+    function flash(nodes) {
+        clearTimeout(flashTimer);
+        document.querySelectorAll('.note-current-search-hit').forEach(node => {node.classList.remove('note-current-search-hit'); node.style.animationDelay = '';});
+        flashStart = performance.now();
+        nodes.forEach(node => node.classList.add('note-current-search-hit'));
+        flashTimer = setTimeout(() => {flashStart = 0; document.querySelectorAll('.note-current-search-hit').forEach(node => {node.classList.remove('note-current-search-hit'); node.style.animationDelay = '';});}, FLASH_MS + 100);
+    }
     function layoutDock() {
         cancelAnimationFrame(layoutFrame);
         layoutFrame=requestAnimationFrame(()=>{
@@ -7821,9 +7830,10 @@ const noteSearchNavigation = (() => {
                     markRun(run, found, count); count += found.length;
                 }
             }
-            // The list is sometimes redrawn right after a jump (scrolling, loading more notes): keep the current word lit.
-            if (cursor && term === lastQuery && cursor.id === String(item.dataset.id))
-                item.querySelectorAll('mark[data-search-group="'+cursor.hit+'"]').forEach(mark => mark.classList.add('note-current-search-hit'));
+            // The list is sometimes redrawn right after a jump (scrolling, loading more notes): let the flash finish.
+            const elapsed = flashStart ? performance.now() - flashStart : Infinity;
+            if (elapsed < FLASH_MS && cursor && term === lastQuery && cursor.id === String(item.dataset.id))
+                item.querySelectorAll('mark[data-search-group="'+cursor.hit+'"]').forEach(mark => {mark.style.animationDelay = -Math.round(elapsed) + 'ms'; mark.classList.add('note-current-search-hit');});
             const ocr = noteImageSearch.text(note), ocrSnippet = excerpt(ocr, term);
             const textSnippet = !count ? excerpt(notePlainText(note.text), term) : '';
             if (ocrSnippet || textSnippet) {
@@ -7876,10 +7886,9 @@ const noteSearchNavigation = (() => {
             if (hit < 0) hit = Math.max(0, targets.length-1);
             cursor = {id:String(list[index].id),hit};
             const target = targets[hit] || item;
-            document.querySelectorAll('.note-current-search-hit').forEach(node=>node.classList.remove('note-current-search-hit'));
             const group = target?.dataset?.searchGroup;
-            if (group != null && item) item.querySelectorAll('mark[data-search-part][data-search-group="'+group+'"]').forEach(part=>part.classList.add('note-current-search-hit'));
-            if (target) { target.classList.add('note-current-search-hit'); target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
+            if (target) flash(group != null && item ? [...item.querySelectorAll('mark[data-search-group="'+group+'"]')] : [target]);
+            if (target) { target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
         } finally { busy = false; update(); }
     }
     function clear() { document.getElementById('search-input').value='';cursor=null;filterNotes();document.getElementById('search-input').focus(); }

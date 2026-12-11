@@ -882,6 +882,10 @@ try {
         await page.keyboard.press('Shift+F3'); await page.waitForTimeout(900);
         const back = await page.evaluate(() => [...document.querySelectorAll('.note-current-search-hit')].map(m => m.textContent).join('|'));
         check(first === '防|風@find-a' && second === 'span:防|u:風' && third.startsWith('防|風 ') && /第 3 處/.test(third) && back === '防|風', 'F3 / Shift+F3 jump to each 防風, the whole word lights up: ' + JSON.stringify({first, second, third, back}));
+        const flashing = await page.evaluate(() => {const m = document.querySelector('.note-current-search-hit'); return m ? getComputedStyle(m).animationName : '';});
+        await page.waitForTimeout(2200);
+        const settled = await page.evaluate(() => {const m = document.querySelector('.note-item[data-id="find-a"] mark[data-search-hit]'), s = getComputedStyle(m); return {lit: document.querySelectorAll('.note-current-search-hit').length, outline: s.outlineStyle, background: s.backgroundColor, shadow: s.boxShadow};});
+        check(flashing === 'note-search-flash' && settled.lit === 0 && settled.outline === 'none' && settled.background === 'rgba(0, 0, 0, 0)' && settled.shadow === 'none', 'the word flashes once when you jump, then no box stays: ' + JSON.stringify({flashing, settled}));
         await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(400);
         const after = await page.evaluate(() => document.querySelector('.note-item[data-id="find-a"] .note-text')?.innerHTML);
         check(after === before, 'clearing the search leaves the note exactly as it was');
