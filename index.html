@@ -12,10 +12,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-13-pages-v40">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-13-pages-v40">
-<link rel="stylesheet" href="css/site.css?v=2026-12-13-pages-v40">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-13-pages-v40">
+<link rel="stylesheet" href="css/app.css?v=2026-12-13-pages-v41">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-13-pages-v41">
+<link rel="stylesheet" href="css/site.css?v=2026-12-13-pages-v41">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-13-pages-v41">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -366,6 +366,8 @@
         <div class="category-overview-top-actions">
             <button type="button" class="btn-image-import" data-on-click="clearCategoryFilter closeCategoryOverviewModal"><i class="fas fa-layer-group"></i> 顯示全部筆記</button>
         </div>
+        <div class="category-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="category-overview-search" type="search" placeholder="搜尋分類（名稱或標籤文字）" aria-label="搜尋分類" autocomplete="off" data-category-search="overview"></div>
+        <p id="category-overview-search-empty" class="category-search-empty" hidden>找不到「<b></b>」的分類。可以在下方建立。</p>
         <div id="category-overview-grid" class="category-overview-grid"></div>
         <div class="category-manager">
             <div class="category-manager-label">建立／修改分類</div>
@@ -385,6 +387,8 @@
     <div class="modal-content" style="max-width:700px;">
         <h3 style="color:#7c3aed;"><i class="fas fa-tag"></i> 設定這則筆記的分類</h3>
 
+        <div class="category-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="category-assign-search" type="search" placeholder="搜尋分類（名稱或標籤文字）；只剩一個時按 Enter 勾選" aria-label="搜尋分類" autocomplete="off" data-category-search="assign"></div>
+        <p id="category-assign-search-empty" class="category-search-empty" hidden>找不到「<b></b>」的分類。<button type="button" id="category-assign-search-create">用這個名字建立新分類</button></p>
         <div id="category-assign-list" class="category-assign-list"></div>
 
         <div class="category-quick-create category-assign-quick-create">
@@ -465,9 +469,9 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-13-pages-v40"></script>
-<script src="js/auth.js?v=2026-12-13-pages-v40"></script>
-<script src="js/drive-server.js?v=2026-12-13-pages-v40"></script>
-<script src="js/boot.js?v=2026-12-13-pages-v40"></script>
+<script src="js/config.js?v=2026-12-13-pages-v41"></script>
+<script src="js/auth.js?v=2026-12-13-pages-v41"></script>
+<script src="js/drive-server.js?v=2026-12-13-pages-v41"></script>
+<script src="js/boot.js?v=2026-12-13-pages-v41"></script>
 </body>
 </html>

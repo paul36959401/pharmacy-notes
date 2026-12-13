@@ -79,7 +79,7 @@
     }
 
     window.noteDriveStart = async function () {
-        for (const initialize of [initializeNoteToolbar, initializeEditorColorMemory, initializeEditorColorShortcuts, initializeDismissibleNotePanels, initializePreviewMode, setupUpperSideMouseAddShortcut, setupLowerSideMouseBackShortcut, setupNoteListInteractions, setupImageImport, setupInlineImageEditor, setupNoteTableEditor, setupPreviewSorting]) {
+        for (const initialize of [setupCategorySearch, initializeNoteToolbar, initializeEditorColorMemory, initializeEditorColorShortcuts, initializeDismissibleNotePanels, initializePreviewMode, setupUpperSideMouseAddShortcut, setupLowerSideMouseBackShortcut, setupNoteListInteractions, setupImageImport, setupInlineImageEditor, setupNoteTableEditor, setupPreviewSorting]) {
             try { initialize(); } catch (error) { console.error('編輯功能初始化未完成：', error.name); }
         }
         noteBrowse.initialize();
@@ -698,8 +698,55 @@
     }
 
     function openCategoryOverviewModal() {
+        const search = document.getElementById('category-overview-search');
+        if (search) search.value = '';
         renderCategoryOverview();
         document.getElementById('categoryOverviewModal').classList.add('active');
+        // Type to search right away with a mouse; on a phone, no keyboard pops up by itself.
+        if (search && matchMedia('(pointer: fine)').matches) requestAnimationFrame(() => search.focus({preventScroll: true}));
+    }
+
+    /* 分類視窗的搜尋：分類總覽（上面工具列）和筆記的「設定分類」都有；比對名稱和標籤文字，
+       全形／半形、大小寫都一樣。重新畫清單後會再套用一次。 */
+    function applyCategorySearch(kind) {
+        const input = document.getElementById(kind === 'assign' ? 'category-assign-search' : 'category-overview-search');
+        if (!input) return [];
+        const query = normalizeSearchText(input.value);
+        const roots = kind === 'assign' ? ['category-assign-list'] : ['category-overview-grid', 'category-manager-list'];
+        const shown = [];
+        for (const id of roots) {
+            document.getElementById(id)?.querySelectorAll('[data-category-id]').forEach(element => {
+                const category = getCategoryById(element.dataset.categoryId);
+                const hit = !query || !category || element.classList.contains('editing') || normalizeSearchText(category.name + ' ' + (category.abbr || '')).includes(query);
+                element.hidden = !hit;
+                if (hit && category && id !== 'category-manager-list') shown.push(category.id);
+            });
+        }
+        const empty = document.getElementById(kind === 'assign' ? 'category-assign-search-empty' : 'category-overview-search-empty');
+        if (empty) {empty.hidden = !query || shown.length > 0 || !categoryDefinitions.length; empty.querySelector('b').textContent = input.value.trim();}
+        return shown;
+    }
+    function setupCategorySearch() {
+        for (const input of document.querySelectorAll('[data-category-search]')) {
+            const kind = input.dataset.categorySearch;
+            input.addEventListener('input', () => applyCategorySearch(kind));
+            input.addEventListener('keydown', event => {
+                if (event.isComposing || event.keyCode === 229) return;
+                // Esc: first clears the search, then (next Esc) closes the window as before.
+                if (event.key === 'Escape' && input.value) {event.preventDefault(); event.stopPropagation(); input.value = ''; applyCategorySearch(kind); return;}
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                const shown = applyCategorySearch(kind);
+                if (shown.length !== 1) return;
+                if (kind === 'assign') {toggleAssignCategory(shown[0]); input.select();}
+                else applyCategoryFilter(shown[0]);
+            });
+        }
+        document.getElementById('category-assign-search-create')?.addEventListener('click', () => {
+            const name = document.getElementById('category-assign-new-name');
+            name.value = document.getElementById('category-assign-search').value.trim();
+            name.focus();
+        });
     }
 
     function closeCategoryOverviewModal() {
@@ -715,7 +762,7 @@
         } else {
             grid.innerHTML = categoryDefinitions.map(category => {
                 const count = notesData.filter(note => getNoteCategoryIds(note).includes(category.id)).length;
-                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
+                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
                     <div class="category-card-color" style="background:${escapeAttribute(categoryDisplayColor(category))}"></div>
                     <div class="category-card-main">
                         <span class="category-card-abbr" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}">${escapeHtml(categoryDisplayAbbr(category))}</span>
@@ -734,6 +781,7 @@
                 <button type="button" class="btn-category-save" data-on-click="updateCategoryDefinition" data-args="[${inlineJsArgument(category.id)}]">儲存</button>
                 <button type="button" class="btn-category-delete" data-on-click="deleteCategoryDefinition" data-args="[${inlineJsArgument(category.id)}]">刪除</button>
             </div>`).join('') : '<div class="category-empty-hint">建立後可在這裡改名、改標籤文字或刪除。顏色會照順序自動配成彩虹。</div>';
+        applyCategorySearch('overview');
     }
 
     function createCategoryFromManager() {
@@ -868,10 +916,13 @@
         if (nameInput) nameInput.value = '';
         if (colorInput) colorInput.value = nextCategoryColor();
 
+        const search = document.getElementById('category-assign-search');
+        if (search) search.value = '';
         renderCategoryAssignList();
         document.getElementById('categoryAssignModal').classList.add('active');
 
-        requestAnimationFrame(() => nameInput?.focus());
+        // Start in the search box: find an existing tag first (Enter picks it when only one is left).
+        requestAnimationFrame(() => (search || nameInput)?.focus());
     }
 
     function closeCategoryAssignModal() {
@@ -887,6 +938,7 @@
 
         if (!categoryDefinitions.length) {
             list.innerHTML = '<div class="category-empty-hint">還沒有分類，可在下方直接建立。</div>';
+            applyCategorySearch('assign');
             return;
         }
 
@@ -918,6 +970,7 @@
                 </div>
             </div>`;
         }).join('');
+        applyCategorySearch('assign');
     }
 
 

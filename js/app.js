@@ -1331,6 +1331,46 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
     }
 
+    /* 清除選取文字的文字色或螢光筆（不管是什麼顏色都拿掉；粗體、底線等不動）。右鍵選單的「清除文字色／清除螢光筆」。
+       <mark> 的黃色來自 CSS（舊筆記、以前誤貼的），先換成同色的 span，瀏覽器才能只拿掉選到的那一段。
+       整個動作是復原（Ctrl+Z）的一步。 */
+    function clearEditorSelectionColor(command) {
+        const editor = document.getElementById('modal-text');
+        const current = getSelection();
+        if (current?.rangeCount && !current.isCollapsed && editor.contains(current.getRangeAt(0).commonAncestorContainer)) rememberEditorSelection();
+        restoreEditorSelection();
+        const selection = getSelection();
+        if (!selection?.rangeCount) return false;
+        const range = selection.getRangeAt(0);
+        if (range.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+        try {noteEditorHistory.step();} catch (_) {}
+        if (command === 'backColor') {
+            const marks = [...editor.querySelectorAll('mark')].filter(mark => range.intersectsNode(mark));
+            if (marks.length) {
+                const bookmark = createEditorSelectionBookmark(editor, range);
+                for (const mark of marks) {
+                    const span = document.createElement('span');
+                    // Same colour as the reading view shows a <mark> (#note-list mark), unless it had its own.
+                    span.style.backgroundColor = mark.style.backgroundColor || '#fef08a';
+                    span.append(...mark.childNodes);
+                    mark.replaceWith(span);
+                }
+                removeEditorSelectionBookmark(bookmark, true);
+            }
+        }
+        const after = getSelection().getRangeAt(0), bookmark = createEditorSelectionBookmark(editor, after);
+        if (!bookmark) return false;
+        try {
+            if (command === 'foreColor') document.execCommand('foreColor', false, getComputedStyle(editor).color || '#333333');
+            else document.execCommand(document.queryCommandSupported('hiliteColor') ? 'hiliteColor' : 'backColor', false, 'transparent');
+        } finally {
+            removeEditorSelectionBookmark(bookmark, true);
+            rememberEditorSelection();
+        }
+        try {noteEditorHistory.step();} catch (_) {}
+        return true;
+    }
+
     // Tap to toggle; hold to open a palette, then tap the same key while keeping Alt down.
     let editorColorChord=null,editorColorAltUsed=false;
     const EDITOR_COLOR_HOLD_MS=100;
@@ -1343,6 +1383,21 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     };
     // 色盤開著時一直按住 F／H：停一下後自動往下換色，放開就停。
     const EDITOR_COLOR_REPEAT_DELAY_MS=500,EDITOR_COLOR_REPEAT_MS=200;
+    function editorColorPalette(pickerId,color){
+        const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
+        const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
+        const rows=fixed.length||mine.length?[fixed,mine]:[[color]];
+        return {rows,palette:rows.flat(),remembered};
+    }
+    /* 滑鼠版色盤：編輯時在選取的字上按住右鍵＋滾輪（99-mouse-shortcuts.js）。和 Alt+F／Alt+H 同一個色盤，
+       第一格滾輪就換到下一個顏色；放開右鍵時 finishEditorColorChord() 收尾。 */
+    function startMouseColorChord(pickerId){
+        finishEditorColorChord();rememberEditorSelection();
+        const color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
+        const {palette,rows,remembered}=editorColorPalette(pickerId,color);
+        return editorColorChord={code:pickerId==='textColor'?'KeyF':'KeyH',pickerId,command:pickerId==='textColor'?'foreColor':'backColor',palette,rows,remembered,
+            index:palette.indexOf(color),used:false,keyDown:false,phase:'pending',noteId:editingNoteId,timer:0,repeat:0,mouse:true};
+    }
     const editorFixedColorName=(pickerId,color)=>(EDITOR_FIXED_COLORS[pickerId]||[]).find(([value])=>value===color)?.[1]||'';
     function hasEditorColorTarget(){
         if(getBulkFormatTableCells().length)return true;
@@ -1383,7 +1438,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         const hint=document.getElementById('editor-color-cycle-hint');if(!hint)return;
         const key=chord.code==='KeyF'?'F':'H',label=chord.pickerId==='textColor'?'文字色':'螢光筆';
         hint.querySelector('strong').textContent=label;
-        hint.querySelector('.color-cycle-arrows').textContent='Alt + '+key+' 換色';
+        hint.querySelector('.color-cycle-arrows').textContent=chord.mouse?'滾輪換色・放開右鍵':'Alt + '+key+' 換色';
         const swatches=hint.querySelector('.color-cycle-swatches');swatches.replaceChildren();
         // One row per group: first the fixed rainbow colours (Alt+F only), then the saved colours.
         let index=0;
@@ -1394,7 +1449,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
         const current=chord.palette[chord.index],name=editorFixedColorName(chord.pickerId,current);
         hint.dataset.color=current;
-        hint.setAttribute('aria-label',label+' '+(name?name+'（'+current+'）':current)+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；按住 Alt 再按 '+key+' 換色，放開 Alt 完成');
+        hint.setAttribute('aria-label',label+' '+(name?name+'（'+current+'）':current)+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；'+(chord.mouse?'滾滾輪換色，放開右鍵完成':'按住 Alt 再按 '+key+' 換色，放開 Alt 完成'));
         hint.hidden=false;
         const selection=getSelection(),rect=selection?.rangeCount?selection.getRangeAt(0).getBoundingClientRect():document.getElementById('modal-text').getBoundingClientRect();
         hint.style.left=Math.max(8,Math.min(rect.left,innerWidth-hint.offsetWidth-8))+'px';
@@ -1437,9 +1492,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             if(chord?.code===code){chord.keyDown=true;if(chord.phase==='palette'){cycleEditorChordColor(chord);startEditorColorRepeat(chord);}return true;}
             finishEditorColorChord();rememberEditorSelection();
             const pickerId=code==='KeyF'?'textColor':'bgColor',color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
-            const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
-            const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
-            const rows=fixed.length||mine.length?[fixed,mine]:[[color]],palette=rows.flat();
+            const {palette,rows,remembered}=editorColorPalette(pickerId,color);
             const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,rows,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0,repeat:0};
             next.timer=setTimeout(()=>{if(editorColorChord===next&&next.keyDown)openEditorColorPalette(next);},EDITOR_COLOR_HOLD_MS);
             return true;
@@ -1965,7 +2018,7 @@ const noteActions = (() => {
     }
 
     window.noteDriveStart = async function () {
-        for (const initialize of [initializeNoteToolbar, initializeEditorColorMemory, initializeEditorColorShortcuts, initializeDismissibleNotePanels, initializePreviewMode, setupUpperSideMouseAddShortcut, setupLowerSideMouseBackShortcut, setupNoteListInteractions, setupImageImport, setupInlineImageEditor, setupNoteTableEditor, setupPreviewSorting]) {
+        for (const initialize of [setupCategorySearch, initializeNoteToolbar, initializeEditorColorMemory, initializeEditorColorShortcuts, initializeDismissibleNotePanels, initializePreviewMode, setupUpperSideMouseAddShortcut, setupLowerSideMouseBackShortcut, setupNoteListInteractions, setupImageImport, setupInlineImageEditor, setupNoteTableEditor, setupPreviewSorting]) {
             try { initialize(); } catch (error) { console.error('編輯功能初始化未完成：', error.name); }
         }
         noteBrowse.initialize();
@@ -2584,8 +2637,55 @@ const noteActions = (() => {
     }
 
     function openCategoryOverviewModal() {
+        const search = document.getElementById('category-overview-search');
+        if (search) search.value = '';
         renderCategoryOverview();
         document.getElementById('categoryOverviewModal').classList.add('active');
+        // Type to search right away with a mouse; on a phone, no keyboard pops up by itself.
+        if (search && matchMedia('(pointer: fine)').matches) requestAnimationFrame(() => search.focus({preventScroll: true}));
+    }
+
+    /* 分類視窗的搜尋：分類總覽（上面工具列）和筆記的「設定分類」都有；比對名稱和標籤文字，
+       全形／半形、大小寫都一樣。重新畫清單後會再套用一次。 */
+    function applyCategorySearch(kind) {
+        const input = document.getElementById(kind === 'assign' ? 'category-assign-search' : 'category-overview-search');
+        if (!input) return [];
+        const query = normalizeSearchText(input.value);
+        const roots = kind === 'assign' ? ['category-assign-list'] : ['category-overview-grid', 'category-manager-list'];
+        const shown = [];
+        for (const id of roots) {
+            document.getElementById(id)?.querySelectorAll('[data-category-id]').forEach(element => {
+                const category = getCategoryById(element.dataset.categoryId);
+                const hit = !query || !category || element.classList.contains('editing') || normalizeSearchText(category.name + ' ' + (category.abbr || '')).includes(query);
+                element.hidden = !hit;
+                if (hit && category && id !== 'category-manager-list') shown.push(category.id);
+            });
+        }
+        const empty = document.getElementById(kind === 'assign' ? 'category-assign-search-empty' : 'category-overview-search-empty');
+        if (empty) {empty.hidden = !query || shown.length > 0 || !categoryDefinitions.length; empty.querySelector('b').textContent = input.value.trim();}
+        return shown;
+    }
+    function setupCategorySearch() {
+        for (const input of document.querySelectorAll('[data-category-search]')) {
+            const kind = input.dataset.categorySearch;
+            input.addEventListener('input', () => applyCategorySearch(kind));
+            input.addEventListener('keydown', event => {
+                if (event.isComposing || event.keyCode === 229) return;
+                // Esc: first clears the search, then (next Esc) closes the window as before.
+                if (event.key === 'Escape' && input.value) {event.preventDefault(); event.stopPropagation(); input.value = ''; applyCategorySearch(kind); return;}
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                const shown = applyCategorySearch(kind);
+                if (shown.length !== 1) return;
+                if (kind === 'assign') {toggleAssignCategory(shown[0]); input.select();}
+                else applyCategoryFilter(shown[0]);
+            });
+        }
+        document.getElementById('category-assign-search-create')?.addEventListener('click', () => {
+            const name = document.getElementById('category-assign-new-name');
+            name.value = document.getElementById('category-assign-search').value.trim();
+            name.focus();
+        });
     }
 
     function closeCategoryOverviewModal() {
@@ -2601,7 +2701,7 @@ const noteActions = (() => {
         } else {
             grid.innerHTML = categoryDefinitions.map(category => {
                 const count = notesData.filter(note => getNoteCategoryIds(note).includes(category.id)).length;
-                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
+                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
                     <div class="category-card-color" style="background:${escapeAttribute(categoryDisplayColor(category))}"></div>
                     <div class="category-card-main">
                         <span class="category-card-abbr" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}">${escapeHtml(categoryDisplayAbbr(category))}</span>
@@ -2620,6 +2720,7 @@ const noteActions = (() => {
                 <button type="button" class="btn-category-save" data-on-click="updateCategoryDefinition" data-args="[${inlineJsArgument(category.id)}]">儲存</button>
                 <button type="button" class="btn-category-delete" data-on-click="deleteCategoryDefinition" data-args="[${inlineJsArgument(category.id)}]">刪除</button>
             </div>`).join('') : '<div class="category-empty-hint">建立後可在這裡改名、改標籤文字或刪除。顏色會照順序自動配成彩虹。</div>';
+        applyCategorySearch('overview');
     }
 
     function createCategoryFromManager() {
@@ -2754,10 +2855,13 @@ const noteActions = (() => {
         if (nameInput) nameInput.value = '';
         if (colorInput) colorInput.value = nextCategoryColor();
 
+        const search = document.getElementById('category-assign-search');
+        if (search) search.value = '';
         renderCategoryAssignList();
         document.getElementById('categoryAssignModal').classList.add('active');
 
-        requestAnimationFrame(() => nameInput?.focus());
+        // Start in the search box: find an existing tag first (Enter picks it when only one is left).
+        requestAnimationFrame(() => (search || nameInput)?.focus());
     }
 
     function closeCategoryAssignModal() {
@@ -2773,6 +2877,7 @@ const noteActions = (() => {
 
         if (!categoryDefinitions.length) {
             list.innerHTML = '<div class="category-empty-hint">還沒有分類，可在下方直接建立。</div>';
+            applyCategorySearch('assign');
             return;
         }
 
@@ -2804,6 +2909,7 @@ const noteActions = (() => {
                 </div>
             </div>`;
         }).join('');
+        applyCategorySearch('assign');
     }
 
 
@@ -10598,6 +10704,10 @@ const noteAi = (() => {
         menu.className = 'ai-menu'; menu.setAttribute('role', 'menu');
         const items = [['ask', '✦ 問 AI'], ['structure', '⌬ 查結構圖'], ['copy', '複製']];
         if (document.getElementById('noteModal')?.classList.contains('active') && document.getElementById('note-keyboard-toggle')) items.push(['keyboard', '⌨ 鍵盤']);
+        // Editing: take the colour off the selected words (any colour; bold etc. stay).
+        const selection = getSelection(), editorText = document.getElementById('modal-text');
+        if (document.getElementById('noteModal')?.classList.contains('active') && selection?.rangeCount && editorText?.contains(selection.getRangeAt(0).commonAncestorContainer))
+            items.push(['clear-text', '清除文字色'], ['clear-bg', '清除螢光筆']);
         menu.innerHTML = items.map(([a, label]) => '<button type="button" role="menuitem" data-ai-menu="' + a + '">' + label + '</button>').join('') +
             '<small>再按一次右鍵：瀏覽器選單</small>';
         document.body.append(menu);
@@ -10613,6 +10723,8 @@ const noteAi = (() => {
             else if (action === 'structure') {open(ctx); void showStructure();}
             else if (action === 'copy') navigator.clipboard?.writeText(ctx.text).catch(() => document.execCommand('copy'));
             else if (action === 'keyboard') document.getElementById('note-keyboard-toggle')?.click();
+            else if (action === 'clear-text') clearEditorSelectionColor('foreColor');
+            else if (action === 'clear-bg') clearEditorSelectionColor('backColor');
         });
     }
     function onContextMenu(event) {
@@ -11847,13 +11959,17 @@ noteMemo.start();
  *   still opens it (問 AI).
  * - Note editor, text selected: left click on the selection = text colour, middle click on it =
  *   highlighter (both the colour used last). The same click again takes that colour off.
+ *   Right button held on the selection + wheel = change the colour through the same palette as
+ *   Alt+F (or Alt+H, when the last mouse action on that selection was the highlighter); let go = done.
+ *   A plain right-click there has 清除文字色／清除螢光筆 in its menu (99-ai-assistant.js).
  * - Outside the editor: middle click = open / close 備忘錄 (a link keeps its own middle click).
  * Side buttons stay as they were (front = 新增／儲存, back = 返回一步). */
 const noteMouseShortcuts = (() => {
     'use strict';
     const $ = id => document.getElementById(id);
     const WHEEL_STEP = 50, WHEEL_GAP_MS = 120, CLICK_SLOP = 4;
-    let lastPointer = 'mouse', right = null, left = null, middle = null, middleDoneAt = 0;
+    let lastPointer = 'mouse', right = null, left = null, middle = null, middleDoneAt = 0, lastColour = null;
+    const sameRange = (a, b) => !!a && !!b && a.compareBoundaryPoints(Range.START_TO_START, b) === 0 && a.compareBoundaryPoints(Range.END_TO_END, b) === 0;
 
     const editorOpen = () => !!$('noteModal')?.classList.contains('active');
     // Windows other than 備忘錄 (and the big picture viewer) that sit over the notes.
@@ -11875,7 +11991,29 @@ const noteMouseShortcuts = (() => {
         selection.removeAllRanges(); selection.addRange(range);
         rememberEditorSelection();
         // remember:false — the colour in use is already the last one; nothing is added to the saved colours.
+        try {noteEditorHistory.step();} catch (_) {}
         toggleFormatColor(command, pickerId, {remember: false});
+        try {noteEditorHistory.step();} catch (_) {}
+        const now = getSelection();
+        lastColour = now?.rangeCount ? {pickerId, range: now.getRangeAt(0).cloneRange()} : null;
+    }
+    /* Editor: right button held on the selection + wheel → palette. */
+    function editorWheel(direction) {
+        let chord = editorColorChord;
+        if (!chord?.mouse) {
+            const selection = getSelection();
+            selection.removeAllRanges(); selection.addRange(right.range);
+            try {noteEditorHistory.step();} catch (_) {}
+            chord = startMouseColorChord(right.pickerId);
+            openEditorColorPalette(chord, direction);
+        } else cycleEditorChordColor(chord, direction);
+    }
+    function endEditorWheel() {
+        if (!editorColorChord?.mouse) return;
+        finishEditorColorChord();
+        try {noteEditorHistory.step();} catch (_) {}
+        const now = getSelection();
+        if (right?.pickerId && now?.rangeCount) lastColour = {pickerId: right.pickerId, range: now.getRangeAt(0).cloneRange()};
     }
 
     /* ---------- right button + wheel ---------- */
@@ -11893,6 +12031,18 @@ const noteMouseShortcuts = (() => {
         // Some browsers report no buttons on wheel events: then trust our own record (cleared on mouseup,
         // on any mouse move without the right button, and when the window loses focus).
         if (!right || right.up || (event.buttons && !(event.buttons & 2))) return;
+        if (right.range) {   // editor palette
+            if (!editorOpen()) return;
+            event.preventDefault(); event.stopPropagation();
+            right.wheeled = true;
+            right.total += event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? innerHeight : 1);
+            const now = performance.now();
+            if (Math.abs(right.total) < WHEEL_STEP || now - right.last < WHEEL_GAP_MS) return;
+            const direction = right.total > 0 ? 1 : -1;
+            right.total = 0; right.last = now;
+            editorWheel(direction);
+            return;
+        }
         if (editorOpen() || otherWindowOpen() || noteMemo.isOpen() || document.querySelector('.container')?.inert) return;
         event.preventDefault(); event.stopPropagation();
         right.wheeled = true;
@@ -11907,7 +12057,18 @@ const noteMouseShortcuts = (() => {
     function start() {
         window.addEventListener('pointerdown', event => {lastPointer = event.pointerType || 'mouse';}, true);
         window.addEventListener('mousedown', event => {
-            if (event.button === 2) {right = {wheeled: false, up: false, total: 0, last: 0}; return;}
+            if (event.button === 2) {
+                right = {wheeled: false, up: false, total: 0, last: 0};
+                // On the selected words in the editor: the wheel changes their colour.
+                if (editorOpen() && lastPointer === 'mouse' && $('modal-text').contains(event.target) && !skipTarget(event.target)) {
+                    const range = selectionAt(event.clientX, event.clientY);
+                    if (range) {
+                        right.range = range.cloneRange();
+                        right.pickerId = sameRange(lastColour?.range, range) ? lastColour.pickerId : 'textColor';
+                    }
+                }
+                return;
+            }
             if (event.button === 0) {
                 left = null;
                 if (lastPointer !== 'mouse' || event.detail !== 1 || !plainButton(event) || !editorOpen() || skipTarget(event.target) || !$('modal-text').contains(event.target)) return;
@@ -11929,7 +12090,7 @@ const noteMouseShortcuts = (() => {
             middle = {kind: 'memo'};
         }, true);
         window.addEventListener('mouseup', event => {
-            if (event.button === 2 && right) right.up = true;
+            if (event.button === 2 && right) {right.up = true; if (right.range) endEditorWheel();}
             if (event.button !== 1 || !middle) return;
             // Act when the wheel button is let go (and stop the browser's own middle-button action,
             // e.g. pasting on some systems).
@@ -11948,7 +12109,7 @@ const noteMouseShortcuts = (() => {
         }, true);
         window.addEventListener('mousemove', event => {
             if (left && Math.hypot(event.clientX - left.x, event.clientY - left.y) > CLICK_SLOP) left = null;
-            if (right && !right.up && !(event.buttons & 2)) right.up = true;
+            if (right && !right.up && !(event.buttons & 2)) {right.up = true; if (right.range) endEditorWheel();}
         }, {capture: true, passive: true});
         window.addEventListener('dragstart', () => {left = null;}, true);
         window.addEventListener('click', event => {
@@ -11957,7 +12118,7 @@ const noteMouseShortcuts = (() => {
             colourSelection(pending.range, 'foreColor', 'textColor');
         }, true);
         window.addEventListener('auxclick', event => {if (event.button === 1 && performance.now() - middleDoneAt < 600) event.preventDefault();}, true);
-        window.addEventListener('blur', () => {right = left = middle = null;});
+        window.addEventListener('blur', () => {if (right?.range) endEditorWheel(); right = left = middle = null;});
     }
     return {start};
 })();

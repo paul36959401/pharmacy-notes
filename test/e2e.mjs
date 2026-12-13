@@ -1036,6 +1036,61 @@ try {
         await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => n.id !== 'mouse-a'); autoSave(100); filterNotes();});
         await page.setViewportSize({width: 1100, height: 900}); await page.waitForTimeout(400);
     }
+    // 右鍵選單「清除文字色／清除螢光筆」（舊的 <mark> 也清得掉，只清選到的那段）；編輯時在選取的字上按住右鍵＋滾輪＝換顏色。
+    {
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
+        await page.setViewportSize({width: 1280, height: 860});
+        await page.evaluate(() => {notesData.unshift({id: 'clear-a', title: '', text: '<p><mark>舊黃色</mark>和<span style="background-color: rgb(187, 247, 208);">綠底</span><font color="#e02424">紅字</font><b>粗體</b></p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}); filterNotes(); openEditModal('clear-a');});
+        await page.waitForTimeout(700);
+        const html = () => page.evaluate(() => document.querySelector('#modal-text p').innerHTML);
+        const select = (from, to) => page.evaluate(([from, to]) => {const ed = document.getElementById('modal-text'); ed.focus(); const p = ed.querySelector('p'); const r = document.createRange();
+            if (from === null) r.selectNodeContents(p); else {const t = p.querySelector('mark').firstChild; r.setStart(t, from); r.setEnd(t, to);}
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection(); const b = r.getClientRects()[0]; return {x: b.left + Math.min(10, b.width / 2), y: b.top + b.height / 2};}, [from, to]);
+        const menu = async (at, label) => {await page.mouse.click(at.x, at.y, {button: 'right'}); await page.waitForTimeout(200); const items = await page.evaluate(() => [...document.querySelectorAll('.ai-menu [data-ai-menu]')].map(b => b.textContent)); await page.click('.ai-menu button:has-text("' + label + '")'); await page.waitForTimeout(300); return items;};
+        const items = await menu(await select(1, 2), '清除螢光筆');
+        const part = await html();
+        check(items.includes('清除文字色') && items.includes('清除螢光筆') && /<span style="background-color: rgb\(254, 240, 138\);">舊<\/span>黃<span style="background-color: rgb\(254, 240, 138\);">色<\/span>/.test(part), 'right-click menu in the editor: 清除螢光筆 on part of an old <mark> clears only that part (the rest stays pale yellow): ' + part);
+        await page.keyboard.press('Control+z'); await page.waitForTimeout(400);
+        check(/<mark>舊黃色<\/mark>/.test(await html()), 'Ctrl+Z undoes 清除螢光筆');
+        await menu(await select(null), '清除螢光筆');
+        const noBg = await page.evaluate(() => [...document.querySelectorAll('#modal-text p *')].every(e => ['rgba(0, 0, 0, 0)', 'transparent'].includes(getComputedStyle(e).backgroundColor)));
+        await menu(await select(null), '清除文字色');
+        const plain = await html();
+        check(noBg && plain === '舊黃色和綠底紅字<b>粗體</b>', '清除螢光筆 / 清除文字色 on the whole line take every colour off; bold stays: ' + plain);
+        // right button held on the selected words + wheel = palette
+        await page.evaluate(() => {document.querySelector('#modal-text p').innerHTML = 'Rifampin 抑制 RNA 合成';});
+        const saved = await page.evaluate(() => [...editorColorMemory.textColor]);
+        const at = await page.evaluate(() => {const ed = document.getElementById('modal-text'); ed.focus(); const t = ed.querySelector('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection(); const b = r.getBoundingClientRect(); return {x: b.left + b.width / 2, y: b.top + b.height / 2};});
+        await page.mouse.move(at.x, at.y); await page.mouse.down({button: 'right'});
+        await page.evaluate(() => document.querySelector('.ai-menu')?.remove());   // this test browser opens the menu on press; Windows only after letting go
+        await page.mouse.wheel(0, 120); await page.waitForTimeout(250);
+        const hint = await page.evaluate(() => {const h = document.getElementById('editor-color-cycle-hint'); return {shown: !h.hidden, label: h.querySelector('strong').textContent, color: h.dataset.color};});
+        await page.mouse.up({button: 'right'}); await page.waitForTimeout(300);
+        const blocked = await page.evaluate(() => {const e = new MouseEvent('contextmenu', {bubbles: true, cancelable: true}); document.getElementById('modal-text').dispatchEvent(e); return e.defaultPrevented;});
+        const done = await page.evaluate(() => ({html: document.querySelector('#modal-text p').innerHTML, hidden: document.getElementById('editor-color-cycle-hint').hidden, saved: [...editorColorMemory.textColor]}));
+        check(hint.shown && hint.label === '文字色' && done.hidden && done.html.includes(hint.color) && JSON.stringify(done.saved) === JSON.stringify(saved) && blocked,
+            'editor: right button held on the selected words + wheel changes their colour through the palette; let go = done, no right-click menu: ' + JSON.stringify({hint, done, blocked}));
+        await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => n.id !== 'clear-a'); editorColorMemory.last = {...editorColorMemory.last, textColor: editorColorMemory.textColor[0]}; document.getElementById('textColor').value = editorColorMemory.textColor[0]; saveEditorColorMemory(false); autoSave(100); filterNotes();});
+        await page.setViewportSize({width: 1100, height: 900}); await page.waitForTimeout(400);
+    }
+    // 分類視窗的搜尋（分類總覽、筆記的設定分類）。
+    {
+        await page.evaluate(() => {for (const [n, a] of [['測試抗生素', '抗菌'], ['測試心血管用藥', '心血管'], ['測試 PPI 抑制劑', 'PPI']]) createCategoryDefinition(n, '#14b8a6', false, a); updateCategoryUi();});
+        await page.evaluate(() => openCategoryOverviewModal()); await page.waitForTimeout(300);
+        await page.fill('#category-overview-search', 'ｐｐｉ'); await page.waitForTimeout(200);
+        const cards = await page.evaluate(() => [...document.querySelectorAll('#category-overview-grid [data-category-id]')].filter(e => !e.hidden).map(e => e.querySelector('.category-card-name').textContent));
+        await page.fill('#category-overview-search', '沒有這種'); await page.waitForTimeout(200);
+        const none = await page.evaluate(() => !document.getElementById('category-overview-search-empty').hidden && ![...document.querySelectorAll('#category-overview-grid [data-category-id]')].some(e => !e.hidden));
+        check(cards.join() === '測試 PPI 抑制劑' && none, '分類總覽 search: finds tags by name or tag text (full-width ｐｐｉ = PPI); says when nothing matches: ' + JSON.stringify(cards));
+        await page.evaluate(() => closeCategoryOverviewModal());
+        await page.evaluate(() => openNoteCategoryModal(getNormallyFilteredNotes()[0].id)); await page.waitForTimeout(300);
+        const start = await page.evaluate(() => document.activeElement?.id);
+        await page.keyboard.type('心血管'); await page.keyboard.press('Enter'); await page.waitForTimeout(200);
+        const picked = await page.evaluate(() => categoryAssignPendingIds.map(id => getCategoryById(id)?.name));
+        check(start === 'category-assign-search' && picked.includes('測試心血管用藥'), '設定分類 under a note: starts in the search box, Enter picks the only match: ' + JSON.stringify({start, picked}));
+        await page.evaluate(() => {closeCategoryAssignModal(); categoryDefinitions = categoryDefinitions.filter(c => !c.name.startsWith('測試')); updateCategoryUi(); autoSave(100); filterNotes();});
+        await page.waitForTimeout(300);
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);

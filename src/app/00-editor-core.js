@@ -1330,6 +1330,46 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
     }
 
+    /* 清除選取文字的文字色或螢光筆（不管是什麼顏色都拿掉；粗體、底線等不動）。右鍵選單的「清除文字色／清除螢光筆」。
+       <mark> 的黃色來自 CSS（舊筆記、以前誤貼的），先換成同色的 span，瀏覽器才能只拿掉選到的那一段。
+       整個動作是復原（Ctrl+Z）的一步。 */
+    function clearEditorSelectionColor(command) {
+        const editor = document.getElementById('modal-text');
+        const current = getSelection();
+        if (current?.rangeCount && !current.isCollapsed && editor.contains(current.getRangeAt(0).commonAncestorContainer)) rememberEditorSelection();
+        restoreEditorSelection();
+        const selection = getSelection();
+        if (!selection?.rangeCount) return false;
+        const range = selection.getRangeAt(0);
+        if (range.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+        try {noteEditorHistory.step();} catch (_) {}
+        if (command === 'backColor') {
+            const marks = [...editor.querySelectorAll('mark')].filter(mark => range.intersectsNode(mark));
+            if (marks.length) {
+                const bookmark = createEditorSelectionBookmark(editor, range);
+                for (const mark of marks) {
+                    const span = document.createElement('span');
+                    // Same colour as the reading view shows a <mark> (#note-list mark), unless it had its own.
+                    span.style.backgroundColor = mark.style.backgroundColor || '#fef08a';
+                    span.append(...mark.childNodes);
+                    mark.replaceWith(span);
+                }
+                removeEditorSelectionBookmark(bookmark, true);
+            }
+        }
+        const after = getSelection().getRangeAt(0), bookmark = createEditorSelectionBookmark(editor, after);
+        if (!bookmark) return false;
+        try {
+            if (command === 'foreColor') document.execCommand('foreColor', false, getComputedStyle(editor).color || '#333333');
+            else document.execCommand(document.queryCommandSupported('hiliteColor') ? 'hiliteColor' : 'backColor', false, 'transparent');
+        } finally {
+            removeEditorSelectionBookmark(bookmark, true);
+            rememberEditorSelection();
+        }
+        try {noteEditorHistory.step();} catch (_) {}
+        return true;
+    }
+
     // Tap to toggle; hold to open a palette, then tap the same key while keeping Alt down.
     let editorColorChord=null,editorColorAltUsed=false;
     const EDITOR_COLOR_HOLD_MS=100;
@@ -1342,6 +1382,21 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     };
     // 色盤開著時一直按住 F／H：停一下後自動往下換色，放開就停。
     const EDITOR_COLOR_REPEAT_DELAY_MS=500,EDITOR_COLOR_REPEAT_MS=200;
+    function editorColorPalette(pickerId,color){
+        const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
+        const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
+        const rows=fixed.length||mine.length?[fixed,mine]:[[color]];
+        return {rows,palette:rows.flat(),remembered};
+    }
+    /* 滑鼠版色盤：編輯時在選取的字上按住右鍵＋滾輪（99-mouse-shortcuts.js）。和 Alt+F／Alt+H 同一個色盤，
+       第一格滾輪就換到下一個顏色；放開右鍵時 finishEditorColorChord() 收尾。 */
+    function startMouseColorChord(pickerId){
+        finishEditorColorChord();rememberEditorSelection();
+        const color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
+        const {palette,rows,remembered}=editorColorPalette(pickerId,color);
+        return editorColorChord={code:pickerId==='textColor'?'KeyF':'KeyH',pickerId,command:pickerId==='textColor'?'foreColor':'backColor',palette,rows,remembered,
+            index:palette.indexOf(color),used:false,keyDown:false,phase:'pending',noteId:editingNoteId,timer:0,repeat:0,mouse:true};
+    }
     const editorFixedColorName=(pickerId,color)=>(EDITOR_FIXED_COLORS[pickerId]||[]).find(([value])=>value===color)?.[1]||'';
     function hasEditorColorTarget(){
         if(getBulkFormatTableCells().length)return true;
@@ -1382,7 +1437,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         const hint=document.getElementById('editor-color-cycle-hint');if(!hint)return;
         const key=chord.code==='KeyF'?'F':'H',label=chord.pickerId==='textColor'?'文字色':'螢光筆';
         hint.querySelector('strong').textContent=label;
-        hint.querySelector('.color-cycle-arrows').textContent='Alt + '+key+' 換色';
+        hint.querySelector('.color-cycle-arrows').textContent=chord.mouse?'滾輪換色・放開右鍵':'Alt + '+key+' 換色';
         const swatches=hint.querySelector('.color-cycle-swatches');swatches.replaceChildren();
         // One row per group: first the fixed rainbow colours (Alt+F only), then the saved colours.
         let index=0;
@@ -1393,7 +1448,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
         const current=chord.palette[chord.index],name=editorFixedColorName(chord.pickerId,current);
         hint.dataset.color=current;
-        hint.setAttribute('aria-label',label+' '+(name?name+'（'+current+'）':current)+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；按住 Alt 再按 '+key+' 換色，放開 Alt 完成');
+        hint.setAttribute('aria-label',label+' '+(name?name+'（'+current+'）':current)+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；'+(chord.mouse?'滾滾輪換色，放開右鍵完成':'按住 Alt 再按 '+key+' 換色，放開 Alt 完成'));
         hint.hidden=false;
         const selection=getSelection(),rect=selection?.rangeCount?selection.getRangeAt(0).getBoundingClientRect():document.getElementById('modal-text').getBoundingClientRect();
         hint.style.left=Math.max(8,Math.min(rect.left,innerWidth-hint.offsetWidth-8))+'px';
@@ -1436,9 +1491,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             if(chord?.code===code){chord.keyDown=true;if(chord.phase==='palette'){cycleEditorChordColor(chord);startEditorColorRepeat(chord);}return true;}
             finishEditorColorChord();rememberEditorSelection();
             const pickerId=code==='KeyF'?'textColor':'bgColor',color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
-            const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
-            const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
-            const rows=fixed.length||mine.length?[fixed,mine]:[[color]],palette=rows.flat();
+            const {palette,rows,remembered}=editorColorPalette(pickerId,color);
             const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,rows,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0,repeat:0};
             next.timer=setTimeout(()=>{if(editorColorChord===next&&next.keyDown)openEditorColorPalette(next);},EDITOR_COLOR_HOLD_MS);
             return true;

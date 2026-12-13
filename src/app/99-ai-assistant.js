@@ -352,6 +352,10 @@ const noteAi = (() => {
         menu.className = 'ai-menu'; menu.setAttribute('role', 'menu');
         const items = [['ask', '✦ 問 AI'], ['structure', '⌬ 查結構圖'], ['copy', '複製']];
         if (document.getElementById('noteModal')?.classList.contains('active') && document.getElementById('note-keyboard-toggle')) items.push(['keyboard', '⌨ 鍵盤']);
+        // Editing: take the colour off the selected words (any colour; bold etc. stay).
+        const selection = getSelection(), editorText = document.getElementById('modal-text');
+        if (document.getElementById('noteModal')?.classList.contains('active') && selection?.rangeCount && editorText?.contains(selection.getRangeAt(0).commonAncestorContainer))
+            items.push(['clear-text', '清除文字色'], ['clear-bg', '清除螢光筆']);
         menu.innerHTML = items.map(([a, label]) => '<button type="button" role="menuitem" data-ai-menu="' + a + '">' + label + '</button>').join('') +
             '<small>再按一次右鍵：瀏覽器選單</small>';
         document.body.append(menu);
@@ -367,6 +371,8 @@ const noteAi = (() => {
             else if (action === 'structure') {open(ctx); void showStructure();}
             else if (action === 'copy') navigator.clipboard?.writeText(ctx.text).catch(() => document.execCommand('copy'));
             else if (action === 'keyboard') document.getElementById('note-keyboard-toggle')?.click();
+            else if (action === 'clear-text') clearEditorSelectionColor('foreColor');
+            else if (action === 'clear-bg') clearEditorSelectionColor('backColor');
         });
     }
     function onContextMenu(event) {

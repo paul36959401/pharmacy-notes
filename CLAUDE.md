@@ -36,6 +36,11 @@
   click on the selected text = text colour, middle click on it = highlighter (last colour, `toggleFormatColor(...,
   {remember:false})`, same click again = off). Outside the editor: middle click = 備忘錄 (not on links). Middle-button
   actions run on mouseup with preventDefault (no auto-scroll, no paste). Side buttons unchanged (`10-notes-and-filters.js`).
+  Right button held on the selected text in the editor + wheel = mouse palette (`startMouseColorChord`, same palette as
+  Alt+F, or Alt+H if the last mouse action on that selection was the highlighter); let go = `finishEditorColorChord()`.
+  Right-click menu in the editor has 清除文字色／清除螢光筆 (`clearEditorSelectionColor`; turns <mark> into pale-yellow
+  spans first so only the selected part loses its highlight; one undo step).
+- Tag (分類) windows have a search box (`applyCategorySearch` in `10-notes-and-filters.js`, re-applied after every redraw).
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
