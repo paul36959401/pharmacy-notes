@@ -1333,6 +1333,10 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     // Tap to toggle; hold to open a palette, then tap the same key while keeping Alt down.
     let editorColorChord=null,editorColorAltUsed=false;
     const EDITOR_COLOR_HOLD_MS=100;
+    /* Alt+F 色盤的第一排：固定的彩虹七色（不算常用色，不會被管理刪掉，也不佔 16 個的名額）。
+       第二排是自己存的常用色。Alt+H（螢光筆）沒有固定色，只有常用色。 */
+    const EDITOR_FIXED_COLORS={textColor:[['#e02424','紅'],['#ea580c','橙'],['#ca8a04','黃'],['#16a34a','綠'],['#2563eb','藍'],['#4338ca','靛'],['#9333ea','紫']],bgColor:[]};
+    const editorFixedColorName=(pickerId,color)=>(EDITOR_FIXED_COLORS[pickerId]||[]).find(([value])=>value===color)?.[1]||'';
     function hasEditorColorTarget(){
         if(getBulkFormatTableCells().length)return true;
         const selection=getSelection(),editor=document.getElementById('modal-text');
@@ -1365,6 +1369,8 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         const color=document.getElementById(chord.pickerId).value;
         // Deleting a remembered color must not silently recreate it via a pending shortcut.
         if(chord.used&&chord.remembered.includes(color))rememberEditorColor(chord.pickerId,color);
+        // A rainbow colour is used again by the next Alt+F tap (also after reopening), without joining the saved colours.
+        else if(chord.used&&editorFixedColorName(chord.pickerId,color)){editorColorMemory.last={...(editorColorMemory.last||{}),[chord.pickerId]:color};saveEditorColorMemory(false);renderEditorColorMemory(chord.pickerId);}
     }
     function showEditorColorCycleHint(chord){
         const hint=document.getElementById('editor-color-cycle-hint');if(!hint)return;
@@ -1372,9 +1378,16 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         hint.querySelector('strong').textContent=label;
         hint.querySelector('.color-cycle-arrows').textContent='Alt + '+key+' 換色';
         const swatches=hint.querySelector('.color-cycle-swatches');swatches.replaceChildren();
-        chord.palette.forEach((color,index)=>{const swatch=document.createElement('span');swatch.style.backgroundColor=color;swatch.className='color-cycle-swatch'+(index===chord.index?' current':'');swatches.appendChild(swatch);});
-        hint.dataset.color=chord.palette[chord.index];
-        hint.setAttribute('aria-label',label+' '+chord.palette[chord.index]+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；按住 Alt 再按 '+key+' 換色，放開 Alt 完成');
+        // One row per group: first the fixed rainbow colours (Alt+F only), then the saved colours.
+        let index=0;
+        for(const group of chord.rows.filter(row=>row.length)){
+            const line=document.createElement('span');line.className='color-cycle-row';
+            for(const color of group){const swatch=document.createElement('span');swatch.style.backgroundColor=color;swatch.className='color-cycle-swatch'+(index===chord.index?' current':'');swatch.title=editorFixedColorName(chord.pickerId,color)||color;line.appendChild(swatch);index++;}
+            swatches.appendChild(line);
+        }
+        const current=chord.palette[chord.index],name=editorFixedColorName(chord.pickerId,current);
+        hint.dataset.color=current;
+        hint.setAttribute('aria-label',label+' '+(name?name+'（'+current+'）':current)+'，第 '+(chord.index+1)+'／'+chord.palette.length+' 色；按住 Alt 再按 '+key+' 換色，放開 Alt 完成');
         hint.hidden=false;
         const selection=getSelection(),rect=selection?.rangeCount?selection.getRangeAt(0).getBoundingClientRect():document.getElementById('modal-text').getBoundingClientRect();
         hint.style.left=Math.max(8,Math.min(rect.left,innerWidth-hint.offsetWidth-8))+'px';
@@ -1407,8 +1420,9 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             finishEditorColorChord();rememberEditorSelection();
             const pickerId=code==='KeyF'?'textColor':'bgColor',color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
             const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
-            const palette=remembered.length?[...remembered]:[color];
-            const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0};
+            const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
+            const rows=fixed.length||mine.length?[fixed,mine]:[[color]],palette=rows.flat();
+            const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,rows,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0};
             next.timer=setTimeout(()=>{if(editorColorChord===next&&next.keyDown)openEditorColorPalette(next);},EDITOR_COLOR_HOLD_MS);
             return true;
         }

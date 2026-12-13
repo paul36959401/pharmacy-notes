@@ -636,6 +636,30 @@ try {
             'saved colours: #a242f0 back, 16 kept in place (new ones never push old ones out), shared via Drive: ' + JSON.stringify({before: r.before, n: r.after.length, synced: !!synced}));
         await page.evaluate(before => {editorColorMemory.textColor = before; saveEditorColorMemory();}, r.before);
     }
+    // Alt+F 色盤：第一排固定彩虹七色，第二排自己的常用色；選彩虹色不會加進常用色。Alt+H 不變。
+    {
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
+        await page.evaluate(() => {notesData.unshift({id: 'rainbow-a', title: '', text: '<p><b>彩虹測試</b> 其他字</p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}); filterNotes(); openEditModal('rainbow-a');});
+        await page.waitForTimeout(600);
+        const saved = await page.evaluate(() => [...editorColorMemory.textColor]);
+        const select = () => page.evaluate(() => {const ed = document.getElementById('modal-text'); ed.focus(); const r = document.createRange(); r.selectNodeContents(ed.querySelector('b')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection();});
+        await select();
+        await page.keyboard.down('Alt'); await page.keyboard.down('KeyF'); await page.waitForTimeout(350);
+        const rows = await page.evaluate(() => [...document.querySelectorAll('#editor-color-cycle-hint .color-cycle-row')].map(r => [...r.children].map(s => s.title)));
+        await page.keyboard.up('KeyF');
+        for (let i = 0; i < 30; i++) {if (await page.evaluate(() => document.getElementById('editor-color-cycle-hint').dataset.color) === '#ca8a04') break; await page.keyboard.press('KeyF'); await page.waitForTimeout(60);}
+        await page.keyboard.up('Alt'); await page.waitForTimeout(300);
+        const after = await page.evaluate(() => ({saved: [...editorColorMemory.textColor], last: editorColorMemory.last.textColor, html: document.querySelector('#modal-text b').innerHTML}));
+        check(rows.length === 2 && rows[0].join('') === '紅橙黃綠藍靛紫' && rows[1].length === saved.length && /ca8a04/.test(after.html) && JSON.stringify(after.saved) === JSON.stringify(saved) && after.last === '#ca8a04',
+            'Alt+F palette: row 1 = 紅橙黃綠藍靛紫, row 2 = own saved colours; picking 黃 colours the text, keeps the saved colours as they were: ' + JSON.stringify({rows, after}));
+        await select();
+        await page.keyboard.down('Alt'); await page.keyboard.down('KeyH'); await page.waitForTimeout(350);
+        const highlighter = await page.evaluate(() => document.querySelectorAll('#editor-color-cycle-hint .color-cycle-row').length);
+        await page.keyboard.up('KeyH'); await page.keyboard.up('Alt'); await page.waitForTimeout(300);
+        check(highlighter === 1, 'Alt+H palette still shows only the saved highlighter colours (' + highlighter + ' row)');
+        await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => n.id !== 'rainbow-a'); editorColorMemory.last = {...editorColorMemory.last, textColor: editorColorMemory.textColor[0]}; document.getElementById('textColor').value = editorColorMemory.textColor[0]; saveEditorColorMemory(false); autoSave(100); filterNotes();});
+        await page.waitForTimeout(400);
+    }
     // 復原／重做 in the note editor: an accidental Ctrl+V over a selection can be undone and redone.
     {
         const original = await page.evaluate(() => notesData.find(x => x.id === 'n1').text);

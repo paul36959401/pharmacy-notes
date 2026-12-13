@@ -726,3 +726,9 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
   .memo-text {font-size: 16px;}
   .memo-list {max-height: 38vh;}
 }
+
+/* Alt+F 色盤：第一排固定彩虹七色，第二排自己的常用色 */
+#editor-color-cycle-hint .color-cycle-swatches {flex-direction: column; align-items: flex-start; gap: 7px;}
+#editor-color-cycle-hint .color-cycle-row {display: flex; align-items: center; flex-wrap: wrap; gap: 6px;}
+#editor-color-cycle-hint .color-cycle-row + .color-cycle-row {padding-top: 7px; border-top: 1px dashed #e2e8f0;}
+#editor-color-cycle-hint .color-cycle-swatch {flex: 0 0 16px; width: 16px; height: 16px;}
