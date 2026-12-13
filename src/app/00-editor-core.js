@@ -1332,9 +1332,15 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     // Tap to toggle; hold to open a palette, then tap the same key while keeping Alt down.
     let editorColorChord=null,editorColorAltUsed=false;
     const EDITOR_COLOR_HOLD_MS=100;
-    /* Alt+F 色盤的第一排：固定的彩虹七色（不算常用色，不會被管理刪掉，也不佔 16 個的名額）。
-       第二排是自己存的常用色。Alt+H（螢光筆）沒有固定色，只有常用色。 */
-    const EDITOR_FIXED_COLORS={textColor:[['#e02424','紅'],['#ea580c','橙'],['#ca8a04','黃'],['#16a34a','綠'],['#2563eb','藍'],['#4338ca','靛'],['#9333ea','紫']],bgColor:[]};
+    /* Alt+F／Alt+H 色盤的第一排：固定七色（不算常用色，不會被管理刪掉，也不佔 16 個的名額）。
+       第二排是自己存的常用色。文字用看得清楚的深色彩虹；螢光筆用淡色（字還看得清楚），
+       黃色刻意和原本預設的 #fef08a 不同，原本的常用色才會完整留在第二排。 */
+    const EDITOR_FIXED_COLORS={
+        textColor:[['#e02424','紅'],['#ea580c','橙'],['#ca8a04','黃'],['#16a34a','綠'],['#2563eb','藍'],['#4338ca','靛'],['#9333ea','紫']],
+        bgColor:[['#fecdd3','粉紅'],['#fed7aa','橙'],['#fff59d','黃'],['#bbf7d0','綠'],['#bae6fd','藍'],['#c7d2fe','靛'],['#e9d5ff','紫']]
+    };
+    // 色盤開著時一直按住 F／H：停一下後自動往下換色，放開就停。
+    const EDITOR_COLOR_REPEAT_DELAY_MS=500,EDITOR_COLOR_REPEAT_MS=200;
     const editorFixedColorName=(pickerId,color)=>(EDITOR_FIXED_COLORS[pickerId]||[]).find(([value])=>value===color)?.[1]||'';
     function hasEditorColorTarget(){
         if(getBulkFormatTableCells().length)return true;
@@ -1361,7 +1367,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     }
     function finishEditorColorChord(options={}){
         const chord=editorColorChord;editorColorChord=null;
-        if(chord)clearTimeout(chord.timer);
+        if(chord){clearTimeout(chord.timer);clearTimeout(chord.repeat);}
         const hint=document.getElementById('editor-color-cycle-hint');if(hint)hint.hidden=true;
         if(!chord)return;
         if(options.applyTap&&chord.phase==='pending')applyEditorChordColor(chord,false);
@@ -1400,6 +1406,17 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         chord.index=chord.index<0?(step<0?n-1:0):(chord.index+step+n)%n;
         document.getElementById(chord.pickerId).value=chord.palette[chord.index];
         applyEditorChordColor(chord,true);showEditorColorCycleHint(chord);
+        if(chord.keyDown)startEditorColorRepeat(chord);
+    }
+    function startEditorColorRepeat(chord){
+        clearTimeout(chord.repeat);
+        const tick=()=>{
+            if(editorColorChord!==chord||!chord.keyDown||chord.phase!=='palette')return;
+            if(!validEditorColorChord(chord)){finishEditorColorChord();return;}
+            cycleEditorChordColor(chord,1);
+            chord.repeat=setTimeout(tick,EDITOR_COLOR_REPEAT_MS);
+        };
+        chord.repeat=setTimeout(tick,EDITOR_COLOR_REPEAT_DELAY_MS);
     }
     function cycleEditorChordColor(chord,step=1){
         if(chord.phase==='pending'){openEditorColorPalette(chord,step);return;}
@@ -1415,13 +1432,13 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         if(code==='KeyF'||code==='KeyH'){
             event.preventDefault();event.stopPropagation();editorColorAltUsed=true;
             if(event.repeat)return true;
-            if(chord?.code===code){chord.keyDown=true;if(chord.phase==='palette')cycleEditorChordColor(chord);return true;}
+            if(chord?.code===code){chord.keyDown=true;if(chord.phase==='palette'){cycleEditorChordColor(chord);startEditorColorRepeat(chord);}return true;}
             finishEditorColorChord();rememberEditorSelection();
             const pickerId=code==='KeyF'?'textColor':'bgColor',color=normalizeHexColorValue(document.getElementById(pickerId).value,pickerId==='textColor'?'#ef4444':'#fef08a');
             const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
             const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
             const rows=fixed.length||mine.length?[fixed,mine]:[[color]],palette=rows.flat();
-            const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,rows,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0};
+            const next=editorColorChord={code,pickerId,command:code==='KeyF'?'foreColor':'backColor',palette,rows,remembered,index:palette.indexOf(color),used:false,keyDown:true,phase:'pending',noteId:editingNoteId,timer:0,repeat:0};
             next.timer=setTimeout(()=>{if(editorColorChord===next&&next.keyDown)openEditorColorPalette(next);},EDITOR_COLOR_HOLD_MS);
             return true;
         }
@@ -1440,7 +1457,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             if(altRelease&&editorColorAltUsed){event.preventDefault();editorColorAltUsed=false;}
             if(!chord)return;
             if(altRelease||!event.altKey){finishEditorColorChord({applyTap:chord.phase==='pending'});return;}
-            if(event.code===chord.code){event.preventDefault();chord.keyDown=false;if(chord.phase==='pending')finishEditorColorChord({applyTap:true});}
+            if(event.code===chord.code){event.preventDefault();chord.keyDown=false;clearTimeout(chord.repeat);if(chord.phase==='pending')finishEditorColorChord({applyTap:true});}
         },true);
         const interrupt=()=>{editorColorAltUsed=false;finishEditorColorChord();};
         window.addEventListener('blur',interrupt);window.addEventListener('pagehide',interrupt);

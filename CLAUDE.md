@@ -26,8 +26,10 @@
   Drive root file `nd-memo.json` (copy in localStorage `nd-memo`). Per note the newer tick/untick wins, for the text the
   newer text wins. Ticks stay until removed by hand (owner's choice). Ticking never touches the note itself. Key M.
 
-- Alt+F colour palette (`00-editor-core.js`, `EDITOR_FIXED_COLORS`): row 1 = fixed rainbow 紅橙黃綠藍靛紫 (not saved colours,
-  never removed, not counted in the 16), row 2 = the owner's own saved colours. Alt+H has no fixed row.
+- Alt+F / Alt+H colour palettes (`00-editor-core.js`, `EDITOR_FIXED_COLORS`): row 1 = 7 fixed colours (text: rainbow
+  紅橙黃綠藍靛紫; highlighter: pale 粉紅橙黃綠藍靛紫, yellow kept different from the old default #fef08a) — not saved
+  colours, never removed, not counted in the 16; row 2 = the owner's own saved colours.
+  With the palette open, holding F / H keeps cycling (after 500 ms, one colour every 200 ms) until the key is let go.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
