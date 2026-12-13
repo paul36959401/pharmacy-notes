@@ -21,6 +21,10 @@ const noteClipboardContent=(()=>{
         }
         root.querySelectorAll(hiddenSelector).forEach(n=>n.remove());
         for(const element of root.querySelectorAll('[style]'))if(element.style.display==='none'||element.style.visibility==='hidden')element.remove();
+        // A word marked by the site's search is not a highlight: keep only its text. (Also any <mark> whose
+        // background was made see-through, which is how the search mark looks when copied.)
+        root.querySelectorAll('.note-search-excerpt').forEach(n=>n.remove());
+        for(const mark of root.querySelectorAll('mark'))if(mark.matches('[data-search-hit],[data-search-part],[data-search-group]')||/^(transparent|rgba\(0, 0, 0, 0\))$/.test(mark.style.backgroundColor))mark.replaceWith(...mark.childNodes);
         return root.innerHTML;
     }
     function formatChain(text,root){

@@ -204,6 +204,35 @@ const noteSearchNavigation = (() => {
             if (target) { target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
         } finally { busy = false; update(); }
     }
+    /* Copying from the note list while searching: the searched words must not turn into highlights wherever
+       the text is pasted. Only when the selection touches a search mark (or a search summary line);
+       any other copy is left to the browser as before. */
+    const INLINE_WRAPPERS=new Set('b strong i em u s strike sub sup font span a mark code small big'.split(' '));
+    function copyWithoutSearchMarks(event) {
+        const selection=getSelection();
+        if(!selection?.rangeCount||selection.isCollapsed||!event.clipboardData)return;
+        const range=selection.getRangeAt(0),list=document.getElementById('note-list');
+        if(!list||!list.contains(range.commonAncestorContainer))return;
+        const marks=[...list.querySelectorAll('mark[data-search-hit],mark[data-search-part],.note-search-excerpt')];
+        if(!marks.some(node=>range.intersectsNode(node)))return;
+        const box=document.createElement('div');let content=range.cloneContents();
+        // Keep the formatting around a selection that sits inside one bold / coloured run (as the browser would).
+        for(let node=range.commonAncestorContainer.nodeType===Node.ELEMENT_NODE?range.commonAncestorContainer:range.commonAncestorContainer.parentElement;
+            node&&!node.matches('.note-text,.note-content-area,.note-item,#note-list');node=node.parentElement){
+            if(!INLINE_WRAPPERS.has(node.localName)||node.matches('mark[data-search-hit],mark[data-search-part]'))continue;
+            const wrapper=node.cloneNode(false);wrapper.append(content);content=document.createDocumentFragment();content.append(wrapper);
+        }
+        box.append(content);
+        box.querySelectorAll('.note-search-excerpt').forEach(node=>node.remove());
+        box.querySelectorAll('mark[data-search-hit],mark[data-search-part]').forEach(mark=>mark.replaceWith(...mark.childNodes));
+        // Plain text as shown on screen, without the search summary lines.
+        document.documentElement.classList.add('note-copying');
+        const plain=selection.toString();
+        document.documentElement.classList.remove('note-copying');
+        event.preventDefault();
+        event.clipboardData.setData('text/html',box.innerHTML);
+        event.clipboardData.setData('text/plain',plain);
+    }
     function clear() { document.getElementById('search-input').value='';cursor=null;filterNotes();document.getElementById('search-input').focus(); }
     function initialize() {
         if (initialized) return; initialized=true;
@@ -239,6 +268,7 @@ const noteSearchNavigation = (() => {
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
         panel.addEventListener('click',event=>{const step=event.target.closest('[data-search-step]');if(step)void move(Number(step.dataset.searchStep));if(event.target.closest('[data-search-clear]'))clear();});
         document.getElementById('search-input').addEventListener('compositionend',()=>handleSearchInput());
+        document.addEventListener('copy',copyWithoutSearchMarks);
         window.addEventListener('keydown',event=>{if(event.key==='F3'&&!document.querySelector('.modal-overlay.active')&&query()){event.preventDefault();void move(event.shiftKey?-1:1);}});
     }
     return {initialize,decorate,update,move,excerpt,layoutDock};

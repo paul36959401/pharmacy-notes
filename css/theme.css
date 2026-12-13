@@ -732,3 +732,6 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 #editor-color-cycle-hint .color-cycle-row {display: flex; align-items: center; flex-wrap: wrap; gap: 6px;}
 #editor-color-cycle-hint .color-cycle-row + .color-cycle-row {padding-top: 7px; border-top: 1px dashed #e2e8f0;}
 #editor-color-cycle-hint .color-cycle-swatch {flex: 0 0 16px; width: 16px; height: 16px;}
+
+/* 複製時不要帶到搜尋摘要那一行（只在複製的一瞬間） */
+.note-copying .note-search-excerpt {display: none !important;}

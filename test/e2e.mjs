@@ -977,6 +977,27 @@ try {
         check(await page.evaluate(id => !noteMemo.checked(id) && document.querySelector('.note-memo-button[data-note-memo="' + id + '"]')?.getAttribute('aria-pressed') === 'false', firstId), '✕ takes a note out of 備忘錄 and empties its check');
         await page.evaluate(() => noteMemo.close()); await page.evaluate(() => noteMemo.flush());
     }
+    // 搜尋時複製筆記：搜尋的字不能在貼上後變成黃色螢光筆（真正的螢光筆、粗體要留著）。
+    {
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
+        await page.evaluate(() => {notesData.unshift({id: 'copy-a', title: '', text: '<p><b>Rifampin</b>：抑制 DNA dependent <mark>RNA Polymerase</mark>，阻止細菌合成</p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}, {id: 'copy-b', title: '', text: '<p>貼到這裡：</p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}); filterNotes();});
+        await page.fill('#search-input', 'Rifampin'); await page.evaluate(() => handleSearchInput()); await page.waitForTimeout(800);
+        await page.evaluate(() => {const p = document.querySelector('.note-item[data-id="copy-a"] .note-text p'); const r = document.createRange(); r.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(r);});
+        await page.keyboard.press('Control+c'); await page.waitForTimeout(300);
+        const copied = await page.evaluate(async () => {const out = {}; for (const item of await navigator.clipboard.read()) for (const type of item.types) out[type] = await (await item.getType(type)).text(); return out;});
+        await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(300);
+        await page.evaluate(() => openEditModal('copy-b')); await page.waitForTimeout(700);
+        await page.evaluate(() => {const ed = document.getElementById('modal-text'); ed.focus(); const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);});
+        await page.keyboard.press('Control+v'); await page.waitForTimeout(500);
+        const pasted = await page.evaluate(() => document.getElementById('modal-text').innerHTML);
+        check(!/data-search/.test(copied['text/html']) && !/<mark[^>]*>[^<]*Rifampin/.test(pasted) && /<b[^>]*>Rifampin<\/b>/.test(pasted) && /<mark[^>]*>\s*RNA Polymerase<\/mark>/.test(pasted),
+            'copying a note while searching: the searched word pastes as plain text; bold and real highlights stay: ' + pasted);
+        const old = await page.evaluate(() => {const ed = document.getElementById('modal-text'); const dt = new DataTransfer(); dt.setData('text/html', '<mark data-search-hit="1" style="background: transparent;">搜尋字</mark><mark style="background: rgb(254, 240, 138);">螢光筆</mark>'); dt.setData('text/plain', '搜尋字螢光筆'); ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); return ed.innerHTML;});
+        check(!/<mark[^>]*>搜尋字/.test(old) && /<mark[^>]*>螢光筆<\/mark>/.test(old), 'pasting something copied before this fix: the search word is plain, the real highlight stays');
+        await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => !String(n.id).startsWith('copy-')); autoSave(100); filterNotes();});
+        await page.waitForTimeout(400);
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);
