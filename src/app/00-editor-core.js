@@ -715,7 +715,8 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         const existing = Array.isArray(editorColorMemory[pickerId]) ? editorColorMemory[pickerId] : [];
 
         let listChanged = false;
-        if (!existing.includes(color)) {
+        // The 7 fixed palette colours are always there; they never join the saved colours.
+        if (!existing.includes(color) && !editorFixedColorName(pickerId, color)) {
             if (existing.length < EDITOR_COLOR_MEMORY_LIMIT) {
                 editorColorMemory[pickerId] = [...existing, color];
                 listChanged = true;

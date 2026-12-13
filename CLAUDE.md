@@ -31,6 +31,12 @@
   colours, never removed, not counted in the 16; row 2 = the owner's own saved colours.
   With the palette open, holding F / H keeps cycling (after 500 ms, one colour every 200 ms) until the key is let go.
 
+- Mouse shortcuts (`src/app/99-mouse-shortcuts.js`): right button held + wheel = page (while searching: hit);
+  the right-click menu is skipped only after such a wheel turn (Windows fires contextmenu after mouseup). Editor: left
+  click on the selected text = text colour, middle click on it = highlighter (last colour, `toggleFormatColor(...,
+  {remember:false})`, same click again = off). Outside the editor: middle click = 備忘錄 (not on links). Middle-button
+  actions run on mouseup with preventDefault (no auto-scroll, no paste). Side buttons unchanged (`10-notes-and-filters.js`).
+
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
    (version `vN`, date, short user-facing lines in 繁體中文 — the same "新增了…" text given to the owner).

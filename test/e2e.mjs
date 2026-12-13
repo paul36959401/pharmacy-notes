@@ -998,6 +998,44 @@ try {
         await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => !String(n.id).startsWith('copy-')); autoSave(100); filterNotes();});
         await page.waitForTimeout(400);
     }
+    // 滑鼠快捷鍵：按住右鍵＋滾輪翻頁（搜尋時跳下一處）；編輯時在選取的字上按左鍵＝文字色、中鍵＝螢光筆（再按一次取消）；編輯畫面外按中鍵＝備忘錄。
+    {
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
+        await page.setViewportSize({width: 1280, height: 860});
+        await page.evaluate(() => {document.getElementById('search-input').value = ''; filterNotes(); document.getElementById('note-page-size').value = '5'; document.getElementById('note-page-size').dispatchEvent(new Event('change'));});
+        await page.waitForTimeout(600);
+        const pageNo = () => page.evaluate(() => noteBrowse.state().page);
+        await page.mouse.move(640, 450);
+        const p0 = await pageNo();
+        await page.mouse.down({button: 'right'}); await page.mouse.wheel(0, 120); await page.waitForTimeout(300);
+        const p1 = await pageNo(); await page.mouse.wheel(0, -120); await page.waitForTimeout(300); const p2 = await pageNo();
+        await page.mouse.up({button: 'right'});
+        const blocked = await page.evaluate(() => {const e = new MouseEvent('contextmenu', {bubbles: true, cancelable: true}); document.getElementById('note-list').dispatchEvent(e); return e.defaultPrevented;});
+        await page.mouse.down({button: 'right'}); await page.mouse.up({button: 'right'});
+        const plain = await page.evaluate(() => {const e = new MouseEvent('contextmenu', {bubbles: true, cancelable: true}); document.getElementById('note-list').dispatchEvent(e); return e.defaultPrevented;});
+        await page.mouse.wheel(0, 300); await page.waitForTimeout(300); const p3 = await pageNo();
+        check(p1 === p0 + 1 && p2 === p0 && blocked && !plain && p3 === p0, 'right button + wheel turns pages (down = next, up = previous); only then is the right-click menu skipped; plain wheel just scrolls: ' + JSON.stringify({p0, p1, p2, blocked, plain, p3}));
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.mouse.click(640, 450, {button: 'middle'}); await page.waitForTimeout(300); const memoOpen = await page.evaluate(() => noteMemo.isOpen());
+        await page.mouse.click(30, 450, {button: 'middle'}); await page.waitForTimeout(300); const memoClosed = await page.evaluate(() => !noteMemo.isOpen());
+        check(memoOpen && memoClosed, 'middle click outside the editor opens 備忘錄; again closes it');
+        await page.evaluate(() => {notesData.unshift({id: 'mouse-a', title: '', text: '<p>Rifampin 抑制 RNA 合成</p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}); filterNotes(); openEditModal('mouse-a');});
+        await page.waitForTimeout(700);
+        const used = await page.evaluate(() => ({text: document.getElementById('textColor').value, bg: getComputedStyle(Object.assign(document.body.appendChild(document.createElement('i')), {style: 'color:' + document.getElementById('bgColor').value})).color}));
+        await page.evaluate(() => document.body.lastElementChild.remove());
+        const selectWord = () => page.evaluate(() => {const ed = document.getElementById('modal-text'); ed.focus(); const t = ed.querySelector('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection(); const b = r.getBoundingClientRect(); return {x: b.left + b.width / 2, y: b.top + b.height / 2};});
+        const html = () => page.evaluate(() => document.querySelector('#modal-text p').innerHTML);
+        let at = await selectWord();
+        await page.mouse.click(at.x, at.y); await page.waitForTimeout(300); const t1 = await html();
+        await page.mouse.click(at.x, at.y); await page.waitForTimeout(300); const t2 = await html();
+        check(t1.includes(used.text) && !t2.includes(used.text), 'editor: left click on the selected words = last text colour; again = off: ' + JSON.stringify({t1, t2}));
+        at = await selectWord();
+        await page.mouse.click(at.x, at.y, {button: 'middle'}); await page.waitForTimeout(300); const h1 = await html();
+        await page.mouse.click(at.x, at.y, {button: 'middle'}); await page.waitForTimeout(300); const h2 = await html();
+        check(h1.includes(used.bg) && !h2.includes(used.bg) && await page.evaluate(() => !noteMemo.isOpen()), 'editor: middle click on the selected words = last highlighter colour; again = off: ' + JSON.stringify({h1, h2}));
+        await page.evaluate(() => {closeModal(); notesData = notesData.filter(n => n.id !== 'mouse-a'); autoSave(100); filterNotes();});
+        await page.setViewportSize({width: 1100, height: 900}); await page.waitForTimeout(400);
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);
