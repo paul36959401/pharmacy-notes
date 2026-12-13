@@ -5,7 +5,7 @@
 const noteDrawLog = (() => {
     'use strict';
     const KEEP_DAYS = 180, KEEP_SESSIONS = 1500;
-    const SCOPE_LABEL = {filtered: '目前篩選結果', all: '全部筆記', starred: '星號筆記', category: '分類筆記', review: '複習'};
+    const SCOPE_LABEL = {filtered: '目前篩選結果', all: '全部筆記', starred: '星號筆記', memo: '備忘錄筆記', category: '分類筆記', review: '複習'};
     let filter = 'all';
     const uid = () => crypto.randomUUID?.() || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 

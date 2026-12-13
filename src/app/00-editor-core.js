@@ -32,29 +32,22 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         panel.style.left = Math.max(8, Math.min(rect.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 8)) + 'px';
         panel.style.top = Math.max(8, Math.min(rect.bottom + 10, innerHeight - panel.offsetHeight - 8)) + 'px';
     }
-    function initializeNoteToolbar() {
-        const root = document.getElementById('note-toolbar'), tooltip = document.getElementById('note-toolbar-tooltip');
-        if (!root || root.dataset.initialized) return;
-        root.dataset.initialized = '1';
-        renderStarFilterControl();
+    /* Hover / focus name tags for icon buttons (top toolbar and the bottom bar). The name comes from
+       data-tool-label (or aria-label); detailFor(button) may add a second line. Above the button when
+       there is no room below it. */
+    function bindNoteToolbarTooltip(root, detailFor = () => '') {
+        const tooltip = document.getElementById('note-toolbar-tooltip');
         let target = null;
         function hide() {
             target?.removeAttribute('aria-describedby');
             target = null; tooltip.hidden = true;
         }
         function show(button) {
-            if (!button) return;
+            if (!button || !root.contains(button)) return;
             if (target !== button) target?.removeAttribute('aria-describedby');
             target = button;
-            const name = button.dataset.toolLabel || button.getAttribute('aria-label');
-            let detail = '';
-            if (button.disabled) detail = '請先返回編輯模式';
-            else if (button.id === 'fab-history') detail = '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
-            else if (button.id === 'btn-category-overview') detail = '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
-            else if (button.id === 'fab-add') detail = '滑鼠側鍵上：新增；編輯筆記時儲存';
-            else if (button.id === 'sync-status') detail = (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
-            tooltip.querySelector('strong').textContent = name;
-            tooltip.querySelector('small').textContent = detail;
+            tooltip.querySelector('strong').textContent = button.dataset.toolLabel || button.getAttribute('aria-label') || '';
+            tooltip.querySelector('small').textContent = detailFor(button) || button.dataset.toolDetail || '';
             tooltip.hidden = false;
             button.setAttribute('aria-describedby', tooltip.id);
             const rect = button.getBoundingClientRect();
@@ -63,25 +56,43 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             if (top + tooltip.offsetHeight > innerHeight - 8) top = rect.top - tooltip.offsetHeight - 9;
             tooltip.style.top = Math.max(8, top) + 'px';
         }
+        const named = node => node?.closest?.('[data-tool-label]');
         root.addEventListener('pointerover', event => {
             if (event.pointerType === 'touch') return;
-            const button = event.target.closest('button');
-            if (button && root.contains(button)) show(button);
+            show(named(event.target));
         });
         root.addEventListener('pointerout', event => { if (target && !target.contains(event.relatedTarget)) hide(); });
-        root.addEventListener('focusin', event => show(event.target.closest('button')));
+        root.addEventListener('focusin', event => show(named(event.target)));
         root.addEventListener('focusout', hide);
         root.addEventListener('click', hide);
-        new MutationObserver(() => { if (target) show(target); }).observe(root, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-tool-label','aria-pressed','disabled','data-sync-state']});
+        new MutationObserver(() => { if (target) { if (target.isConnected && !target.closest('[hidden]')) show(target); else hide(); } }).observe(root, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-tool-label','aria-pressed','disabled','data-sync-state','hidden']});
+        document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+        window.addEventListener('scroll', hide, {passive:true});
+        window.addEventListener('resize', hide, {passive:true});
+        return {show, hide};
+    }
+    function initializeNoteToolbar() {
+        const root = document.getElementById('note-toolbar');
+        if (!root || root.dataset.initialized) return;
+        root.dataset.initialized = '1';
+        renderStarFilterControl();
+        bindNoteToolbarTooltip(root, button => {
+            if (button.disabled) return '請先返回編輯模式';
+            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
+            if (button.id === 'btn-category-overview') return '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
+            if (button.id === 'fab-add') return '滑鼠側鍵上：新增；編輯筆記時儲存';
+            if (button.id === 'sync-status') return (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
+            return '';
+        });
         document.addEventListener('pointerdown', event => {
             const panel = document.getElementById('sync-details');
             if (panel && !panel.hidden && !panel.contains(event.target) && !document.getElementById('sync-status').contains(event.target)) panel.hidden = true;
         }, true);
         document.addEventListener('keydown', event => {
-            if (event.key === 'Escape') { hide(); const panel = document.getElementById('sync-details'); if (panel) panel.hidden = true; }
+            if (event.key === 'Escape') { const panel = document.getElementById('sync-details'); if (panel) panel.hidden = true; }
         });
-        window.addEventListener('scroll', () => { hide(); positionToolbarSyncDetails(); }, {passive:true});
-        window.addEventListener('resize', () => { hide(); positionToolbarSyncDetails(); }, {passive:true});
+        window.addEventListener('scroll', positionToolbarSyncDetails, {passive:true});
+        window.addEventListener('resize', positionToolbarSyncDetails, {passive:true});
     }
 
 
@@ -1429,7 +1440,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
 
     function initializeDismissibleNotePanels() {
-        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw']];
+        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw'],['memoModal',closeMemoModal,'dock-memo']];
         panels.forEach(([id,close,triggerId])=>{
             const overlay=document.getElementById(id);let startedOnBackdrop=false,endedOnBackdrop=false;
             overlay.addEventListener('pointerdown',event=>{startedOnBackdrop=event.target===overlay&&event.button===0;});

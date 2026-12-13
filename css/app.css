@@ -3656,11 +3656,6 @@ img.note-image-text-match {
 #note-reader-dock[hidden] {
   display: none;
 }
-#note-reader-dock #note-search-navigation {
-  margin: 0;
-  box-sizing: border-box;
-  box-shadow: 0 3px 15px #223b2b16;
-}
 body.note-reader-docked {
   padding-bottom: calc(var(--note-reader-dock-height, 110px) + 30px + env(safe-area-inset-bottom));
 }
@@ -3670,25 +3665,6 @@ body.note-reader-docked .preview-mode-toast {
 @media (max-width: 650px) {
   #note-reader-dock {
     max-width: calc(100vw - 10px);
-  }
-  #note-reader-dock #note-search-navigation {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0,1fr));
-    gap: 4px;
-    padding: 6px;
-  }
-  #note-reader-dock #note-search-navigation[hidden] {
-    display: none;
-  }
-  #note-reader-dock #note-search-navigation > span {
-    grid-column: 1 / -1;
-    min-width: 0;
-    font-size: 12px;
-  }
-  #note-reader-dock #note-search-navigation button {
-    padding: 5px 8px;
-    min-height: 38px;
-    white-space: nowrap;
   }
 }
 @media print {
@@ -4134,11 +4110,6 @@ body {
   box-shadow: 0 4px 20px #24493a12;
   backdrop-filter: none;
   background: #fff;
-}
-#note-reader-dock #note-search-navigation {
-  background: #f5faf8;
-  border-color: #c7dbd2;
-  border-radius: 13px;
 }
 #note-quick-actions {
   display: flex;

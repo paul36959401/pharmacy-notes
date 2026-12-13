@@ -51,7 +51,7 @@
                 event.target.closest(
                     '.inline-note-image, .note-image-frame, img, ' +
                     '.note-category-chip, .note-category-add, ' +
-                    '.star-icon, .note-star-button, .btn-delete, .note-internal-link, ' +
+                    '.star-icon, .note-star-button, .note-memo-button, .btn-delete, .note-internal-link, ' +
                     'a, button'
                 )
             ) {
@@ -153,6 +153,7 @@
                         </button>
                         <div class="note-number">${absoluteIndex + 1}.</div>
                     </div>
+                    ${noteMemo.buttonHtml(note.id)}
                     <div class="note-category-stack">${categoryRailHtml}</div>
                     <button
                         type="button"

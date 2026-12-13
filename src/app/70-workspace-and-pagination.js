@@ -5,6 +5,19 @@ function initializeDriveWorkspace(){
     // 購物紀錄 lives in the same site (shopping.html), so it is in the same menu.
     {const option=document.createElement('option');option.value='__shopping';option.textContent='🛍 購物紀錄';select.append(option);}
     select.value=boot.book;document.title=boot.title+'｜藥學筆記雲端工作台';
+    // The bottom bar has the same menu, so you can change subject without scrolling back up.
+    const dockBook=document.getElementById('note-dock-book');
+    if(dockBook){
+        for(const option of select.options)dockBook.append(new Option(option.textContent,option.value));
+        const mirror=()=>{dockBook.value=select.value;dockBook.disabled=select.disabled;};mirror();
+        let requested=null;
+        new MutationObserver(()=>{
+            const wanted=requested;mirror();
+            // Switching was refused (unsynced changes): say so here, the message at the top is out of sight.
+            if(wanted&&!select.disabled&&select.value!==wanted){requested=null;showPreviewModeToast('這個科目還有內容在同步，等同步完成再切換。');}
+        }).observe(select,{attributes:true,attributeFilter:['disabled']});
+        dockBook.addEventListener('change',()=>{requested=dockBook.value;select.value=dockBook.value;select.dispatchEvent(new Event('change'));});
+    }
     const message=document.getElementById('drive-message'),migrate=document.getElementById('drive-migrate'),convert=document.getElementById('drive-convert'),importButton=document.getElementById('drive-import'),cancel=document.getElementById('drive-cancel');
     let active=null,resultText='';
     function update(){

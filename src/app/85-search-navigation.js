@@ -15,9 +15,21 @@ const noteSearchNavigation = (() => {
         cancelAnimationFrame(layoutFrame);
         layoutFrame=requestAnimationFrame(()=>{
             const dock=document.getElementById('note-reader-dock');if(!dock)return;
-            const quick=document.getElementById('note-quick-actions');if(quick)quick.hidden=document.getElementById('note-page-dock').hidden;
+            const pages=document.getElementById('note-page-dock'),panel=document.getElementById('note-search-navigation');
+            // The subject menu and the quick buttons stay while searching, even when nothing was found
+            // (that is exactly when you want to look in another subject).
+            const show=!pages.hidden||!panel.hidden||notesData.length>0;
+            for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
+            dock.classList.toggle('dock-searching',!panel.hidden);
             dock.hidden=[...dock.children].every(node=>node.hidden);
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
+            let lineTop=null;
+            for(const node of dock.children){
+                if(node.hidden||node.id==='note-reader-message')continue;
+                const top=node.offsetTop;
+                node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
+                lineTop=top;
+            }
             const height=dock.hidden?0:Math.ceil(dock.getBoundingClientRect().height);
             document.documentElement.style.setProperty('--note-reader-dock-height',height+'px');
         });
@@ -156,7 +168,11 @@ const noteSearchNavigation = (() => {
         const term = query(), list = candidates(); panel.hidden = !term;
         if (term !== lastQuery) { cursor = null; lastQuery = term; }
         const index = cursor ? list.findIndex(note=>String(note.id)===cursor.id) : -1;
-        panel.querySelector('[data-search-count]').textContent = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則 · 第 '+(cursor.hit+1)+' 處';
+        const long = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則・第 '+(cursor.hit+1)+' 處';
+        const short = !list.length ? '0 則' : index < 0 ? list.length+' 則' : (index+1)+'／'+list.length;
+        const count = panel.querySelector('[data-search-count]');
+        count.querySelector('.dock-long').textContent = long; count.querySelector('.dock-short').textContent = short;
+        count.dataset.toolLabel = long;
         panel.querySelectorAll('[data-search-step]').forEach(button=>button.disabled=!list.length||busy);
         layoutDock();
     }
@@ -191,15 +207,34 @@ const noteSearchNavigation = (() => {
     function clear() { document.getElementById('search-input').value='';cursor=null;filterNotes();document.getElementById('search-input').focus(); }
     function initialize() {
         if (initialized) return; initialized=true;
-        const panel = document.createElement('div'); panel.id='note-search-navigation';panel.hidden=true;
-        panel.setAttribute('role','region');panel.setAttribute('aria-label','搜尋結果定位');
-        panel.innerHTML='<span data-search-count role="status" aria-live="polite"></span><button type="button" data-search-step="-1">上一處</button><button type="button" data-search-step="1">下一處</button><button type="button" data-search-clear>清除搜尋</button>';
+        const icon=paths=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+paths+'</svg>';
+        const iconButton=(attrs,label,paths,detail='')=>'<button type="button" class="dock-icon" '+attrs+' aria-label="'+label+'" data-tool-label="'+label+'"'+(detail?' data-tool-detail="'+detail+'"':'')+'>'+icon(paths)+'</button>';
+        const panel = document.createElement('div'); panel.id='note-search-navigation';panel.hidden=true;panel.className='dock-group';
+        panel.setAttribute('role','group');panel.setAttribute('aria-label','搜尋結果定位');
+        panel.innerHTML='<span data-search-count role="status" aria-live="polite"><span class="dock-long"></span><span class="dock-short" aria-hidden="true"></span></span>'
+            +iconButton('data-search-step="-1"','上一處','<path d="m6 15 6-6 6 6"/>','Shift+F3')
+            +iconButton('data-search-step="1"','下一處','<path d="m6 9 6 6 6-6"/>','F3')
+            +iconButton('data-search-clear','清除搜尋','<path d="M6 6l12 12M18 6 6 18"/>');
         const pagination=document.getElementById('note-page-dock'),dock=document.createElement('div');
         dock.id='note-reader-dock';dock.hidden=true;
-        const quick=document.createElement('div');quick.id='note-quick-actions';quick.setAttribute('role','group');quick.setAttribute('aria-label','閱讀快捷操作');
-        quick.innerHTML='<button type="button" data-reader-quick="search">搜尋</button><button type="button" data-reader-quick="add">＋ 筆記</button><button type="button" data-reader-quick="categories">分類</button><button type="button" data-reader-quick="top" aria-label="回到頁面頂端">↑ 頂端</button><button type="button" data-reader-quick="bottom" aria-label="前往目前這一頁底部">↓ 底部</button>';
-        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
-        pagination.before(dock);dock.append(quick,panel,pagination);
+        // 科目選單 (filled in and wired by initializeDriveWorkspace, the same as the one at the top).
+        const book=document.createElement('div');book.id='note-dock-book-group';book.className='dock-group';book.hidden=true;
+        book.innerHTML='<select id="note-dock-book" aria-label="切換科目" data-tool-label="切換科目"></select>';
+        const quick=document.createElement('div');quick.id='note-quick-actions';quick.className='dock-group';quick.hidden=true;quick.setAttribute('role','group');quick.setAttribute('aria-label','閱讀快捷操作');
+        quick.innerHTML=iconButton('data-reader-quick="search"','搜尋','<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>')
+            +iconButton('data-reader-quick="add"','新增筆記','<path d="M12 5v14M5 12h14"/>')
+            +iconButton('data-reader-quick="categories"','分類總覽','<path d="M3 3h7l10.4 10.4a2 2 0 0 1 0 2.8l-4.2 4.2a2 2 0 0 1-2.8 0L3 11V3Z"/><circle cx="7" cy="7" r="1"/>')
+            +iconButton('data-reader-quick="memo" id="dock-memo"','備忘錄','<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5h6v3H9z"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/><path d="M8.5 17.5h7"/>','M')
+            +iconButton('data-reader-quick="top"','回到頂端','<path d="M5 4h14"/><path d="M12 20V8"/><path d="m7 13 5-5 5 5"/>')
+            +iconButton('data-reader-quick="bottom"','到這一頁底部','<path d="M5 20h14"/><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/>');
+        quick.querySelector('#dock-memo').insertAdjacentHTML('beforeend','<span class="dock-memo-dot" hidden></span>');
+        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
+        // Page buttons: their names move from the browser's title tag to the same name tag as the other icons.
+        pagination.querySelectorAll(':scope > button[title]').forEach(button=>{const [name,detail]=button.title.split('（');button.dataset.toolLabel=name;if(detail)button.dataset.toolDetail=detail.replace(/）$/,'').replace('；',' · ');button.removeAttribute('title');button.classList.add('dock-icon');});
+        noteMemo.paintDot();
+        const message=document.getElementById('note-reader-message');
+        pagination.before(dock);dock.append(book,quick,panel,pagination);if(message)dock.append(message);
+        if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
         panel.addEventListener('click',event=>{const step=event.target.closest('[data-search-step]');if(step)void move(Number(step.dataset.searchStep));if(event.target.closest('[data-search-clear]'))clear();});

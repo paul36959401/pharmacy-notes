@@ -891,6 +891,53 @@ try {
         check(after === before, 'clearing the search leaves the note exactly as it was');
         await page.evaluate(() => {notesData = notesData.filter(n => n.id !== 'find-a'); autoSave(100); filterNotes();});
     }
+    // 底部工具列合成一排；備忘錄（綠色勾勾 + 打字框，存在 Drive 的 nd-memo.json，所有科目共用）。
+    {
+        await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
+        const firstId = await page.evaluate(() => {document.getElementById('search-input').value = ''; filterNotes(); window.scrollTo(0, 0); return String(getNormallyFilteredNotes()[0].id);});
+        await page.setViewportSize({width: 960, height: 900});
+        await page.fill('#search-input', '筆記'); await page.evaluate(() => handleSearchInput()); await page.waitForTimeout(500);
+        await page.keyboard.press('F3'); await page.waitForTimeout(900);
+        const bar = await page.evaluate(() => {const dock = document.getElementById('note-reader-dock'), parts = ['note-dock-book-group', 'note-quick-actions', 'note-search-navigation', 'note-page-dock'].map(id => document.getElementById(id));
+            const tops = parts.filter(p => !p.hidden).map(p => p.offsetTop).sort((a, b) => a - b); return {rows: tops.filter((t, i) => !i || t - tops[i - 1] > 4).length, visible: parts.every(p => !p.hidden && p.parentElement === dock), width: Math.round(dock.getBoundingClientRect().width), first: !!document.getElementById('note-page-first'), book: document.getElementById('note-dock-book').value, books: document.getElementById('note-dock-book').options.length};});
+        check(bar.visible && bar.rows === 1 && bar.width < 900 && bar.first && bar.book === 'pharmacology' && bar.books >= 6, 'half a 27-inch screen: subject menu, quick icons, search stops and pages in ONE row, first/last page kept: ' + JSON.stringify(bar));
+        await page.setViewportSize({width: 390, height: 800});
+        await page.evaluate(() => window.scrollBy(0, -40)); await page.waitForTimeout(500);
+        const phone = await page.evaluate(() => {const tops = [...document.getElementById('note-reader-dock').children].filter(p => !p.hidden && p.id !== 'note-reader-message').map(p => p.offsetTop).sort((a, b) => a - b); return tops.filter((t, i) => !i || t - tops[i - 1] > 4).length;});
+        check(phone === 2, 'phone: the bar is at most two rows while searching (' + phone + ')');
+        await page.setViewportSize({width: 1100, height: 900});
+        await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(400);
+        const noteBefore = await page.evaluate(id => JSON.stringify(notesData.find(n => String(n.id) === id)), firstId);
+        await page.click('.note-memo-button[data-note-memo="' + firstId + '"]'); await page.waitForTimeout(300);
+        const ticked = await page.evaluate(id => ({pressed: document.querySelector('.note-memo-button[data-note-memo="' + id + '"]').getAttribute('aria-pressed'), dot: !document.querySelector('#dock-memo .dock-memo-dot').hidden, note: JSON.stringify(notesData.find(n => String(n.id) === id))}), firstId);
+        check(ticked.pressed === 'true' && ticked.dot && ticked.note === noteBefore, 'the check under the star turns green, the 備忘錄 icon gets a dot, the note itself is unchanged');
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press('m'); await page.waitForTimeout(400);
+        const list = await page.evaluate(() => ({open: document.getElementById('memoModal').classList.contains('active'), items: [...document.querySelectorAll('.memo-item')].map(li => li.textContent.trim()), day: document.querySelector('.memo-day h4')?.textContent}));
+        check(list.open && list.items.length === 1 && /藥理藥化/.test(list.items[0]) && list.day === '今天', 'M opens 備忘錄: the ticked note is listed under 今天 with its subject: ' + JSON.stringify(list));
+        await page.fill('#memo-text', '明天看 PPI'); await page.waitForTimeout(2600);
+        const cloud = await page.evaluate(async () => await noteDriveServer.rootJsonRead('nd-memo.json'));
+        check(cloud?.text === '明天看 PPI' && cloud?.notes?.['pharmacology:' + firstId]?.on === true, 'the tick and the typed text are saved in Drive (nd-memo.json): ' + JSON.stringify(cloud).slice(0, 200));
+        await page.focus('#memo-text'); await page.keyboard.type('m'); await page.waitForTimeout(200);
+        const stillOpen = await page.evaluate(() => document.getElementById('memoModal').classList.contains('active'));
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+        check(stillOpen && !(await page.evaluate(() => document.getElementById('memoModal').classList.contains('active'))), 'typing m in the box keeps it open; Esc closes it');
+        // Another device ticked a note of another subject and typed newer text: both arrive.
+        await page.evaluate(async () => {await noteMemo.flush(); await noteDriveServer.rootJsonUpdate('nd-memo.json', cur => ({...cur, notes: {...cur.notes, 'herbal:h1': {on: true, at: Date.now(), label: '銀杏：活血'}}, text: '手機打的', textAt: Date.now() + 1000}));});
+        await page.evaluate(() => noteMemo.pull(true)); await page.evaluate(() => noteMemo.open()); await page.waitForTimeout(400);
+        const merged = await page.evaluate(id => ({items: [...document.querySelectorAll('.memo-item')].map(li => li.textContent.trim()), text: document.getElementById('memo-text').value, mine: noteMemo.checked(id)}), firstId);
+        check(merged.items.length === 2 && merged.items.some(t => /生藥/.test(t) && /銀杏/.test(t)) && merged.text === '手機打的' && merged.mine, 'changes made on another device merge in (both ticks kept, newer text wins): ' + JSON.stringify(merged));
+        await page.click('.memo-open:has-text("藥理藥化")'); await page.waitForTimeout(900);
+        check(!(await page.evaluate(() => document.getElementById('memoModal').classList.contains('active'))) && await page.evaluate(id => !!document.querySelector('#note-list .note-item[data-id="' + id + '"].history-flash'), firstId), 'clicking a listed note closes 備忘錄 and shows that note');
+        await page.evaluate(() => {openRandomDrawModal(); document.getElementById('random-draw-scope').value = 'memo'; document.getElementById('random-draw-count').value = 5; performRandomDraw();}); await page.waitForTimeout(400);
+        const drawn = await page.evaluate(() => [...document.querySelectorAll('#note-list .note-item')].map(n => n.dataset.id));
+        check(drawn.length === 1 && drawn[0] === firstId, 'random draw 範圍「備忘錄裡打勾的筆記」draws only ticked notes of this subject: ' + JSON.stringify(drawn));
+        await page.evaluate(() => {clearRandomDraw(); openRandomDrawModal(); document.getElementById('random-draw-scope').value = 'filtered'; closeRandomDrawModal(); localStorage.removeItem('nd-random-draw');});
+        await page.evaluate(() => noteMemo.open()); await page.waitForTimeout(300);
+        await page.click('.memo-item:has-text("藥理藥化") .memo-remove'); await page.waitForTimeout(300);
+        check(await page.evaluate(id => !noteMemo.checked(id) && document.querySelector('.note-memo-button[data-note-memo="' + id + '"]')?.getAttribute('aria-pressed') === 'false', firstId), '✕ takes a note out of 備忘錄 and empties its check');
+        await page.evaluate(() => noteMemo.close()); await page.evaluate(() => noteMemo.flush());
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);

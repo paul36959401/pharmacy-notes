@@ -18,6 +18,14 @@
   `<span data-note-math="block|inline" contenteditable="false">LaTeX</span>` and drawn by KaTeX (assets/katex, MIT),
   loaded only when a formula is on screen (src/app/99-math.js). Never write formulas as plain √[…] text.
 
+- Bottom bar (`#note-reader-dock`, built in `src/app/85-search-navigation.js`): subject menu + quick icons + search stops
+  + page buttons in one row (phone: page buttons on a second row). `layoutDock()` marks the first group on each line
+  (`data-line-start`) so the thin separators are only drawn between groups on the same line. The owner uses the site
+  in half of a 27-inch screen and uses 第一頁／最後一頁 often: keep those buttons, keep it one row there.
+- 備忘錄 (`src/app/99-memo.js`): the green check under each note's star + a free text box, all subjects together, in the
+  Drive root file `nd-memo.json` (copy in localStorage `nd-memo`). Per note the newer tick/untick wins, for the text the
+  newer text wins. Ticks stay until removed by hand (owner's choice). Ticking never touches the note itself. Key M.
+
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
    (version `vN`, date, short user-facing lines in 繁體中文 — the same "新增了…" text given to the owner).

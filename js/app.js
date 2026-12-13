@@ -33,29 +33,22 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         panel.style.left = Math.max(8, Math.min(rect.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 8)) + 'px';
         panel.style.top = Math.max(8, Math.min(rect.bottom + 10, innerHeight - panel.offsetHeight - 8)) + 'px';
     }
-    function initializeNoteToolbar() {
-        const root = document.getElementById('note-toolbar'), tooltip = document.getElementById('note-toolbar-tooltip');
-        if (!root || root.dataset.initialized) return;
-        root.dataset.initialized = '1';
-        renderStarFilterControl();
+    /* Hover / focus name tags for icon buttons (top toolbar and the bottom bar). The name comes from
+       data-tool-label (or aria-label); detailFor(button) may add a second line. Above the button when
+       there is no room below it. */
+    function bindNoteToolbarTooltip(root, detailFor = () => '') {
+        const tooltip = document.getElementById('note-toolbar-tooltip');
         let target = null;
         function hide() {
             target?.removeAttribute('aria-describedby');
             target = null; tooltip.hidden = true;
         }
         function show(button) {
-            if (!button) return;
+            if (!button || !root.contains(button)) return;
             if (target !== button) target?.removeAttribute('aria-describedby');
             target = button;
-            const name = button.dataset.toolLabel || button.getAttribute('aria-label');
-            let detail = '';
-            if (button.disabled) detail = '請先返回編輯模式';
-            else if (button.id === 'fab-history') detail = '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
-            else if (button.id === 'btn-category-overview') detail = '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
-            else if (button.id === 'fab-add') detail = '滑鼠側鍵上：新增；編輯筆記時儲存';
-            else if (button.id === 'sync-status') detail = (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
-            tooltip.querySelector('strong').textContent = name;
-            tooltip.querySelector('small').textContent = detail;
+            tooltip.querySelector('strong').textContent = button.dataset.toolLabel || button.getAttribute('aria-label') || '';
+            tooltip.querySelector('small').textContent = detailFor(button) || button.dataset.toolDetail || '';
             tooltip.hidden = false;
             button.setAttribute('aria-describedby', tooltip.id);
             const rect = button.getBoundingClientRect();
@@ -64,25 +57,43 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             if (top + tooltip.offsetHeight > innerHeight - 8) top = rect.top - tooltip.offsetHeight - 9;
             tooltip.style.top = Math.max(8, top) + 'px';
         }
+        const named = node => node?.closest?.('[data-tool-label]');
         root.addEventListener('pointerover', event => {
             if (event.pointerType === 'touch') return;
-            const button = event.target.closest('button');
-            if (button && root.contains(button)) show(button);
+            show(named(event.target));
         });
         root.addEventListener('pointerout', event => { if (target && !target.contains(event.relatedTarget)) hide(); });
-        root.addEventListener('focusin', event => show(event.target.closest('button')));
+        root.addEventListener('focusin', event => show(named(event.target)));
         root.addEventListener('focusout', hide);
         root.addEventListener('click', hide);
-        new MutationObserver(() => { if (target) show(target); }).observe(root, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-tool-label','aria-pressed','disabled','data-sync-state']});
+        new MutationObserver(() => { if (target) { if (target.isConnected && !target.closest('[hidden]')) show(target); else hide(); } }).observe(root, {subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-tool-label','aria-pressed','disabled','data-sync-state','hidden']});
+        document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+        window.addEventListener('scroll', hide, {passive:true});
+        window.addEventListener('resize', hide, {passive:true});
+        return {show, hide};
+    }
+    function initializeNoteToolbar() {
+        const root = document.getElementById('note-toolbar');
+        if (!root || root.dataset.initialized) return;
+        root.dataset.initialized = '1';
+        renderStarFilterControl();
+        bindNoteToolbarTooltip(root, button => {
+            if (button.disabled) return '請先返回編輯模式';
+            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
+            if (button.id === 'btn-category-overview') return '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
+            if (button.id === 'fab-add') return '滑鼠側鍵上：新增；編輯筆記時儲存';
+            if (button.id === 'sync-status') return (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
+            return '';
+        });
         document.addEventListener('pointerdown', event => {
             const panel = document.getElementById('sync-details');
             if (panel && !panel.hidden && !panel.contains(event.target) && !document.getElementById('sync-status').contains(event.target)) panel.hidden = true;
         }, true);
         document.addEventListener('keydown', event => {
-            if (event.key === 'Escape') { hide(); const panel = document.getElementById('sync-details'); if (panel) panel.hidden = true; }
+            if (event.key === 'Escape') { const panel = document.getElementById('sync-details'); if (panel) panel.hidden = true; }
         });
-        window.addEventListener('scroll', () => { hide(); positionToolbarSyncDetails(); }, {passive:true});
-        window.addEventListener('resize', () => { hide(); positionToolbarSyncDetails(); }, {passive:true});
+        window.addEventListener('scroll', positionToolbarSyncDetails, {passive:true});
+        window.addEventListener('resize', positionToolbarSyncDetails, {passive:true});
     }
 
 
@@ -1430,7 +1441,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
 
     function initializeDismissibleNotePanels() {
-        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw']];
+        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw'],['memoModal',closeMemoModal,'dock-memo']];
         panels.forEach(([id,close,triggerId])=>{
             const overlay=document.getElementById(id);let startedOnBackdrop=false,endedOnBackdrop=false;
             overlay.addEventListener('pointerdown',event=>{startedOnBackdrop=event.target===overlay&&event.button===0;});
@@ -3004,6 +3015,11 @@ const noteActions = (() => {
 
     function locateHistoryNote(id) {
         closeHistoryModal();
+        locateNote(id);
+    }
+
+    /* Show one note in the list: clear search / star / category filters, go to its page, scroll to it and flash it. */
+    function locateNote(id) {
         clearRandomDraw(false);
         noteBrowse.requestReveal(id);
         document.getElementById('search-input').value = '';
@@ -3118,16 +3134,16 @@ const noteActions = (() => {
 
         searchRenderTimer = setTimeout(filterNotes, 90);
     }
-    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>getNoteCategoryIds(n).includes(activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
+    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='memo')return notesData.filter(n=>noteMemo.checked(n.id));if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>getNoteCategoryIds(n).includes(activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
     function savedRandomDraw(){try{return JSON.parse(localStorage.getItem('nd-random-draw')||'{}')}catch(_){return {}}}
     function openRandomDrawModal(){const s=document.getElementById('random-draw-scope'),saved=savedRandomDraw();s.value=activeCategoryFilterId?'category':(saved.scope||(randomDrawState.scope!=='review'&&randomDrawState.scope)||'filtered');if(s.value==='category'&&!activeCategoryFilterId)s.value='filtered';document.getElementById('random-draw-count').value=saved.count||randomDrawState.count||1;if(s.value==='review'||![...s.options].some(o=>o.value===s.value))s.value='filtered';updateRandomCandidateHint();noteDrawLog.refreshEntry();document.getElementById('randomDrawModal').classList.add('active')}
     function closeRandomDrawModal(){document.getElementById('randomDrawModal').classList.remove('active')}
-    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
+    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄裡打勾的筆記（這個科目）',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
     function shuffledCopy(items){const a=[...items];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-    function performRandomDraw(reuse=false){const scope=reuse?randomDrawState.scope:(document.getElementById('random-draw-scope')?.value||'filtered'),count=reuse?randomDrawState.count:Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),c=getRandomCandidates(scope);if(!c.length)return alert(scope==='category'&&!activeCategoryFilterId?'請先在分類總覽選擇一個分類。':'目前範圍內沒有可以抽取的筆記。');const selected=shuffledCopy(c).slice(0,Math.min(count,c.length));if(!reuse&&scope!=='review')try{localStorage.setItem('nd-random-draw',JSON.stringify({scope,count}))}catch(_){}randomDrawState={active:true,selectedIds:selected.map(n=>n.id),count,scope,sessionId:noteDrawLog.record(selected,scope)};closeRandomDrawModal();renderNotes(selected);updateRandomFilterBar();window.scrollTo({top:0,behavior:'smooth'})}
+    function performRandomDraw(reuse=false){const scope=reuse?randomDrawState.scope:(document.getElementById('random-draw-scope')?.value||'filtered'),count=reuse?randomDrawState.count:Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),c=getRandomCandidates(scope);if(!c.length)return alert(scope==='category'&&!activeCategoryFilterId?'請先在分類總覽選擇一個分類。':scope==='memo'?'這個科目還沒有打勾放進備忘錄的筆記。':'目前範圍內沒有可以抽取的筆記。');const selected=shuffledCopy(c).slice(0,Math.min(count,c.length));if(!reuse&&scope!=='review')try{localStorage.setItem('nd-random-draw',JSON.stringify({scope,count}))}catch(_){}randomDrawState={active:true,selectedIds:selected.map(n=>n.id),count,scope,sessionId:noteDrawLog.record(selected,scope)};closeRandomDrawModal();renderNotes(selected);updateRandomFilterBar();window.scrollTo({top:0,behavior:'smooth'})}
     function repeatRandomDraw(){randomDrawState.active&&randomDrawState.scope!=='review'?performRandomDraw(true):openRandomDrawModal()}
     function clearRandomDraw(refresh=true){randomDrawState.active=false;randomDrawState.selectedIds=[];updateRandomFilterBar();if(refresh)filterNotes()}
-    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
+    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄的筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
 
     function executeSwap() {
         if (previewModeBlocksEditing()) return;
@@ -3222,7 +3238,7 @@ const noteActions = (() => {
                 event.target.closest(
                     '.inline-note-image, .note-image-frame, img, ' +
                     '.note-category-chip, .note-category-add, ' +
-                    '.star-icon, .note-star-button, .btn-delete, .note-internal-link, ' +
+                    '.star-icon, .note-star-button, .note-memo-button, .btn-delete, .note-internal-link, ' +
                     'a, button'
                 )
             ) {
@@ -3324,6 +3340,7 @@ const noteActions = (() => {
                         </button>
                         <div class="note-number">${absoluteIndex + 1}.</div>
                     </div>
+                    ${noteMemo.buttonHtml(note.id)}
                     <div class="note-category-stack">${categoryRailHtml}</div>
                     <button
                         type="button"
@@ -7118,6 +7135,19 @@ function initializeDriveWorkspace(){
     // 購物紀錄 lives in the same site (shopping.html), so it is in the same menu.
     {const option=document.createElement('option');option.value='__shopping';option.textContent='🛍 購物紀錄';select.append(option);}
     select.value=boot.book;document.title=boot.title+'｜藥學筆記雲端工作台';
+    // The bottom bar has the same menu, so you can change subject without scrolling back up.
+    const dockBook=document.getElementById('note-dock-book');
+    if(dockBook){
+        for(const option of select.options)dockBook.append(new Option(option.textContent,option.value));
+        const mirror=()=>{dockBook.value=select.value;dockBook.disabled=select.disabled;};mirror();
+        let requested=null;
+        new MutationObserver(()=>{
+            const wanted=requested;mirror();
+            // Switching was refused (unsynced changes): say so here, the message at the top is out of sight.
+            if(wanted&&!select.disabled&&select.value!==wanted){requested=null;showPreviewModeToast('這個科目還有內容在同步，等同步完成再切換。');}
+        }).observe(select,{attributes:true,attributeFilter:['disabled']});
+        dockBook.addEventListener('change',()=>{requested=dockBook.value;select.value=dockBook.value;select.dispatchEvent(new Event('change'));});
+    }
     const message=document.getElementById('drive-message'),migrate=document.getElementById('drive-migrate'),convert=document.getElementById('drive-convert'),importButton=document.getElementById('drive-import'),cancel=document.getElementById('drive-cancel');
     let active=null,resultText='';
     function update(){
@@ -7718,9 +7748,21 @@ const noteSearchNavigation = (() => {
         cancelAnimationFrame(layoutFrame);
         layoutFrame=requestAnimationFrame(()=>{
             const dock=document.getElementById('note-reader-dock');if(!dock)return;
-            const quick=document.getElementById('note-quick-actions');if(quick)quick.hidden=document.getElementById('note-page-dock').hidden;
+            const pages=document.getElementById('note-page-dock'),panel=document.getElementById('note-search-navigation');
+            // The subject menu and the quick buttons stay while searching, even when nothing was found
+            // (that is exactly when you want to look in another subject).
+            const show=!pages.hidden||!panel.hidden||notesData.length>0;
+            for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
+            dock.classList.toggle('dock-searching',!panel.hidden);
             dock.hidden=[...dock.children].every(node=>node.hidden);
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
+            let lineTop=null;
+            for(const node of dock.children){
+                if(node.hidden||node.id==='note-reader-message')continue;
+                const top=node.offsetTop;
+                node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
+                lineTop=top;
+            }
             const height=dock.hidden?0:Math.ceil(dock.getBoundingClientRect().height);
             document.documentElement.style.setProperty('--note-reader-dock-height',height+'px');
         });
@@ -7859,7 +7901,11 @@ const noteSearchNavigation = (() => {
         const term = query(), list = candidates(); panel.hidden = !term;
         if (term !== lastQuery) { cursor = null; lastQuery = term; }
         const index = cursor ? list.findIndex(note=>String(note.id)===cursor.id) : -1;
-        panel.querySelector('[data-search-count]').textContent = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則 · 第 '+(cursor.hit+1)+' 處';
+        const long = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則・第 '+(cursor.hit+1)+' 處';
+        const short = !list.length ? '0 則' : index < 0 ? list.length+' 則' : (index+1)+'／'+list.length;
+        const count = panel.querySelector('[data-search-count]');
+        count.querySelector('.dock-long').textContent = long; count.querySelector('.dock-short').textContent = short;
+        count.dataset.toolLabel = long;
         panel.querySelectorAll('[data-search-step]').forEach(button=>button.disabled=!list.length||busy);
         layoutDock();
     }
@@ -7894,15 +7940,34 @@ const noteSearchNavigation = (() => {
     function clear() { document.getElementById('search-input').value='';cursor=null;filterNotes();document.getElementById('search-input').focus(); }
     function initialize() {
         if (initialized) return; initialized=true;
-        const panel = document.createElement('div'); panel.id='note-search-navigation';panel.hidden=true;
-        panel.setAttribute('role','region');panel.setAttribute('aria-label','搜尋結果定位');
-        panel.innerHTML='<span data-search-count role="status" aria-live="polite"></span><button type="button" data-search-step="-1">上一處</button><button type="button" data-search-step="1">下一處</button><button type="button" data-search-clear>清除搜尋</button>';
+        const icon=paths=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+paths+'</svg>';
+        const iconButton=(attrs,label,paths,detail='')=>'<button type="button" class="dock-icon" '+attrs+' aria-label="'+label+'" data-tool-label="'+label+'"'+(detail?' data-tool-detail="'+detail+'"':'')+'>'+icon(paths)+'</button>';
+        const panel = document.createElement('div'); panel.id='note-search-navigation';panel.hidden=true;panel.className='dock-group';
+        panel.setAttribute('role','group');panel.setAttribute('aria-label','搜尋結果定位');
+        panel.innerHTML='<span data-search-count role="status" aria-live="polite"><span class="dock-long"></span><span class="dock-short" aria-hidden="true"></span></span>'
+            +iconButton('data-search-step="-1"','上一處','<path d="m6 15 6-6 6 6"/>','Shift+F3')
+            +iconButton('data-search-step="1"','下一處','<path d="m6 9 6 6 6-6"/>','F3')
+            +iconButton('data-search-clear','清除搜尋','<path d="M6 6l12 12M18 6 6 18"/>');
         const pagination=document.getElementById('note-page-dock'),dock=document.createElement('div');
         dock.id='note-reader-dock';dock.hidden=true;
-        const quick=document.createElement('div');quick.id='note-quick-actions';quick.setAttribute('role','group');quick.setAttribute('aria-label','閱讀快捷操作');
-        quick.innerHTML='<button type="button" data-reader-quick="search">搜尋</button><button type="button" data-reader-quick="add">＋ 筆記</button><button type="button" data-reader-quick="categories">分類</button><button type="button" data-reader-quick="top" aria-label="回到頁面頂端">↑ 頂端</button><button type="button" data-reader-quick="bottom" aria-label="前往目前這一頁底部">↓ 底部</button>';
-        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
-        pagination.before(dock);dock.append(quick,panel,pagination);
+        // 科目選單 (filled in and wired by initializeDriveWorkspace, the same as the one at the top).
+        const book=document.createElement('div');book.id='note-dock-book-group';book.className='dock-group';book.hidden=true;
+        book.innerHTML='<select id="note-dock-book" aria-label="切換科目" data-tool-label="切換科目"></select>';
+        const quick=document.createElement('div');quick.id='note-quick-actions';quick.className='dock-group';quick.hidden=true;quick.setAttribute('role','group');quick.setAttribute('aria-label','閱讀快捷操作');
+        quick.innerHTML=iconButton('data-reader-quick="search"','搜尋','<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>')
+            +iconButton('data-reader-quick="add"','新增筆記','<path d="M12 5v14M5 12h14"/>')
+            +iconButton('data-reader-quick="categories"','分類總覽','<path d="M3 3h7l10.4 10.4a2 2 0 0 1 0 2.8l-4.2 4.2a2 2 0 0 1-2.8 0L3 11V3Z"/><circle cx="7" cy="7" r="1"/>')
+            +iconButton('data-reader-quick="memo" id="dock-memo"','備忘錄','<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5h6v3H9z"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/><path d="M8.5 17.5h7"/>','M')
+            +iconButton('data-reader-quick="top"','回到頂端','<path d="M5 4h14"/><path d="M12 20V8"/><path d="m7 13 5-5 5 5"/>')
+            +iconButton('data-reader-quick="bottom"','到這一頁底部','<path d="M5 20h14"/><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/>');
+        quick.querySelector('#dock-memo').insertAdjacentHTML('beforeend','<span class="dock-memo-dot" hidden></span>');
+        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
+        // Page buttons: their names move from the browser's title tag to the same name tag as the other icons.
+        pagination.querySelectorAll(':scope > button[title]').forEach(button=>{const [name,detail]=button.title.split('（');button.dataset.toolLabel=name;if(detail)button.dataset.toolDetail=detail.replace(/）$/,'').replace('；',' · ');button.removeAttribute('title');button.classList.add('dock-icon');});
+        noteMemo.paintDot();
+        const message=document.getElementById('note-reader-message');
+        pagination.before(dock);dock.append(book,quick,panel,pagination);if(message)dock.append(message);
+        if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
         panel.addEventListener('click',event=>{const step=event.target.closest('[data-search-step]');if(step)void move(Number(step.dataset.searchStep));if(event.target.closest('[data-search-clear]'))clear();});
@@ -8048,7 +8113,7 @@ const noteRecovery = (() => {
 const noteDrawLog = (() => {
     'use strict';
     const KEEP_DAYS = 180, KEEP_SESSIONS = 1500;
-    const SCOPE_LABEL = {filtered: '目前篩選結果', all: '全部筆記', starred: '星號筆記', category: '分類筆記', review: '複習'};
+    const SCOPE_LABEL = {filtered: '目前篩選結果', all: '全部筆記', starred: '星號筆記', memo: '備忘錄筆記', category: '分類筆記', review: '複習'};
     let filter = 'all';
     const uid = () => crypto.randomUUID?.() || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
@@ -11438,6 +11503,277 @@ const noteMath = (() => {
 })();
 function closeMathModal() {noteMath.closeDialog();}
 noteMath.start();
+/* Source: 99-memo.js */
+/* 備忘錄: notes ticked with the green check (from any subject) plus a free text box.
+ * Saved in one small file in the Drive root (nd-memo.json), shared by all subjects and devices, with a
+ * copy on this device so the checks show at once and it also works offline. Ticking never changes the
+ * note itself (no new version, nothing in 編輯紀錄). Ticks stay until removed by hand.
+ * Merging two devices: for each note the newer tick / untick wins; for the text, the newer text wins. */
+const noteMemo = (() => {
+    'use strict';
+    const FILE = 'nd-memo.json', STORE = 'nd-memo', REVEAL = 'nd-memo-reveal';
+    const KEEP_UNTICKED = 90 * 86400000;   // remembered for merging only
+    const $ = id => document.getElementById(id);
+    const currentBook = () => String(noteDriveBoot?.book || '');
+    const keyOf = (book, id) => book + ':' + id;
+    const parseKey = key => {const i = key.indexOf(':'); return {book: key.slice(0, i), id: key.slice(i + 1)};};
+    const typing = node => !!(node?.isContentEditable || node?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"]'));
+    const CHECK_PATH = '<path d="M3 12l3-3 4 4 8-8 3 3-11 11Z"/>';
+    let data = clean(readLocal()), pulledAt = 0, pushTimer = 0, pulling = null, saving = false, status = 'saved';
+
+    function clean(raw) {
+        const out = {notes: {}, text: '', textAt: 0};
+        if (!raw || typeof raw !== 'object') return out;
+        if (raw.notes && typeof raw.notes === 'object') {
+            for (const [key, value] of Object.entries(raw.notes)) {
+                const at = Number(value?.at) || 0;
+                if (!at || !key.includes(':')) continue;
+                out.notes[key] = {on: !!value.on, at, label: String(value.label || '').slice(0, 80)};
+            }
+        }
+        if (typeof raw.text === 'string') out.text = raw.text.slice(0, 20000);
+        out.textAt = Number(raw.textAt) || 0;
+        return out;
+    }
+    // b wins ties, so this device's copy is kept when nothing is newer.
+    function merge(a, b) {
+        a = clean(a); b = clean(b);
+        const notes = {...a.notes};
+        for (const [key, value] of Object.entries(b.notes)) if (!notes[key] || value.at >= notes[key].at) notes[key] = value;
+        const limit = Date.now() - KEEP_UNTICKED;
+        for (const [key, value] of Object.entries(notes)) if (!value.on && value.at < limit) delete notes[key];
+        const text = b.textAt >= a.textAt ? b : a;
+        return {notes, text: text.text, textAt: text.textAt};
+    }
+    const canon = value => {const c = clean(value); return JSON.stringify({notes: Object.entries(c.notes).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0), text: c.text, textAt: c.textAt});};
+    function readLocal() {try {return JSON.parse(localStorage.getItem(STORE) || 'null');} catch (_) {return null;}}
+    function storeLocal() {try {localStorage.setItem(STORE, JSON.stringify(data));} catch (_) {}}
+
+    function checked(id, book = currentBook()) {return !!data.notes[keyOf(book, String(id))]?.on;}
+    function hasContent() {return !!data.text.trim() || Object.values(data.notes).some(v => v.on);}
+    function labelFor(note) {
+        return note.title || notePlainText(note.text || '').replace(/\s+/g, ' ').trim().slice(0, 60) || '（沒有文字的筆記）';
+    }
+    function buttonHtml(id) {
+        const on = checked(id), label = on ? '從備忘錄移除' : '放進備忘錄';
+        return '<button type="button" class="note-memo-button" data-note-memo="' + escapeAttribute(id) + '" aria-pressed="' + on + '" aria-label="' + label + '" title="' + label + '" data-on-click="toggleNoteMemo" data-args="[' + inlineJsArgument(id) + ']">' +
+            '<svg viewBox="0 0 24 24" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">' + CHECK_PATH + '</svg></button>';
+    }
+    function paintButton(button) {
+        const on = checked(button.dataset.noteMemo), label = on ? '從備忘錄移除' : '放進備忘錄';
+        if (button.getAttribute('aria-pressed') === String(on)) return;
+        button.setAttribute('aria-pressed', String(on));
+        button.setAttribute('aria-label', label); button.title = label;
+        button.querySelector('svg')?.setAttribute('fill', on ? 'currentColor' : 'none');
+    }
+    function paintAll() {document.querySelectorAll('#note-list .note-memo-button').forEach(paintButton);}
+    function paintDot() {
+        const button = $('dock-memo'), dot = button?.querySelector('.dock-memo-dot');
+        if (!dot) return;
+        dot.hidden = !hasContent();
+        button.dataset.toolDetail = (hasContent() ? '裡面有東西 · ' : '') + 'M';
+    }
+    function setStatus(next) {
+        status = next;
+        const node = $('memo-status');
+        if (node) node.textContent = {saved: '已存到雲端', saving: '儲存中…', local: '先存在這台裝置，連上網路後會上傳'}[status] || '';
+    }
+
+    /* ---------- cloud ---------- */
+    function push(delay = 1200) {
+        clearTimeout(pushTimer); setStatus('saving');
+        pushTimer = setTimeout(() => {pushTimer = 0; void save();}, delay);
+    }
+    async function save() {
+        if (saving) {push(600); return;}
+        saving = true;
+        try {
+            const result = await noteDriveServer.rootJsonUpdate(FILE, current => ({...merge(current, data), updatedAt: new Date().toISOString()}));
+            pulledAt = Date.now();
+            apply(merge(result, data));
+            if (!pushTimer) setStatus('saved');
+        } catch (_) {if (!pushTimer) setStatus('local');}
+        finally {saving = false;}
+    }
+    function flush() {if (pushTimer) {clearTimeout(pushTimer); pushTimer = 0; return save();} return Promise.resolve();}
+    function pull(force = false, gap = 20000) {
+        if (pulling) return pulling;
+        if (!force && Date.now() - pulledAt < gap) return Promise.resolve();
+        pulling = (async () => {
+            try {
+                const remote = await noteDriveServer.rootJsonRead(FILE);
+                pulledAt = Date.now();
+                const merged = merge(remote, data);
+                apply(merged);
+                // This device has ticks or text the cloud doesn't have yet (e.g. made offline).
+                if (canon(merged) !== canon(remote)) push(300);
+                else if (!pushTimer && !saving) setStatus('saved');
+            } catch (_) {if (!pushTimer && !saving) setStatus('local');}
+            finally {pulling = null;}
+        })();
+        return pulling;
+    }
+    function apply(next) {
+        if (canon(next) === canon(data)) return;
+        data = clean(next); storeLocal();
+        paintAll(); paintDot();
+        if (isOpen()) {
+            renderList();
+            const box = $('memo-text');
+            if (document.activeElement !== box && box.value !== data.text) box.value = data.text;
+        }
+    }
+
+    /* ---------- ticking ---------- */
+    function toggle(id) {
+        const note = resolveLinkedNote(id);
+        if (!note) return;
+        const on = !checked(note.id);
+        data.notes[keyOf(currentBook(), String(note.id))] = {on, at: Date.now(), label: labelFor(note)};
+        storeLocal();
+        document.querySelectorAll('.note-memo-button[data-note-memo="' + CSS.escape(String(note.id)) + '"]').forEach(paintButton);
+        paintDot();
+        if (isOpen()) renderList();
+        push();
+    }
+    function untick(keys) {
+        const now = Date.now();
+        for (const key of keys) if (data.notes[key]?.on) data.notes[key] = {...data.notes[key], on: false, at: now};
+        storeLocal(); paintAll(); paintDot(); renderList(); push();
+    }
+
+    /* ---------- the window ---------- */
+    const isOpen = () => !!$('memoModal')?.classList.contains('active');
+    const dayKey = ms => {const d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();};
+    function dayTitle(ms) {
+        const d = new Date(ms), now = new Date(), yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+        if (dayKey(ms) === dayKey(now.getTime())) return '今天';
+        if (dayKey(ms) === dayKey(yesterday.getTime())) return '昨天';
+        return (d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : '') + (d.getMonth() + 1) + '/' + d.getDate() + '（週' + '日一二三四五六'[d.getDay()] + '）';
+    }
+    function entries() {
+        return Object.entries(data.notes).filter(([, v]) => v.on)
+            .map(([key, v]) => ({key, ...parseKey(key), at: v.at, label: v.label}))
+            .sort((a, b) => b.at - a.at);
+    }
+    function renderList() {
+        const list = $('memo-list');
+        if (!list) return;
+        const items = entries();
+        if (!items.length) {
+            list.innerHTML = '<p class="memo-empty">還沒有打勾的筆記。按筆記左上角星號下面的勾勾，就會放進這裡。</p>';
+            return;
+        }
+        const titles = new Map((noteDriveBoot?.books || []).map(b => [b.id, b.title])), here = currentBook();
+        const days = new Map();
+        for (const item of items) {const day = dayKey(item.at); if (!days.has(day)) days.set(day, []); days.get(day).push(item);}
+        let html = '';
+        for (const [day, group] of days) {
+            html += '<section class="memo-day"><div class="memo-day-head"><h4>' + escapeHtml(dayTitle(group[0].at)) + '</h4>' +
+                '<button type="button" data-memo-clear-day="' + escapeAttribute(day) + '">清除這一天</button></div><ul>';
+            for (const item of group) {
+                let label = item.label || '（沒有文字的筆記）', gone = false;
+                if (item.book === here) {
+                    const note = resolveLinkedNote(item.id);
+                    if (note) label = labelFor(note); else if (notesData.length) {label = '（這則筆記已刪除）'; gone = true;}
+                }
+                html += '<li class="memo-item' + (gone ? ' memo-gone' : '') + '"><button type="button" class="memo-open" data-memo-open="' + escapeAttribute(item.key) + '"' + (gone ? ' disabled' : '') + '>' +
+                    '<span class="memo-book">' + escapeHtml(titles.get(item.book) || item.book) + '</span><span class="memo-label">' + escapeHtml(label) + '</span></button>' +
+                    '<button type="button" class="memo-remove" data-memo-remove="' + escapeAttribute(item.key) + '" aria-label="從備忘錄移除" title="從備忘錄移除">' +
+                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></li>';
+            }
+            html += '</ul></section>';
+        }
+        list.innerHTML = html;
+    }
+    function open() {
+        const modal = $('memoModal');
+        if (!modal || isOpen()) return;
+        renderList();
+        $('memo-text').value = data.text;
+        setStatus(pushTimer || saving ? 'saving' : status);
+        modal.classList.add('active');
+        // No focus in the text box: on a phone that would pop up the keyboard just to look at the list.
+        setTimeout(() => $('memo-title')?.focus({preventScroll: true}), 30);
+        void pull(false, 15000);
+    }
+    function close() {
+        if (!isOpen()) return;
+        $('memoModal').classList.remove('active');
+        if (document.activeElement?.closest?.('#memoModal')) document.activeElement.blur();
+        void flush();
+    }
+    async function openEntry(key) {
+        const item = parseKey(key);
+        if (item.book === currentBook()) {
+            const note = resolveLinkedNote(item.id);
+            if (!note) return;
+            close(); locateNote(note.id);
+            return;
+        }
+        // Another subject: open it and show the note there.
+        const select = $('drive-book');
+        if (!select || select.disabled || ![...select.options].some(o => o.value === item.book)) return;
+        try {sessionStorage.setItem(REVEAL, JSON.stringify({book: item.book, id: item.id, at: Date.now()}));} catch (_) {}
+        await flush();
+        close();
+        select.value = item.book;
+        select.dispatchEvent(new Event('change'));
+        setTimeout(() => {if (select.value !== item.book && !select.disabled) showPreviewModeToast('這個科目還有內容在同步，等同步完成再切換。');}, 3000);
+    }
+    function revealPending() {
+        let wanted = null;
+        try {wanted = JSON.parse(sessionStorage.getItem(REVEAL) || 'null');} catch (_) {}
+        if (!wanted || wanted.book !== currentBook() || Date.now() - wanted.at > 120000) return;
+        const started = Date.now();
+        const tick = () => {
+            const note = window.noteDriveStartupComplete && document.querySelector('#note-list .note-item') ? resolveLinkedNote(wanted.id) : null;
+            if (note) {try {sessionStorage.removeItem(REVEAL);} catch (_) {} locateNote(note.id); return;}
+            if (Date.now() - started < 30000) setTimeout(tick, 300); else try {sessionStorage.removeItem(REVEAL);} catch (_) {}
+        };
+        tick();
+    }
+
+    function start() {
+        const modal = $('memoModal');
+        if (!modal) return;
+        $('memo-list').addEventListener('click', event => {
+            const opener = event.target.closest('[data-memo-open]'), remover = event.target.closest('[data-memo-remove]'), day = event.target.closest('[data-memo-clear-day]');
+            if (opener) void openEntry(opener.dataset.memoOpen);
+            else if (remover) untick([remover.dataset.memoRemove]);
+            else if (day) {
+                const keys = entries().filter(item => dayKey(item.at) === day.dataset.memoClearDay).map(item => item.key);
+                const title = day.closest('.memo-day')?.querySelector('h4')?.textContent || '這一天';
+                if (keys.length && confirm('要把「' + title + '」的 ' + keys.length + ' 則筆記從備忘錄移除嗎？\n（只是拿掉勾勾，筆記本身不會刪除）')) untick(keys);
+            }
+        });
+        $('memo-text').addEventListener('input', event => {
+            data.text = event.target.value.slice(0, 20000); data.textAt = Date.now();
+            storeLocal(); paintDot(); push(1500);
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && isOpen() && !event.isComposing) {event.preventDefault(); close(); return;}
+            if (event.key?.toLowerCase() !== 'm' || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229 || event.repeat) return;
+            if (typing(event.target) || typing(document.activeElement)) return;
+            if (isOpen()) {event.preventDefault(); close(); return;}
+            if (!window.noteDriveStartupComplete || document.querySelector('.modal-overlay.active') || $('imageViewer')?.classList.contains('active') || document.querySelector('.container')?.inert) return;
+            event.preventDefault(); open();
+        });
+        // Coming back to this window (e.g. from the exam site next to it): pick up changes from other devices.
+        window.addEventListener('focus', () => void pull(false, 60000));
+        document.addEventListener('visibilitychange', () => {if (document.hidden) void flush(); else void pull(false, 60000);});
+        window.addEventListener('pagehide', () => void flush());
+        const first = () => setTimeout(() => void pull(true), 2500);
+        if (window.noteDriveStartupComplete) first();
+        else window.addEventListener('note-drive-state', function once(event) {if (event.detail?.loaded) {removeEventListener('note-drive-state', once); first();}});
+        revealPending();
+    }
+    return {start, open, close, toggle, checked, buttonHtml, paintDot, pull, flush, merge, isOpen};
+})();
+function toggleNoteMemo(id) {noteMemo.toggle(id);}
+function openMemoModal() {noteMemo.open();}
+function closeMemoModal() {noteMemo.close();}
+noteMemo.start();
 /* Source: 99-polish.js */
 /* Small comforts:
  *  - Esc closes the top window; clicking / tapping outside a small window closes it too.

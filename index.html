@@ -12,10 +12,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-11-pages-v35">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-11-pages-v35">
-<link rel="stylesheet" href="css/site.css?v=2026-12-11-pages-v35">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-11-pages-v35">
+<link rel="stylesheet" href="css/app.css?v=2026-12-13-pages-v36">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-13-pages-v36">
+<link rel="stylesheet" href="css/site.css?v=2026-12-13-pages-v36">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-13-pages-v36">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -407,13 +407,22 @@
         <div style="color:#64748b; line-height:1.55;">抽出後會直接在主畫面顯示完整筆記，不會只顯示摘要，也不會另外放在小視窗裡。</div>
         <div class="random-settings">
             <div class="random-setting-card"><label for="random-draw-count">抽幾則</label><input id="random-draw-count" type="number" min="1" max="50" value="1" data-on-input="updateRandomCandidateHint"></div>
-            <div class="random-setting-card"><label for="random-draw-scope">抽取範圍</label><select id="random-draw-scope" data-on-change="updateRandomCandidateHint"><option value="filtered">目前的搜尋／星號／分類結果</option><option value="all">全部筆記</option><option value="starred">只有星號筆記</option><option value="category">目前選取的分類</option></select></div>
+            <div class="random-setting-card"><label for="random-draw-scope">抽取範圍</label><select id="random-draw-scope" data-on-change="updateRandomCandidateHint"><option value="filtered">目前的搜尋／星號／分類結果</option><option value="all">全部筆記</option><option value="starred">只有星號筆記</option><option value="memo">備忘錄裡打勾的筆記</option><option value="category">目前選取的分類</option></select></div>
         </div>
         <div id="random-candidate-hint" class="random-candidate-hint"></div>
         <div class="modal-actions"><button type="button" id="btn-open-draw-log" class="btn-draw-log" data-on-click="openDrawLogModal">抽取記錄</button><button class="btn-cancel" data-on-click="closeRandomDrawModal">取消</button><button class="btn-save" data-on-click="performRandomDraw"><i class="fas fa-shuffle"></i> 開始抽取</button></div>
     </div>
 </div>
 
+<div class="modal-overlay" id="memoModal" role="dialog" aria-modal="true" aria-labelledby="memo-title">
+    <div class="modal-content memo-content">
+        <h3 id="memo-title" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5h6v3H9z"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/><path d="M8.5 17.5h7"/></svg>備忘錄</h3>
+        <p class="memo-caption">打勾的筆記（點一下就跳過去）</p>
+        <div id="memo-list" class="memo-list"></div>
+        <textarea id="memo-text" class="memo-text" rows="5" placeholder="在這裡打字…" aria-label="備忘錄文字"></textarea>
+        <div class="memo-foot"><span id="memo-status" class="memo-status" role="status"></span><button type="button" class="btn-cancel" data-on-click="closeMemoModal">關閉</button></div>
+    </div>
+</div>
 <div class="modal-overlay" id="manualModal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
     <div class="modal-content manual-content">
         <h3 id="manual-title"><i class="fas fa-book-open"></i> 使用說明書 <span id="manual-version"></span></h3>
@@ -456,9 +465,9 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-11-pages-v35"></script>
-<script src="js/auth.js?v=2026-12-11-pages-v35"></script>
-<script src="js/drive-server.js?v=2026-12-11-pages-v35"></script>
-<script src="js/boot.js?v=2026-12-11-pages-v35"></script>
+<script src="js/config.js?v=2026-12-13-pages-v36"></script>
+<script src="js/auth.js?v=2026-12-13-pages-v36"></script>
+<script src="js/drive-server.js?v=2026-12-13-pages-v36"></script>
+<script src="js/boot.js?v=2026-12-13-pages-v36"></script>
 </body>
 </html>

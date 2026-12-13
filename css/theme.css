@@ -532,3 +532,197 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 .math-preview-empty { color: #94a3b8; font-size: .9rem; }
 .math-modal-content .math-delete { color: #dc2626; margin-right: auto; }
 @media (max-width: 640px) { .math-snippets button { padding: .3rem .5rem; } }
+
+/* ---------- 底部工具列：科目、快捷鍵、搜尋定位、翻頁合成一排（手機最多兩排） ----------
+   各組之間的細線畫在空隙裡（不佔寬度），換到下一排的第一組不畫線。 */
+#note-reader-dock {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 4px;
+  box-sizing: border-box;
+  padding: 4px 7px;
+  border: 1px solid #ccdbd2;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 4px 20px #24493a14;
+}
+#note-reader-dock > .dock-group,
+#note-reader-dock > .note-page-dock {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  max-width: none;
+  align-self: center;
+  left: auto;
+  bottom: auto;
+  transform: none;
+}
+#note-reader-dock > [hidden] {display: none !important;}
+#note-reader-dock > :not(#note-reader-message):not([data-line-start])::before {
+  content: '';
+  position: absolute;
+  left: -5.5px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: #e1ebe4;
+}
+#note-reader-dock .dock-icon,
+#note-reader-dock .note-page-dock > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #3f6f55;
+  font: inherit;
+  cursor: pointer;
+}
+#note-reader-dock .dock-icon svg {width: 18px; height: 18px; pointer-events: none;}
+#note-reader-dock .note-page-dock > button svg {width: 17px; height: 17px;}
+#note-reader-dock .dock-icon:hover:not(:disabled),
+#note-reader-dock .note-page-dock > button:hover:not(:disabled) {background: #eaf5ef; border-color: transparent;}
+#note-reader-dock .dock-icon:disabled {opacity: .3; cursor: default;}
+#note-reader-dock .dock-icon:focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+#note-reader-dock .note-page-dock > button[data-holding="true"] {background: #dcefe1; color: #2c6741;}
+#note-dock-book {
+  box-sizing: border-box;
+  width: auto;
+  max-width: 132px;
+  height: 30px;
+  padding: 2px 4px;
+  border: 1px solid #d7e2da;
+  border-radius: 6px;
+  background: #f9fcf9;
+  color: #2f5c43;
+  font: 600 13px/1.2 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  field-sizing: content;
+  cursor: pointer;
+}
+#note-dock-book:disabled {opacity: .6; cursor: default;}
+#note-dock-book:focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+#note-reader-dock #note-search-navigation > [data-search-count] {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0 4px 0 2px;
+  color: #3f6650;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#note-reader-dock .dock-short {display: none;}
+#note-reader-dock .note-reader-size {margin-left: 3px; padding-left: 0; border-left: 0;}
+#note-reader-dock #note-page-size {width: auto; field-sizing: content; padding: 2px 3px;}
+#note-reader-dock #note-page-summary {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+.dock-memo-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f9e63;
+  box-shadow: 0 0 0 1.5px #fff;
+  pointer-events: none;
+}
+.dock-memo-dot[hidden] {display: none;}
+@media (max-width: 650px) {
+  #note-reader-dock {
+    width: calc(100vw - 10px);
+    max-width: calc(100vw - 10px);
+    padding: 3px 4px;
+    column-gap: 8px;
+  }
+  #note-reader-dock > :not(#note-reader-message):not([data-line-start])::before {left: -4.5px;}
+  /* 翻頁永遠在第二排 */
+  #note-reader-dock > .note-page-dock {flex-basis: 100%; justify-content: center;}
+  #note-reader-dock .dock-icon,
+  #note-reader-dock .note-page-dock > button {flex-basis: 28px; width: 28px; height: 32px;}
+  #note-reader-dock [data-reader-quick="add"] {display: none;}
+  #note-reader-dock.dock-searching [data-reader-quick="search"] {display: none;}
+  #note-dock-book {max-width: 102px; font-size: 16px; font-weight: 600; padding: 2px 2px;}
+  #note-reader-dock .dock-long {display: none;}
+  #note-reader-dock .dock-short {display: inline;}
+}
+@media (max-width: 370px) {
+  #note-reader-dock.dock-searching [data-reader-quick="categories"] {display: none;}
+}
+@media print {
+  #note-reader-dock {display: none !important;}
+}
+
+/* ---------- 備忘錄：筆記卡片上的勾勾（空心＝沒勾，綠色填滿＝放進備忘錄）與備忘錄視窗 ---------- */
+.note-memo-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 26px;
+  margin: -4px 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #c1cad0;
+  cursor: pointer;
+}
+.note-memo-button svg {width: 22px; height: 22px;}
+.note-memo-button:hover {color: #8fc5a5;}
+.note-memo-button[aria-pressed="true"] {color: #2f9e63;}
+.note-memo-button:focus-visible {outline: 3px solid #60a5fa; outline-offset: 2px; border-radius: 6px;}
+@media print {.note-memo-button {display: none;}}
+
+.memo-content {max-width: 560px; display: flex; flex-direction: column; gap: 10px;}
+.memo-content h3 {display: flex; align-items: center; gap: 8px; margin: 0; color: #2f7d55; outline: none;}
+.memo-content h3 svg {width: 22px; height: 22px; flex: 0 0 auto;}
+.memo-caption {margin: 0; color: #64748b; font-size: .85rem;}
+.memo-list {max-height: min(42vh, 380px); overflow: auto; overscroll-behavior: contain;}
+.memo-day + .memo-day {margin-top: 10px;}
+.memo-day-head {display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 2px;}
+.memo-day-head h4 {margin: 0; color: #7a8a80; font-size: .8rem; font-weight: 600;}
+.memo-day-head button {padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: #a3aea7; font: inherit; font-size: .75rem; cursor: pointer;}
+.memo-day-head button:hover {color: #b91c1c; background: #fef2f2;}
+.memo-day ul {list-style: none; margin: 0; padding: 0;}
+.memo-item {display: flex; align-items: center; gap: 2px; border-bottom: 1px solid #edf2ee;}
+.memo-open {flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 4px; border: 0; border-radius: 6px; background: none; color: #1f2d25; font: inherit; font-size: .92rem; text-align: left; cursor: pointer;}
+.memo-open:hover:not(:disabled) {background: #f2f8f4;}
+.memo-open:disabled {cursor: default;}
+.memo-book {flex: 0 0 auto; max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border-radius: 999px; background: #eaf5ef; color: #2f6f4c; font-size: .75rem;}
+.memo-label {min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.memo-gone .memo-label {color: #a8a29e;}
+.memo-remove {flex: 0 0 auto; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: #a8b3ac; cursor: pointer;}
+.memo-remove:hover {color: #b91c1c; background: #fef2f2;}
+.memo-remove svg {width: 15px; height: 15px;}
+.memo-empty {margin: 4px 0; color: #78716c; font-size: .9rem; line-height: 1.6;}
+.memo-text {width: 100%; box-sizing: border-box; min-height: 7.5em; resize: vertical; padding: 10px 12px; border: 1px solid #d5e1da; border-radius: 10px; background: #fbfdfb; color: #1f2d25; font: inherit; font-size: .95rem; line-height: 1.65;}
+.memo-text:focus {outline: 2px solid #9ccfb2; border-color: #9ccfb2;}
+.memo-foot {display: flex; align-items: center; justify-content: space-between; gap: 10px;}
+.memo-status {color: #94a3b8; font-size: .8rem;}
+.memo-foot .btn-cancel {padding: 8px 18px; border: 0; border-radius: 8px; font-weight: bold; cursor: pointer;}
+.memo-content :focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+.memo-content h3:focus-visible {outline: none;}
+@media (max-width: 650px) {
+  .memo-text {font-size: 16px;}
+  .memo-list {max-height: 38vh;}
+}
