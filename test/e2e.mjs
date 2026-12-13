@@ -1076,6 +1076,16 @@ try {
     // 分類視窗的搜尋（分類總覽、筆記的設定分類）。
     {
         await page.evaluate(() => {for (const [n, a] of [['測試抗生素', '抗菌'], ['測試心血管用藥', '心血管'], ['測試 PPI 抑制劑', 'PPI']]) createCategoryDefinition(n, '#14b8a6', false, a); updateCategoryUi();});
+        await page.evaluate(() => openCategoryOverviewModal()); await page.waitForTimeout(400);
+        const boxOf = id => page.evaluate(id => {const r = document.querySelector('#' + id + ' .modal-content').getBoundingClientRect(); return Math.round(r.top) + '/' + Math.round(r.height);}, id);
+        const sizes = [await boxOf('categoryOverviewModal')];
+        for (const q of ['抗', 'zzzz', '']) {await page.fill('#category-overview-search', q); await page.waitForTimeout(150); sizes.push(await boxOf('categoryOverviewModal'));}
+        await page.evaluate(() => closeCategoryOverviewModal()); await page.waitForTimeout(300);
+        await page.evaluate(() => openNoteCategoryModal(getNormallyFilteredNotes()[0].id)); await page.waitForTimeout(400);
+        const assignSizes = [await boxOf('categoryAssignModal')];
+        for (const q of ['心', 'zzzz', '']) {await page.fill('#category-assign-search', q); await page.waitForTimeout(150); assignSizes.push(await boxOf('categoryAssignModal'));}
+        await page.evaluate(() => closeCategoryAssignModal()); await page.waitForTimeout(300);
+        check(new Set(sizes).size === 1 && new Set(assignSizes).size === 1, 'tag windows keep the same size and place while searching (no jumping): ' + JSON.stringify({sizes, assignSizes}));
         await page.evaluate(() => openCategoryOverviewModal()); await page.waitForTimeout(300);
         await page.fill('#category-overview-search', 'ｐｐｉ'); await page.waitForTimeout(200);
         const cards = await page.evaluate(() => [...document.querySelectorAll('#category-overview-grid [data-category-id]')].filter(e => !e.hidden).map(e => e.querySelector('.category-card-name').textContent));

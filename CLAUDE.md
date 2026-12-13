@@ -41,6 +41,9 @@
   Right-click menu in the editor has 清除文字色／清除螢光筆 (`clearEditorSelectionColor`; turns <mark> into pale-yellow
   spans first so only the selected part loses its highlight; one undo step).
 - Tag (分類) windows have a search box (`applyCategorySearch` in `10-notes-and-filters.js`, re-applied after every redraw).
+  The window must not change size while searching (the owner finds it flashy): `lockCategoryWindowSize` sets min-heights
+  on open from the layout size (offsetHeight minus padding; not getBoundingClientRect, the opening zoom animation would
+  shrink it) and clears them on close; the 找不到 line is absolutely positioned inside `.category-search`.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`

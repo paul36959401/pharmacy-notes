@@ -741,7 +741,8 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 .category-search svg {position: absolute; left: 11px; top: 50%; width: 17px; height: 17px; transform: translateY(-50%); color: #94a3b8; pointer-events: none;}
 .category-search input {width: 100%; box-sizing: border-box; padding: 9px 12px 9px 36px; border: 1px solid #d5e1da; border-radius: 10px; background: #fbfdfb; color: #1f2d25; font: inherit; font-size: .95rem;}
 .category-search input:focus {outline: 2px solid #9ccfb2; border-color: #9ccfb2;}
-.category-search-empty {margin: -4px 0 10px; color: #78716c; font-size: .9rem;}
+/* 「找不到」那行疊在下面空出來的地方，不會把東西往下擠 */
+.category-search-empty {position: absolute; z-index: 1; top: calc(100% + 10px); left: 2px; right: 2px; margin: 0; color: #78716c; font-size: .9rem;}
 .category-search-empty button {margin-left: 6px; padding: 3px 10px; border: 1px solid #0f766e; border-radius: 999px; background: #fff; color: #0f766e; font: inherit; font-size: .85rem; cursor: pointer;}
 [data-category-id][hidden] {display: none !important;}
 @media (max-width: 650px) {.category-search input {font-size: 16px;}}

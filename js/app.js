@@ -2640,6 +2640,7 @@ const noteActions = (() => {
         const search = document.getElementById('category-overview-search');
         if (search) search.value = '';
         renderCategoryOverview();
+        lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list']);
         document.getElementById('categoryOverviewModal').classList.add('active');
         // Type to search right away with a mouse; on a phone, no keyboard pops up by itself.
         if (search && matchMedia('(pointer: fine)').matches) requestAnimationFrame(() => search.focus({preventScroll: true}));
@@ -2690,6 +2691,23 @@ const noteActions = (() => {
 
     function closeCategoryOverviewModal() {
         document.getElementById('categoryOverviewModal').classList.remove('active');
+        lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list'], false);
+    }
+
+    /* While searching, the window keeps the size it opened with (it may still grow, never shrinks), so it does
+       not jump around: matching tags just leave empty space below them. */
+    function lockCategoryWindowSize(modalId, listIds, lock = true) {
+        const box = document.querySelector('#' + modalId + ' .modal-content');
+        const parts = [box, ...listIds.map(id => document.getElementById(id))].filter(Boolean);
+        for (const part of parts) part.style.minHeight = '';
+        if (!lock) return;
+        // Layout size (the opening zoom animation does not count); min-height on a content-box element excludes its padding and border.
+        const heights = parts.map(part => {
+            const style = getComputedStyle(part);
+            const extra = style.boxSizing === 'border-box' ? 0 : ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((sum, key) => sum + (parseFloat(style[key]) || 0), 0);
+            return part.offsetHeight - extra;
+        });
+        parts.forEach((part, i) => {part.style.minHeight = Math.max(0, Math.floor(heights[i])) + 'px';});
     }
 
     function renderCategoryOverview() {
@@ -2858,6 +2876,7 @@ const noteActions = (() => {
         const search = document.getElementById('category-assign-search');
         if (search) search.value = '';
         renderCategoryAssignList();
+        lockCategoryWindowSize('categoryAssignModal', ['category-assign-list']);
         document.getElementById('categoryAssignModal').classList.add('active');
 
         // Start in the search box: find an existing tag first (Enter picks it when only one is left).
@@ -2866,6 +2885,7 @@ const noteActions = (() => {
 
     function closeCategoryAssignModal() {
         document.getElementById('categoryAssignModal').classList.remove('active');
+        lockCategoryWindowSize('categoryAssignModal', ['category-assign-list'], false);
         categoryAssignTargetNoteId = null;
         categoryAssignPendingIds = [];
         categoryAssignEditingId = null;
