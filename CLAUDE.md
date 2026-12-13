@@ -2,6 +2,8 @@
 
 - Static site on GitHub Pages (paul36959401/pharmacy-notes). Notes live in the owner's Google Drive.
 - Edit `src/app/*.js`, then `node tools/build.mjs` (builds `js/app.js`). Test: `node test/e2e.mjs` (all must PASS).
+  Typing smoothness: `node test/typing-profile.mjs` (key echo max should stay under ~50 ms). One test snippet only:
+  `node test/harness.mjs /tmp/snippet.js` (body of an async function with `page`, `check`; already signed in).
 - Release: `tools/release.sh "message"` bumps the version (`pages-vN`), copies to the repo and pushes.
 - 購物紀錄 (the owner's shopping records) is `shopping.html` + `js/shopping.js` + `css/shopping.css`, in the same
   menu as the subjects. Data: Drive file `敗家紀錄雲端備份.json` + folder `購物紀錄網站圖片` (shared format with the

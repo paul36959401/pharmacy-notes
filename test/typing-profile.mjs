@@ -1,0 +1,54 @@
+// Typing smoothness check (CLAUDE.md rule 3). Run: node test/typing-profile.mjs → prints key-echo times; aim: max under ~50 ms.
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {extname, join, normalize} from 'node:path';
+import {createRequire} from 'node:module';
+import {createMockDrive} from './mock-drive.mjs';
+const require = createRequire(import.meta.url);
+const {chromium} = require('/opt/npm-tools/node_modules/playwright');
+const sharp = require('/opt/npm-tools/node_modules/sharp');
+const SITE = new URL('..', import.meta.url).pathname;
+const BASE = 'http://localhost:8768/pharmacy-notes/';
+const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.gz': 'application/gzip'};
+const server = createServer(async (req, res) => {
+    let path = decodeURIComponent(new URL(req.url, BASE).pathname).replace(/^\/pharmacy-notes\//, '/'); if (path.endsWith('/')) path += 'index.html';
+    try {let body = await readFile(join(SITE, normalize(path))); if (path === '/js/config.js') body = Buffer.from(body.toString().replace(/clientId: '[^']*'/, "clientId: 'test'")); res.writeHead(200, {'content-type': types[extname(path)] || 'application/octet-stream'}); res.end(body);} catch (_) {res.writeHead(404); res.end();}
+}).listen(8768);
+const drive = createMockDrive();
+drive.add({name: '藥學筆記雲端工作台', mimeType: 'application/vnd.google-apps.folder'});
+const noise = async (w, h) => {const raw = Buffer.alloc(w * h * 3); for (let i = 0; i < raw.length; i++) raw[i] = (i * 7919 + (i >> 9) * 31) & 255; return 'data:image/png;base64,' + (await sharp(raw, {raw: {width: w, height: h, channels: 3}}).png().toBuffer()).toString('base64');};
+const imgs = []; for (let i = 0; i < 6; i++) imgs.push(await noise(1400, 1000));
+const long = Array.from({length: 40}, (_, i) => '<p>第 ' + i + ' 段：<b>Omeprazole</b> 是弱鹼性的 <mark>Prodrug</mark>，<span style="color:#dc2626">紅字</span>。</p>').join('');
+const text = long + imgs.map(s => '<p><img src="' + s + '"></p>').join('') + long;
+const filler = Array.from({length: 400}, (_, i) => ({id: 'f' + i, title: '', text: Array.from({length: 12}, (_, j) => '<p>筆記 ' + i + ' 第 ' + j + ' 行：<b>藥物</b> 的作用機轉與副作用，<span style="color:#2563eb">藍字重點</span>。</p>').join(''), categoryIds: [], createdAt: '2025-01-02T00:00:00Z'}));
+await (await import('node:fs/promises')).writeFile('/tmp/typing-profile-backup.json', JSON.stringify({notes: [{id: 'big', title: '', text, categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}, ...filler]}));
+const browser = await chromium.launch();
+const context = await browser.newContext({viewport: {width: 1200, height: 900}});
+await drive.install(context);
+const page = await context.newPage(); page.on('dialog', d => d.accept());
+await page.goto(BASE + '?book=pharmacology');
+await page.click('#site-gate-button');
+await page.waitForFunction(() => window.noteDriveStartupComplete === true && noteDriveCloud.state().loaded, null, {timeout: 60000});
+await page.setInputFiles('#drive-file', '/tmp/typing-profile-backup.json');
+await page.waitForFunction(() => /JSON 已同步/.test(document.getElementById('drive-message')?.textContent || ''), null, {timeout: 120000});
+await page.waitForTimeout(4000);
+const cdp = await context.newCDPSession(page);
+await page.evaluate(() => openEditModal('big')); await page.waitForTimeout(3000);
+await page.click('#modal-text p'); await page.keyboard.press('End');
+await page.evaluate(() => {window.__long = []; new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(Math.round(e.duration)))).observe({entryTypes: ['longtask']});});
+await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 200}); await cdp.send('Profiler.start');
+const t0 = Date.now();
+const lag = []; const tEnd = Date.now() + 25000; let n = 0;
+while (Date.now() < tEnd) {const ch = 'abcdefghij'[n++ % 10]; const before = Date.now(); await page.keyboard.type(ch); lag.push(await page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(() => r(performance.now()), 0)))).then(() => Date.now() - before)); await page.waitForTimeout(90 + (n % 15 === 0 ? 700 : 0));}
+lag.sort((a, b) => a - b); console.log('keystrokes', lag.length, 'echo delay ms: median', lag[lag.length >> 1], 'p95', lag[Math.floor(lag.length * .95)], 'max', lag.at(-1));
+await page.waitForTimeout(2500);
+const {profile} = await cdp.send('Profiler.stop');
+const self = new Map(); const byId = new Map(profile.nodes.map(n => [n.id, n]));
+const dt = profile.timeDeltas; profile.samples.forEach((id, i) => {const n = byId.get(id); const f = n.callFrame; const k = (f.functionName || '(anon)') + ' ' + (f.url.split('/').pop() || '') + ':' + f.lineNumber; self.set(k, (self.get(k) || 0) + (dt[i] || 0));});
+console.log('elapsed', Date.now() - t0, 'ms; long tasks (ms):', JSON.stringify(await page.evaluate(() => window.__long)));
+console.log([...self].filter(([k]) => !/^\((idle|program|garbage collector)\)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 22).map(([k, v]) => (v / 1000).toFixed(0).padStart(6) + 'ms ' + k).join('\n'));
+const parent = new Map(); profile.nodes.forEach(n => (n.children || []).forEach(c => parent.set(c, n.id)));
+const incl = new Map(); profile.samples.forEach((id, i) => {const seen = new Set(); for (let x = id; x != null; x = parent.get(x)) {const f = byId.get(x).callFrame; const k = (f.functionName || '(anon)') + ':' + f.lineNumber; if (seen.has(k)) continue; seen.add(k); incl.set(k, (incl.get(k) || 0) + (dt[i] || 0));}});
+console.log('INCLUSIVE', [...incl].filter(([k]) => !/^\((root|program|idle)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => (v / 1000).toFixed(0) + 'ms ' + k).join(' | '));
+console.log('GC', ((self.get('(garbage collector) :-1') || 0) / 1000).toFixed(0), 'ms');
+await browser.close(); server.close();
