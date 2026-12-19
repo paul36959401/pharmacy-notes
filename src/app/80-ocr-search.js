@@ -65,11 +65,14 @@ const noteImageSearch=(()=>{
         root.querySelector('[data-ocr-details]').hidden=!errored;
     }
     async function loadIndex(){
-        const keys=[...assets.keys()].filter(key=>!checked.has(key));if(!keys.length){indexReady=true;return;}
+        let keys=[...assets.keys()].filter(key=>!checked.has(key));if(!keys.length){indexReady=true;return;}
         const localKeys=keys.filter(key=>!localRead.has(key));
         for(let i=0;i<localKeys.length;i+=64){const group=localKeys.slice(i,i+64),values=await Promise.all(group.map(key=>cache.get('entry:'+key)));group.forEach((key,n)=>{localRead.add(key);if(values[n])setEntry(key,values[n]);});}
         publish();
         if(document.hidden||navigator.onLine===false)return;
+        // A picture whose text is already complete on this device never changes: only ask Drive about the rest.
+        for(const key of keys)if(entries.get(key)?.complete)checked.add(key);
+        keys=keys.filter(key=>!checked.has(key));
         for(let i=0;i<keys.length;i+=2000){
             const group=keys.slice(i,i+2000),result=await noteDriveRpc('ocrIndex',{keys:group},noteDriveBoot.book,undefined,20);
             const saved=Object.entries(result.entries||{}).map(([key,entry])=>[key,setEntry(key,entry)]);if(saved.length)await cache.put(saved.map(([key,entry])=>['entry:'+key,entry]));publish();

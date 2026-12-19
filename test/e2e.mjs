@@ -255,7 +255,7 @@ try {
         for (let i = 0; i < 3; i++) await page.keyboard.press('w');
         seq.push(await pressed());
         await page.keyboard.press('w'); seq.push(await pressed());
-        check(seq.join(',') === 'highlight,ellipse,rect,rect,select,crop', 'W/S step through the tools (wrapping), V no longer switches: ' + seq.join(','));
+        check(seq.join(',') === 'highlight,ellipse,rect,rect,pen,select', 'W/S step through the tools (橡皮擦 after 畫筆), V no longer switches: ' + seq.join(','));
         await page.keyboard.press('s');
     }
     await page.evaluate(() => noteImageEditor.close(true));
@@ -1101,6 +1101,70 @@ try {
         await page.evaluate(() => {closeCategoryAssignModal(); categoryDefinitions = categoryDefinitions.filter(c => !c.name.startsWith('測試')); updateCategoryUi(); autoSave(100); filterNotes();});
         await page.waitForTimeout(300);
     }
+    // v43: Tab 不會把游標帶出筆記（頁面不跳）；Alt+E／Alt+Q 調層級；一般項目清單也能 Tab；滑鼠經過表格不會跳出工具列、表格不移動；圖片工作室橡皮擦。
+    {
+        const target = await page.evaluate(() => notesData.find(n => n.id === 'm3')?.id || notesData.filter(n => !/<img/.test(n.text || ''))[0].id);
+        await page.evaluate(id => openEditModal(id), target);
+        await page.waitForFunction(() => document.getElementById('noteModal').classList.contains('active'));
+        await page.waitForTimeout(600);
+        const original = await page.evaluate(() => document.getElementById('modal-text').innerHTML);
+        await page.evaluate(() => {
+            const ed = document.getElementById('modal-text');
+            ed.innerHTML = Array.from({length: 40}, (_, i) => '<div>第 ' + i + ' 行文字</div>').join('') + '<ul><li>項目一</li><li>項目二</li></ul>';
+            const t = createNoteTableElement(3, 3, true); ed.children[20].after(t); prepareNoteTablesInEditor();
+            const d = ed.children[30]; d.scrollIntoView({block: 'center'});
+            const r = document.createRange(); r.setStart(d.firstChild, 2); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); ed.focus();
+        });
+        await page.waitForTimeout(300);
+        const view = () => page.evaluate(() => ({active: document.activeElement?.id, top: Math.round(document.querySelector('#noteModal .modal-content').scrollTop)}));
+        const v0 = await view(); await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab'); await page.waitForTimeout(200); const v1 = await view();
+        check(v0.active === 'modal-text' && v1.active === 'modal-text' && Math.abs(v1.top - v0.top) < 3, 'Tab／Shift+Tab in plain text keep the cursor in the note (page does not jump): ' + JSON.stringify([v0, v1]));
+        const depth = () => page.evaluate(() => {let n = getSelection().anchorNode; n = n.nodeType === 1 ? n : n.parentElement; let d = 0; while (n && n.id !== 'modal-text') {if (/^(UL|OL)$/.test(n.tagName)) d++; n = n.parentElement;} return d;});
+        await page.keyboard.press('Alt+KeyA'); const a0 = await depth();
+        await page.keyboard.press('Alt+KeyE'); const a1 = await depth();
+        await page.keyboard.press('Alt+KeyQ'); const a2 = await depth();
+        const arrow = await page.evaluate(() => !!getSelection().anchorNode?.parentElement?.closest('ul.note-arrow-list'));
+        check(arrow && a0 === 1 && a1 === 2 && a2 === 1, 'Alt+A makes an arrow line; Alt+E／Alt+Q change its level without letting go of Alt: ' + [a0, a1, a2]);
+        await page.evaluate(() => {const li = [...document.querySelectorAll('#modal-text ul:not(.note-arrow-list) li')].find(l => l.textContent === '項目二'); const r = document.createRange(); r.selectNodeContents(li); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r);});
+        const l0 = await depth(); await page.keyboard.press('Tab'); const l1 = await depth(); await page.keyboard.press('Shift+Tab'); const l2 = await depth();
+        check(l0 === 1 && l1 === 2 && l2 === 1 && (await view()).active === 'modal-text', 'Tab／Shift+Tab change the level of a normal bullet list too: ' + [l0, l1, l2]);
+        await page.evaluate(() => document.querySelector('#modal-text .note-table-block').scrollIntoView({block: 'center'}));
+        await page.mouse.move(5, 5); await page.waitForTimeout(300);
+        const tablePos = () => page.evaluate(() => {const b = document.querySelector('#modal-text .note-table-block'); return {top: Math.round(b.querySelector('table').getBoundingClientRect().top), open: getComputedStyle(b.querySelector('.note-table-controls')).visibility === 'visible'};});
+        const t0 = await tablePos();
+        const mid = await page.evaluate(() => {const r = document.querySelector('#modal-text .note-table-block td').getBoundingClientRect(); return {x: r.left + 8, y: r.top + r.height / 2};});
+        await page.mouse.move(mid.x, mid.y, {steps: 4}); await page.waitForTimeout(400); const t1 = await tablePos();
+        await page.mouse.click(mid.x, mid.y); await page.waitForTimeout(400); const t2 = await tablePos();
+        await page.mouse.click(mid.x, mid.y - 200 > 80 ? mid.y - 200 : mid.y + 260); await page.waitForTimeout(400); const t3 = await tablePos();
+        check(!t0.open && !t1.open && t2.open && !t3.open && t1.top === t0.top && t2.top === t0.top && t3.top === t0.top, 'table tools: not on mouse-over, open on click floating above, close on click outside; the table never moves: ' + JSON.stringify([t0, t1, t2, t3]));
+        await page.evaluate(html => {document.getElementById('modal-text').innerHTML = html;}, original);
+        await page.keyboard.press('Escape'); await page.waitForTimeout(600);
+        // 橡皮擦
+        await page.evaluate(() => openEditModal('n1'));
+        await page.waitForFunction(() => document.getElementById('noteModal').classList.contains('active'));
+        await page.waitForTimeout(800);
+        await page.evaluate(() => {const img = document.querySelector('#modal-text img'); const wrapper = img.closest('[data-inline-image-wrapper],.inline-image-wrapper') || img; noteImageEditor.open({image: wrapper});});
+        await page.waitForFunction(() => noteImageEditor.isOpen() && !document.querySelector('#noteImageEditModal [data-studio-tool="pen"]').disabled, null, {timeout: 20000});
+        await page.waitForTimeout(800);
+        const art = await page.locator('#studio-artboard').boundingBox();
+        const stroke = async (x1, y1, x2, y2, steps) => {await page.mouse.move(art.x + x1, art.y + y1); await page.mouse.down(); await page.mouse.move(art.x + x2, art.y + y2, {steps}); await page.mouse.up(); await page.waitForTimeout(250);};
+        const objects = () => page.evaluate(() => (noteImageEditor.exportDraft?.()?.doc?.objects || []).filter(o => o.type !== 'image').map(o => o.type));
+        await page.click('#noteImageEditModal [data-studio-tool="pen"]'); await stroke(art.width * .2, art.height * .5, art.width * .8, art.height * .5, 20);
+        await page.click('#noteImageEditModal [data-studio-tool="rect"]'); await stroke(art.width * .25, art.height * .15, art.width * .4, art.height * .3, 6);
+        const e0 = await objects();
+        await page.click('#noteImageEditModal [data-studio-tool="eraser"]');
+        await stroke(art.width * .5, art.height * .1, art.width * .5, art.height * .9, 8);
+        const e1 = await objects();
+        await stroke(art.width * .2, art.height * .15, art.width * .45, art.height * .3, 8);   // over the box: stays
+        const e2 = await objects();
+        await page.keyboard.press('Control+z'); await page.waitForTimeout(200); const e3 = await objects();
+        const count = (list, type) => list.filter(t => t === type).length;
+        check(count(e0, 'pen') === 1 && count(e1, 'pen') === 2 && count(e1, 'rect') === 1 && count(e2, 'rect') === 1 && count(e3, 'pen') === 1, '橡皮擦 cuts a pen stroke in two, leaves boxes alone, Ctrl+Z puts it back: ' + JSON.stringify([e0, e1, e2, e3]));
+        await page.click('#noteImageEditModal [data-studio-action="cancel"]'); await page.waitForTimeout(300);
+        if (await page.isVisible('#noteImageEditModal [data-studio-action="discard"]')) await page.click('#noteImageEditModal [data-studio-action="discard"]');
+        await page.waitForTimeout(400);
+        await page.keyboard.press('Escape'); await page.waitForTimeout(600);
+    }
     // 捲動載入: 20 notes first, more while scrolling.
     await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
     await page.waitForTimeout(1000);
@@ -1112,6 +1176,23 @@ try {
     await page.waitForTimeout(800);
     const later = await page.$$eval('#note-list .note-item', l => l.length);
     check(first === 20 && later === 66, '捲動載入 shows 20 first, then all 66 while scrolling (' + first + ' -> ' + later + ')');
+    // v43 quick start: a device that opened the site before shows its notes before Drive answers.
+    {
+        await page.evaluate(() => notePersistence.flush()).catch(() => {});
+        await page.waitForTimeout(1500);
+        let hold = true;
+        const slow = async route => {if (hold) await new Promise(r => setTimeout(r, 4000)); await route.fallback();};
+        await page.context().route('https://www.googleapis.com/**', slow);
+        const t0 = Date.now();
+        await page.reload();
+        await page.waitForSelector('#note-list .note-item', {timeout: 15000});
+        const shownAfter = Date.now() - t0;
+        hold = false;
+        await page.waitForFunction(() => document.getElementById('sync-status')?.dataset.syncState === 'success', null, {timeout: 60000}).catch(() => {});
+        const synced = await page.evaluate(() => document.getElementById('sync-status')?.dataset.syncState);
+        await page.context().unroute('https://www.googleapis.com/**', slow);
+        check(shownAfter < 3500 && synced === 'success', 'quick start: notes kept on this device show before Drive answers (' + shownAfter + ' ms), then sync completes: ' + synced);
+    }
     await context.close();
 } catch (error) {
     console.error('TEST ERROR', error); process.exitCode = 1;

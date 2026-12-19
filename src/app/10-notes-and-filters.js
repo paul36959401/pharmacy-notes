@@ -9,6 +9,15 @@
         control.setAttribute('aria-label', '雲端同步：' + label.textContent);
     }
 
+    // Deep equality without turning both notes into text (much faster for thousands of notes).
+    function noteSameValue(a, b) {
+        if (a === b) return true;
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+        const ak = Object.keys(a), bk = Object.keys(b);
+        if (ak.length !== bk.length) return false;
+        for (let i = 0; i < ak.length; i++) if (ak[i] !== bk[i] || !noteSameValue(a[ak[i]], b[bk[i]])) return false;
+        return true;
+    }
     function normalizeLoadedData(data) {
         const previousNotes = new Map(notesData.map(note => [String(note.id), note]));
         let rawNotes = [];
@@ -73,7 +82,7 @@
         // step can reuse its earlier work instead of re-processing every note.
         notesData = notesData.map(note => {
             const previous = previousNotes.get(String(note.id));
-            return previous && previous !== note && JSON.stringify(previous) === JSON.stringify(note) ? previous : note;
+            return previous && previous !== note && (noteSameValue(previous, note) || JSON.stringify(previous) === JSON.stringify(note)) ? previous : note;
         });
         pruneHistory();
     }

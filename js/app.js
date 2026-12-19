@@ -584,10 +584,14 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
     function changeArrowNoteIndent(direction) {
         restoreEditorSelection();
-        if (!getArrowNoteContext()?.arrow) return false;
+        const before = getArrowNoteContext();
+        if (!before?.item) return false;
         document.execCommand(direction > 0 ? 'indent' : 'outdent', false, null);
-        markArrowNoteList(getArrowNoteContext()?.list);
-        prepareArrowNoteLists();
+        // 一般項目清單只調層級；箭頭清單的新層也要是箭頭。
+        if (before.arrow) {
+            markArrowNoteList(getArrowNoteContext()?.list);
+            prepareArrowNoteLists();
+        }
         rememberEditorSelection();
         return true;
     }
@@ -618,13 +622,28 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             addArrowNoteLine();
             return true;
         }
-        if (code === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey &&
-            getArrowNoteContext()?.arrow) {
+        // Alt+E／Alt+Q：增加／減少一層。按住 Alt 再按 Tab 會被 Windows 拿去切換視窗（Alt+Tab），
+        // 網頁攔不住，所以按完 Alt+A 不用放開 Alt 就能直接調層級。
+        if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+            (code === 'KeyE' || code === 'KeyQ')) {
             event.preventDefault();
             event.stopPropagation();
-            rememberEditorSelection();
-            changeArrowNoteIndent(event.shiftKey ? -1 : 1);
+            if (getArrowNoteContext()?.item) {
+                rememberEditorSelection();
+                changeArrowNoteIndent(code === 'KeyE' ? 1 : -1);
+            }
             return true;
+        }
+        if (code === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            const context = getArrowNoteContext();
+            // 箭頭和一般項目清單都用 Tab／Shift+Tab 調整層級（表格裡的一般文字仍由表格換格）。
+            if (context?.arrow || (context?.item && context.item.closest('td, th') === context.element?.closest('td, th'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                rememberEditorSelection();
+                changeArrowNoteIndent(event.shiftKey ? -1 : 1);
+                return true;
+            }
         }
         return false;
     }
@@ -1594,8 +1613,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
 
         if (code === 'Tab') {
-            const tableCell = e.target.closest?.('[data-note-table="1"] th, [data-note-table="1"] td');
+            const selectionNode = window.getSelection()?.anchorNode;
+            const selectionElement = selectionNode?.nodeType === Node.ELEMENT_NODE ? selectionNode : selectionNode?.parentElement;
+            const tableCell = (selectionElement || e.target).closest?.('[data-note-table="1"] th, [data-note-table="1"] td');
             if (tableCell && handleTableCellTab(e, tableCell)) return;
+            // 一般文字按 Tab 不做事：以前會把游標移到筆記外面的按鈕，整頁跟著跳。
+            e.preventDefault();
             return;
         }
 
@@ -1664,6 +1687,9 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 let noteLastTypingAt = 0;
 document.addEventListener('keydown', event => {if (event.target?.closest?.('#noteModal')) noteLastTypingAt = performance.now();}, true);
 document.addEventListener('input', event => {if (event.target?.closest?.('#noteModal')) noteLastTypingAt = performance.now();}, true);
+function noteTypingActive(quiet = 1200) {
+    return !!document.getElementById('noteModal')?.classList.contains('active') && performance.now() - noteLastTypingAt < quiet;
+}
 function noteTypingIdle(quiet = 1200, maxWait = 15000) {
     const start = performance.now();
     const typing = () => document.getElementById('noteModal')?.classList.contains('active') && performance.now() - noteLastTypingAt < quiet;
@@ -1948,6 +1974,15 @@ const noteActions = (() => {
         control.setAttribute('aria-label', '雲端同步：' + label.textContent);
     }
 
+    // Deep equality without turning both notes into text (much faster for thousands of notes).
+    function noteSameValue(a, b) {
+        if (a === b) return true;
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+        const ak = Object.keys(a), bk = Object.keys(b);
+        if (ak.length !== bk.length) return false;
+        for (let i = 0; i < ak.length; i++) if (ak[i] !== bk[i] || !noteSameValue(a[ak[i]], b[bk[i]])) return false;
+        return true;
+    }
     function normalizeLoadedData(data) {
         const previousNotes = new Map(notesData.map(note => [String(note.id), note]));
         let rawNotes = [];
@@ -2012,7 +2047,7 @@ const noteActions = (() => {
         // step can reuse its earlier work instead of re-processing every note.
         notesData = notesData.map(note => {
             const previous = previousNotes.get(String(note.id));
-            return previous && previous !== note && JSON.stringify(previous) === JSON.stringify(note) ? previous : note;
+            return previous && previous !== note && (noteSameValue(previous, note) || JSON.stringify(previous) === JSON.stringify(note)) ? previous : note;
         });
         pruneHistory();
     }
@@ -4511,25 +4546,39 @@ const noteActions = (() => {
         const dragHandle = wrapper.querySelector('.table-drag-handle');
         let hideTimer = null;
 
+        // 表格工具列浮在表格上方（上方太擠就放下方），不會把表格往下推；
+        // 只有點進表格（游標在儲存格裡）才出現，滑鼠只是經過不會跳出來。
+        const placeControls = () => {
+            if (!controls) return;
+            const editor = document.getElementById('modal-text');
+            let scroller = wrapper.parentElement;
+            while (scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+            const limit = Math.max(editor?.getBoundingClientRect().top ?? 0, scroller && scroller !== document.body ? scroller.getBoundingClientRect().top : 0, 0);
+            wrapper.classList.toggle('controls-below', wrapper.getBoundingClientRect().top - limit < controls.offsetHeight + 10);
+        };
+
         const showControls = () => {
             if (hideTimer) clearTimeout(hideTimer);
+            if (wrapper.classList.contains('controls-open')) return;
+            placeControls();
             wrapper.classList.add('controls-open');
         };
 
         const scheduleHide = () => {
             if (hideTimer) clearTimeout(hideTimer);
             hideTimer = setTimeout(() => {
-                if (!wrapper.matches(':hover') && !wrapper.contains(document.activeElement)) {
-                    wrapper.classList.remove('controls-open');
+                const anchor = window.getSelection()?.anchorNode;
+                if (!wrapper.contains(document.activeElement) && !(anchor && wrapper.contains(anchor))) {
+                    wrapper.classList.remove('controls-open', 'controls-below');
                 }
-            }, 350);
+            }, 200);
         };
-
-        wrapper.addEventListener('mouseenter', showControls);
-        wrapper.addEventListener('mouseleave', scheduleHide);
 
         wrapper.addEventListener('click', event => {
             if (!event.target.closest('.note-table-controls')) showControls();
+        });
+        wrapper.addEventListener('focusout', event => {
+            if (!wrapper.contains(event.relatedTarget)) scheduleHide();
         });
 
         wrapper.addEventListener('mousedown', event => {
@@ -4575,6 +4624,7 @@ const noteActions = (() => {
         wrapper.addEventListener('focusin', event => {
             const cell = event.target.closest('th, td');
             if (!cell) return;
+            showControls();
 
             if (!applyingTableCellColor && !wrapper.classList.contains('cell-selection-mode')) {
                 clearTableCellSelection();
@@ -4611,6 +4661,12 @@ const noteActions = (() => {
     function setupNoteTableEditor() {
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
+        // 點到表格外面：收起表格工具列。
+        document.addEventListener('pointerdown', event => {
+            document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
+                if (!block.contains(event.target)) block.classList.remove('controls-open', 'controls-below');
+            });
+        }, true);
 
         const editor = document.getElementById('modal-text');
 
@@ -6167,17 +6223,50 @@ function createNoteDriveCloud(options){
     let previewTimer=null,previewDue=0,previewQueue=[],activePreviewBatches=0;
     function rememberPreview(key,value){previewValues.delete(key);previewValues.set(key,value);while(previewValues.size>40)previewValues.delete(previewValues.keys().next().value);return value;}
     const ids=value=>[...new Set((JSON.stringify(value).match(/note-local-asset:[a-zA-Z0-9-]+/g)||[]).map(s=>s.slice(prefix.length)))];
+    const storedPages=new Set(),recordBytes=new WeakMap(),recordIds=new WeakMap(),decodedPages=new Map();let stateIds={records:null,list:[]},pageMemo=[];
+    // Picture ids per note, worked out once per note object (saved notes are never changed in place).
+    const idsOfRecords=list=>{const out=new Set();for(const record of list){let found=recordIds.get(record);if(!found){found=ids(record);recordIds.set(record,found);}for(const id of found)out.add(id);}return [...out];};
+    const currentIds=()=>{if(stateIds.records!==records)stateIds={records,list:idsOfRecords(records)};return stateIds.list;};
+    const sizeOf=record=>{let n=recordBytes.get(record);if(n===undefined){n=enc.encode(JSON.stringify(record)).length;recordBytes.set(record,n);}return n;};
     const b64=bytes=>{let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
     const un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+    // Same text → same checksum: big pictures are not re-encoded and re-hashed on every save.
+    const valueHashes=new Map();let valueHashChars=0;
+    async function checksumOf(value){
+        const known=valueHashes.get(value);if(known){valueHashes.delete(value);valueHashes.set(value,known);return known;}
+        const result=await hash(enc.encode(value));
+        if(value.length<=32*1024*1024){valueHashes.set(value,result);valueHashChars+=value.length;while(valueHashes.size>96||valueHashChars>96*1024*1024){const key=valueHashes.keys().next().value;valueHashChars-=key.length;valueHashes.delete(key);}}
+        return result;
+    }
     async function hash(bytes){if(!crypto?.subtle)throw noteDriveError('瀏覽器不支援安全校驗，請更新瀏覽器。','CRYPTO',false);return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');}
     async function parallel(items,fn,limit=3){let i=0,failed=null;const out=new Array(items.length);await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{while(!failed&&i<items.length){const n=i++;try{out[n]=await fn(items[n],n);}catch(e){failed=e;}}}));if(failed)throw failed;return out;}
     async function initializeCache(){
         if(initialized)return initialized;
-        initialized=(async()=>{const saved=await cache.get('snapshot');if(saved&&await hash(enc.encode(JSON.stringify(saved.data)))===saved.hash){
-            head=saved.data.head;records=saved.data.records;for(const[id,d]of Object.entries(saved.data.assets))assets.set(id,d);
-        }await previewDisk.initialize();} )();return initialized;
+        initialized=(async()=>{const saved=await cache.get('snapshot');let data=null;
+            if(typeof saved?.json==='string'){if(await hash(enc.encode(saved.json))===saved.hash){try{data=JSON.parse(saved.json);}catch(_){}}}
+            else if(saved?.data&&await hash(enc.encode(JSON.stringify(saved.data)))===saved.hash)data=saved.data;
+            if(data){head=data.head;records=data.records;for(const[id,d]of Object.entries(data.assets))assets.set(id,d);}
+        await previewDisk.initialize();} )();return initialized;
     }
-    async function saveSnapshot(){const data={head,records,assets:Object.fromEntries(assets)};await cache.put([['snapshot',{data,hash:await hash(enc.encode(JSON.stringify(data)))}]]);}
+    /* The quick-start copy of the whole subject is written once the writer pauses (it turns every
+       note into text, which held up typing when it ran right after each save). */
+    let snapshotTimer=null;
+    function saveSnapshot(){
+        clearTimeout(snapshotTimer);
+        snapshotTimer=setTimeout(async()=>{
+            snapshotTimer=null;await noteTypingIdle();
+            await new Promise(resolve=>typeof requestIdleCallback==='function'?requestIdleCallback(resolve,{timeout:3000}):setTimeout(resolve,50));
+            if(snapshotTimer)return;   // a newer save is already waiting
+            try{
+                // Built a slice at a time so typing is never held up; stored as one text.
+                const list=records,parts=[];
+                for(let i=0;i<list.length;i+=150){const part=JSON.stringify(list.slice(i,i+150)).slice(1,-1);if(part)parts.push(part);await new Promise(resolve=>setTimeout(resolve,0));if(list!==records||snapshotTimer)return;}
+                const json='{"head":'+JSON.stringify(head)+',"records":['+parts.join(',')+'],"assets":'+JSON.stringify(Object.fromEntries(assets))+'}';
+                await cache.put([['snapshot',{json,hash:await hash(enc.encode(json))}]]);
+            }catch(_){}
+        },1500);
+        return Promise.resolve();
+    }
     async function checkedBlob(d,data){const bytes=typeof data==='string'?un64(data):new Uint8Array(await data.arrayBuffer());if(bytes.length!==d.bytes||await hash(bytes)!==d.key)throw noteDriveError('雲端檔案校驗失敗，未取代原內容。','CHECKSUM',false);return new Blob([bytes],{type:d.mime});}
     async function download(d,priority=0){
         if(binaries.has(d.key))return binaries.get(d.key);
@@ -6258,7 +6347,7 @@ function createNoteDriveCloud(options){
     }
     async function encode(value,withPreview=true,depth=0,signal){
         noteDriveCheckSignal(signal);
-        const valueHash=await hash(enc.encode(value)),cached=encoded.get(valueHash);
+        const valueHash=await checksumOf(value),cached=encoded.get(valueHash);
         if(cached&&(!withPreview||cached.preview||!/^data:image\//.test(value)))return cached;
         const saved=await cache.get('encoded:'+valueHash);
         if(saved&&(!withPreview||saved.preview||!/^data:image\//.test(value))){encoded.set(valueHash,saved);return saved;}
@@ -6295,7 +6384,7 @@ function createNoteDriveCloud(options){
         else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority);value=JSON.stringify(body);}
         else if(d.kind==='text')value=dec.decode(await blob.arrayBuffer());
         else throw noteDriveError('未知的原圖封裝。','IMAGE_FORMAT',false);
-        if(await hash(enc.encode(value))!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
+        if(await checksumOf(value)!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
     }
     function legacyReader(){throw noteDriveError('舊版雲端已全部搬移完成，新版網站不再讀取舊雲端；可改用完整 JSON 備份補圖。','LEGACY_REMOVED',false);}
     async function ensureAsset(id,signal,priority=0){
@@ -6303,7 +6392,7 @@ function createNoteDriveCloud(options){
         if(jobs.has(id))return jobs.get(id);
         const job=(async()=>{
             await initializeCache();const d=assets.get(id);let value=getAsset(id)??await loadAsset(id);
-            if(typeof value==='string'&&(!d||await hash(enc.encode(value))===d.valueHash))return value;
+            if(typeof value==='string'&&(!d||await checksumOf(value)===d.valueHash))return value;
             if(!d)throw noteDriveError('找不到完整原圖，已保留草稿。','LOCAL_ASSET',false);
             if(d.kind==='legacy'){
                 const reader=legacyReader(d.sourceBook,signal);reader.adoptAssets({[id]:d.source});value=await reader.ensureAsset(id);
@@ -6353,12 +6442,18 @@ function createNoteDriveCloud(options){
     }
     async function decodePage(item){
         const blob=await checkedBlob(item.file,item.data);let raw=blob;
+        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
+        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count)return known;
         if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
         const page=JSON.parse(await raw.text());if(page.schema!==1||!Array.isArray(page.records)||!page.assets||page.records.length!==item.file.count)throw noteDriveError('筆記文字頁不完整。','CATALOG',false);
-        await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);return page;
+        if(!storedPages.has(item.file.key)){await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);storedPages.add(item.file.key);}
+        decodedPages.set(item.file.key,page);while(decodedPages.size>400)decodedPages.delete(decodedPages.keys().next().value);
+        return page;
     }
     async function read({verify=false}={}){
-        await initializeCache();const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:verify&&loaded,verify});
+        await initializeCache();
+        const knownPreviews=(head.preload||[]).filter(d=>d?.key&&previewDisk.has(d.key)).map(d=>d.key);
+        const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:verify&&loaded,verify,knownPreviews});
         if(verify&&result.unchanged)throw noteDriveError('雲端尚未提供可重新校驗的內容，未確認同步完成。','VERIFY');
         if(expected&&result.head.revision!==expected){expected=null;throw noteDriveError('另一個裝置已修改雲端，正在合併。','CONFLICT');}expected=null;
         if(result.format!=='pharmacy-notes-drive-v2')throw noteDriveError('雲端版本不相容。','FORMAT',false);
@@ -6369,7 +6464,7 @@ function createNoteDriveCloud(options){
             const groups=[];for(let i=0;i<missing.length;i+=8)groups.push(missing.slice(i,i+8));
             await parallel(groups,async indices=>{const response=await noteDriveRpc('pages',{revision:newHead.revision,indices});for(const item of response.pages)pages[item.index]=await decodePage(item);});
             const nextRecords=pages.flatMap(p=>p.records),nextAssets=Object.assign({},...pages.map(p=>p.assets));
-            if(nextRecords.length!==newHead.count||new Set(nextRecords.map(n=>String(n.id))).size!==nextRecords.length||ids(nextRecords).some(id=>!nextAssets[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
+            if(nextRecords.length!==newHead.count||new Set(nextRecords.map(n=>String(n.id))).size!==nextRecords.length||idsOfRecords(nextRecords).some(id=>!nextAssets[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
             head=newHead;records=nextRecords;assets.clear();for(const[id,d]of Object.entries(nextAssets))assets.set(id,d);await saveSnapshot();
         }
         loaded=true;window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return {packed:structuredClone(records)};
@@ -6378,31 +6473,39 @@ function createNoteDriveCloud(options){
     function write(nextRecords){return serialize(()=>writeNow(nextRecords));}
     async function writeNow(nextRecords){
         if(!loaded)throw noteDriveError('請先完整讀取文字再儲存。','NOT_READY');
-        const nextAssets={},list=ids(nextRecords);transferred=0;
+        const nextAssets={},list=idsOfRecords(nextRecords);transferred=0;
         await parallel(list,async id=>{
             const d=assets.get(id),value=getAsset(id);
-            const matches=d&&(typeof value!=='string'||await hash(enc.encode(value))===d.valueHash);
+            const matches=d&&(typeof value!=='string'||await checksumOf(value)===d.valueHash);
             if(matches&&!(d.kind==='legacy'&&restoredLegacy.has(id)&&typeof value==='string')){nextAssets[id]=d;return;}
             const original=value??await loadAsset(id);if(typeof original!=='string')throw noteDriveError('這張原圖尚未準備完成，草稿仍保留。','LOCAL_ASSET',false);
             nextAssets[id]=await encode(original);
         },2);
         // Fixed note-count pages avoid repartitioning the whole catalog on each keystroke.
         const groups=[];let group=[],size=0;
-        for(const record of nextRecords){const length=enc.encode(JSON.stringify(record)).length;if(group.length&&(group.length>=120||size+length>700000)){groups.push(group);group=[];size=0;}group.push(record);size+=length;}if(group.length)groups.push(group);
-        const pages=await parallel(groups,async group=>{
-            const page={schema:1,records:group,assets:Object.fromEntries(ids(group).map(id=>[id,nextAssets[id]]))};
+        for(const record of nextRecords){const length=sizeOf(record);if(group.length&&(group.length>=120||size+length>700000)){groups.push(group);group=[];size=0;}group.push(record);size+=length;}if(group.length)groups.push(group);
+        // A page whose notes and pictures are the very same objects as last time is unchanged:
+        // reuse it instead of turning it into text, compressing and checksumming it again.
+        const memos=[];
+        const pages=await parallel(groups,async (group,index)=>{
+            const pageIds=idsOfRecords(group),assetRefs=pageIds.map(id=>nextAssets[id]);
+            const memo=pageMemo.find(m=>m.refs.length===group.length&&m.assetRefs.length===assetRefs.length&&m.refs.every((r,i)=>r===group[i])&&m.assetRefs.every((d,i)=>d===assetRefs[i]));
+            const reused=memo&&head.pages.find(p=>p.key===memo.key);
+            if(reused){memos[index]=memo;return {file:reused};}
+            const page={schema:1,records:group,assets:Object.fromEntries(pageIds.map(id=>[id,nextAssets[id]]))};
             const blob=await pageBlob(page),key=await hash(await blob.arrayBuffer()),previous=head.pages.find(p=>p.key===key);
+            memos[index]={refs:[...group],assetRefs,key};
             if(previous)return {file:previous};
             if(blob.size<=260000)return {inline:{key,bytes:blob.size,mime:blob.type,data:b64(new Uint8Array(await blob.arrayBuffer()))}};
             return {file:await upload(blob,'catalog')};
         });
         const preload=[];for(const id of list){const p=nextAssets[id].preview;if(p&&!preload.some(d=>d.key===p.key))preload.push(p);if(preload.length===4)break;}
         progress({phase:'保存筆記文字',completed:0,total:1,bytes:transferred});
-        const result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload});
+        const result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload});pageMemo=memos.filter(Boolean);
         head=result.head;records=structuredClone(nextRecords);assets.clear();for(const[id,d]of Object.entries(nextAssets)){assets.set(id,d);if(d.kind!=='legacy')restoredLegacy.delete(id);}expected=head.revision;
         await saveSnapshot();progress({phase:'已確認雲端版本',completed:1,total:1,bytes:transferred});window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return result;
     }
-    function state(){const list=ids(records),remaining=list.filter(id=>assets.get(id)?.kind==='legacy').length;return {loaded,records:records.length,images:list.length,remaining,revision:head.revision};}
+    function state(){const list=currentIds(),remaining=list.filter(id=>assets.get(id)?.kind==='legacy').length;return {loaded,records:records.length,images:list.length,remaining,revision:head.revision};}
     async function importLegacy(signal){
         if(!loaded||records.length)throw noteDriveError('只可將舊雲端匯入空白科目，避免覆蓋現有筆記。','IMPORT',false);
         const reader=legacyReader(noteDriveBoot.book,signal),result=await reader.read();noteDriveCheckSignal(signal);
@@ -6413,7 +6516,7 @@ function createNoteDriveCloud(options){
         const byHash=new Map(),fingerprints={},aliases={},recovered=new Set();
         for(const[id,d]of assets){fingerprints[id]=d.valueHash;if(!byHash.has(d.valueHash))byHash.set(d.valueHash,[]);byHash.get(d.valueHash).push(id);}
         for(const[id,value]of entries){
-            noteDriveCheckSignal(signal);const key=await hash(enc.encode(value));fingerprints[id]=key;
+            noteDriveCheckSignal(signal);const key=await checksumOf(value);fingerprints[id]=key;
             const matches=byHash.get(key)||[];
             for(const target of matches)if(assets.get(target)?.kind==='legacy'){installAsset(target,value);restoredLegacy.add(target);recovered.add(target);}
             if(matches.length)aliases[id]=matches[0];
@@ -6488,6 +6591,8 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         const request = req => new Promise((resolve,reject) => { req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error); });
         const transaction = tx => new Promise((resolve,reject) => { tx.oncomplete=resolve; tx.onerror=tx.onabort=()=>reject(tx.error || new Error('本機寫入未完成')); });
         const stampNow = () => stamp = Math.max(Date.now(), stamp + 1);
+        const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));   // lets a waiting keystroke through
+        async function sliced(items,fn){let start=performance.now();for(const item of items){fn(item);if(performance.now()-start>12){await nextTask();start=performance.now();}}}
         function asset(value) {
             if (!value) return value;
             let id=byValue.get(value);
@@ -6527,6 +6632,12 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
             const ak=Object.keys(a),bk=Object.keys(b);if(ak.length!==bk.length)return false;for(let i=0;i<ak.length;i++)if(ak[i]!==bk[i]||!sameShape(a[ak[i]],b[bk[i]]))return false;return true;
         }
+        const packedTextCache=new Map();let packedTextSize=0;
+        function rememberPackedText(source,text){
+            if(source.length>2*1024*1024)return;
+            packedTextCache.set(source,text);packedTextSize+=source.length+text.length;
+            while(packedTextCache.size>8000||packedTextSize>48*1024*1024){const key=packedTextCache.keys().next().value;packedTextSize-=key.length+packedTextCache.get(key).length;packedTextCache.delete(key);}
+        }
         function copyShape(value){if(!value||typeof value!=='object')return value;return Array.isArray(value)?value.map(copyShape):Object.fromEntries(Object.entries(value).map(([key,v])=>[key,copyShape(v)]));}
         function packNote(note) {
             if (isRecoveryCarrier(note)) return JSON.parse(JSON.stringify({...note,record:{...note.record,...(note.record.snapshot?{snapshot:packNote(note.record.snapshot)}:{})}}));
@@ -6535,8 +6646,15 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if (note.text) {
                 let cached=htmlCache.get(note);
                 if (!cached || cached.source!==note.text) {
-                    const t=document.createElement('template');t.innerHTML=sanitizeNoteHtml(note.text);packImages(t.content);
-                    cached={source:note.text,text:t.innerHTML};htmlCache.set(note,cached);
+                    // Same text → same packed text. Notes read back from the cloud are new objects each
+                    // time, so look the text up by its content instead of parsing every note again.
+                    let text=packedTextCache.get(note.text);
+                    if(text===undefined){
+                        const before=assets.size;
+                        const t=document.createElement('template');t.innerHTML=sanitizeNoteHtml(note.text);packImages(t.content);text=t.innerHTML;
+                        if(assets.size===before)rememberPackedText(note.text,text);
+                    }else{packedTextCache.delete(note.text);packedTextCache.set(note.text,text);}
+                    cached={source:note.text,text};htmlCache.set(note,cached);
                 }
                 packed.text=cached.text;
             }
@@ -6555,7 +6673,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         }
         const packPayload = () => buildSavePayload().map(packNote);
         const unpackPayload = payload => payload.map(unpackNote);
-        const same = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+        const same = (a,b) => a===b || sameShape(a,b) || JSON.stringify(a)===JSON.stringify(b);
         const stable = value => JSON.stringify(value, (_,v) => v && typeof v==='object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
         function comparable(note) {
             if (!note) return '';
@@ -6588,7 +6706,9 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             try{return comparable(a)===comparable(b);}catch(_){return false;}
         }
         function matchesStoredNote(expected,actual) {
-            return !!actual && Object.keys(expected).every(key=>stable(expected[key])===stable(actual[key]));
+            if(!actual)return false;
+            if(expected===actual||sameShape(expected,actual)||JSON.stringify(expected)===JSON.stringify(actual))return true;
+            return Object.keys(expected).every(key=>stable(expected[key])===stable(actual[key]));
         }
         function status() {
             const protectedLocal=(tailSafe || durableStamp>=stamp)&&!capturePending;
@@ -6857,7 +6977,13 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         }
         async function prepareNoteForEditing(note) {return packNote(note);}
         async function resolveEditorValue(value){return typeof value==='string'&&value.startsWith(tokenPrefix)?chunkCloud.ensureAsset(value.slice(tokenPrefix.length)):value;}
-        function imageSearchIds(note){return tokenIds(packNote(note)).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
+        const searchIdMemo=new WeakMap();
+        function noteTokenIds(note){
+            const memo=searchIdMemo.get(note);
+            if(memo&&memo.text===note.text&&memo.images===note.images&&memo.image===note.image&&memo.edits===note.galleryImageEdits)return memo.ids;
+            const ids=tokenIds(packNote(note));searchIdMemo.set(note,{text:note.text,images:note.images,image:note.image,edits:note.galleryImageEdits,ids});return ids;
+        }
+        function imageSearchIds(note){return noteTokenIds(note).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
 
         async function openDatabase() {
             const req=indexedDB.open(scope,1);
@@ -6876,6 +7002,9 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         function writeTail() {
             clearTimeout(tailTimer);tailTimer=null;
             if (tailSafe && tailStamp===stamp) return;
+            // The copy in this browser's database already has this exact version: the extra
+            // synchronous copy (the whole subject as text) is not needed and only made typing stutter.
+            if (db && !dbError && durableStamp>=stamp) return;
             tailSafe=false;
             try {
                 const missing=tokenIds([workspace,base,draft]).filter(id=>pendingAssets.has(id));
@@ -6887,18 +7016,35 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                 tailSafe=complete;tailStamp=stamp;
             } catch (_) { /* IndexedDB 可容納大圖；同步寫入失敗時由離開頁面保護補上。 */ }
         }
+        // While typing only the open note's draft changes. Writing the whole subject (every note) to
+        // this device on each pause made typing stutter in big subjects, so then only the draft is
+        // written ('current-draft'); the whole state is written again as soon as any note changes.
+        let lastFullWrite=null,fullPersistWanted=false,forceFullPersist=false;
+        function scheduleFullPersist(){
+            if(fullPersistWanted)return;fullPersistWanted=true;
+            const run=()=>{if(savingLocal){setTimeout(run,100);return;}void persist();};
+            void noteTypingIdle(1200,8000).then(()=>{fullPersistWanted=false;forceFullPersist=true;run();});
+        }
         async function persist() {
             if (savingLocal || !db) {if(!db&&dbError){localError=dbError;status();}return;}
             savingLocal=true;
             const savedStamp=stamp, pending=[...pendingAssets], saved={workspace,base,draft,dirty,stamp,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3};
+            const core=[workspace,base,dirty,lastCloudAt,lastContentAt,saved.verificationVersion];
+            let draftOnly=!!lastFullWrite&&core.every((value,i)=>value===lastFullWrite[i]);
+            // Typing in the open note: its draft is enough to restore the text right now; the whole
+            // subject is written as soon as the typing pauses.
+            if(!draftOnly&&!forceFullPersist&&lastFullWrite&&draft&&editSession&&noteTypingActive()){draftOnly=true;scheduleFullPersist();}
             try {
                 const tx=db.transaction(['state','assets'],'readwrite'),done=transaction(tx);
                 for(const [id,value] of pending)tx.objectStore('assets').put(value,id);
-                tx.objectStore('state').put(saved,'current');await done;
+                if(draftOnly)tx.objectStore('state').put({draft,stamp:savedStamp},'current-draft');
+                else tx.objectStore('state').put(saved,'current');
+                await done;
+                if(!draftOnly){lastFullWrite=core;forceFullPersist=false;}
                 for(const [id,value]of pending)if(pendingAssets.get(id)===value)pendingAssets.delete(id);
                 durableStamp=Math.max(durableStamp,savedStamp);lastLocalAt=new Date().toISOString();localError='';
                 // IndexedDB is already durable; the synchronous fallback waits for a pause in typing.
-            } catch(e) {writeTail();localError='瀏覽器的本機空間不足或無法寫入，請用「下載備份」保留內容。';}
+            } catch(e) {lastFullWrite=null;writeTail();localError='瀏覽器的本機空間不足或無法寫入，請用「下載備份」保留內容。';}
             finally {savingLocal=false;if(!editSession&&!running&&!pendingAssets.size){for(const[id,value]of assets){if(value.length>100000&&chunkCloud.canReleaseAsset(id)){assets.delete(id);if(byValue.get(value)===id)byValue.delete(value);}}}status();if(savedStamp!==stamp)setTimeout(()=>void persist(),100);}
         }
         function touch() {
@@ -6983,7 +7129,9 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                 if(dirty&&delay!=null){clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),delay);}
                 return;
             }
-            workspace=next;seq++;dirty=true;cloudVerified=false;lastContentAt=new Date().toISOString();if(!firstDirtyAt)firstDirtyAt=Date.now();touch();
+            // Unchanged notes keep their objects, so the save only re-processes the notes that changed.
+            const previous=new Map(workspace.map(n=>[n?.id,n]));
+            workspace=next.map(n=>{const old=previous.get(n?.id);return old&&sameShape(n,old)?old:n;});seq++;dirty=true;cloudVerified=false;lastContentAt=new Date().toISOString();if(!firstDirtyAt)firstDirtyAt=Date.now();touch();
             const quiet=delay??1600,max=8000;
             clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(0,Math.min(quiet,max-(Date.now()-firstDirtyAt))));
         }
@@ -7097,22 +7245,32 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                     // 舊後端沒有分段能力時，先停止大包重送，不能把新協定物件寫入舊資料檔。
                     if(!chunkCloud.isSupported() && originalUploadBytes>4*1048576) await chunkCloud.legacyWrite(payload);
                     const compacted=chunkCloud.isSupported() ? {notes:payload} : await noteImageEditor.compactPayload(payload,{compressAll:false});
-                    cloudStage='上傳筆記';status();await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
+                    cloudStage='上傳筆記';status();
+                    await noteTypingIdle();   // packing the notes for upload waits for a pause in typing
+                    await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
                     // 成功回覆後重新讀回；不能只因 HTTP 200 就清掉尚未寫入的圖片草稿。
                     cloudStage='確認雲端已保存內容';status();
                     await noteTypingIdle();
                     const confirmed=await fetchBackend('GET',null,null,true),list=Array.isArray(confirmed)?confirmed:confirmed.notes;
-                    await noteTypingIdle();
-                    const confirmedMap=new Map(list.map(n=>[n.id,packNote(n)])),oldMap=new Map(previous.map(n=>[n.id,n]));
-                    const submitted=compacted.notes.map(packNote);
-                    if(submitted.length!==confirmedMap.size||submitted.some(n=>!matchesStoredNote(n,confirmedMap.get(n.id)))||previous.some(n=>!sent.some(x=>x.id===n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
+                    await noteTypingIdle();await nextTask();
+                    // Checked a slice at a time, so a keystroke typed meanwhile is never held up.
+                    const confirmedMap=new Map(),submitted=[];
+                    await sliced(list,n=>confirmedMap.set(n.id,packNote(n)));
+                    await sliced(compacted.notes,n=>submitted.push(packNote(n)));
+                    let mismatch=submitted.length!==confirmedMap.size;
+                    if(!mismatch)await sliced(submitted,n=>{if(!mismatch&&!matchesStoredNote(n,confirmedMap.get(n.id)))mismatch=true;});
+                    const sentIds=new Set(sent.map(n=>n.id));
+                    if(mismatch||previous.some(n=>!sentIds.has(n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
                     const sentMap=new Map(sent.map(n=>[n.id,n]));
                     // 讀回已確認的較小圖片格式，避免往後每次打字都重新編碼全部舊圖片。
                     // 正在輸入的新版本與筆記 DOM 保持原狀，既有游標、拖曳與復原不受影響。
-                    workspace=workspace.map(n=>same(n,sentMap.get(n.id))?(confirmedMap.get(n.id)||n):n);
-                    base=sent.map(n=>confirmedMap.get(n.id)||n);ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
+                    // A note that reads back exactly as sent keeps its object, so later saves can reuse
+                    // the work already done for it (only changed notes are processed again).
+                    const settled=n=>{const c=confirmedMap.get(n.id);return c&&!same(n,c)?c:n;};
+                    workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
+                    base=sent.map(settled);ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
                     cloudVerified=!dirty;
-                    normalizeLoadedData(workspace);refreshUi();touch();
+                    await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
                 }
                 cloudError='';retryCount=0;
             }catch(e){loading=false;cloudVerified=false;cloudError=(cloudStage?cloudStage+'失敗：':'')+e.message;ready=false;if(e.retryable!==false){const delay=Math.min(120000,5000*2**Math.min(retryCount++,5));retryTimer=setTimeout(()=>void synchronize(),delay);}}
@@ -7150,7 +7308,11 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             await chunkCloud.initializeCache();
             let record=null,tail=null;
             try{tail=JSON.parse(localStorage.getItem(tailKey)||'null');}catch(_){}
-            try{await openDatabase();record=await request(db.transaction('state').objectStore('state').get('current'));}
+            try{
+                await openDatabase();const store=db.transaction('state').objectStore('state');
+                const [full,typed]=await Promise.all([request(store.get('current')),request(store.get('current-draft'))]);
+                record=full&&typed&&typed.stamp>(full.stamp||0)?{...full,draft:typed.draft,stamp:typed.stamp}:full;
+            }
             catch(e){dbError='瀏覽器無法使用大型圖片草稿空間；文字仍會嘗試保留，建議先下載備份。';}
             try{
                 for(const[id,value]of Object.entries(tail?.assets||{})){assets.set(id,value);byValue.set(value,id);pendingAssets.set(id,value);}
@@ -7820,11 +7982,14 @@ const noteImageSearch=(()=>{
         root.querySelector('[data-ocr-details]').hidden=!errored;
     }
     async function loadIndex(){
-        const keys=[...assets.keys()].filter(key=>!checked.has(key));if(!keys.length){indexReady=true;return;}
+        let keys=[...assets.keys()].filter(key=>!checked.has(key));if(!keys.length){indexReady=true;return;}
         const localKeys=keys.filter(key=>!localRead.has(key));
         for(let i=0;i<localKeys.length;i+=64){const group=localKeys.slice(i,i+64),values=await Promise.all(group.map(key=>cache.get('entry:'+key)));group.forEach((key,n)=>{localRead.add(key);if(values[n])setEntry(key,values[n]);});}
         publish();
         if(document.hidden||navigator.onLine===false)return;
+        // A picture whose text is already complete on this device never changes: only ask Drive about the rest.
+        for(const key of keys)if(entries.get(key)?.complete)checked.add(key);
+        keys=keys.filter(key=>!checked.has(key));
         for(let i=0;i<keys.length;i+=2000){
             const group=keys.slice(i,i+2000),result=await noteDriveRpc('ocrIndex',{keys:group},noteDriveBoot.book,undefined,20);
             const saved=Object.entries(result.entries||{}).map(([key,entry])=>[key,setEntry(key,entry)]);if(saved.length)await cache.put(saved.map(([key,entry])=>['entry:'+key,entry]));publish();
@@ -8981,7 +9146,7 @@ const noteStudioModel = (() => {
 /* Source: 91-studio-ui.js */
 /* Presentation catalog: no document or persistence state here. */
 const noteStudioUI = (() => {
-    const tools = [['select','↖','選取','V'],['pen','✎','畫筆','P'],['text','T','文字','T'],['arrow','↗','箭頭','A'],['rect','□','方框','R'],['highlight','▰','螢光筆','H'],['line','╱','直線','L'],['ellipse','○','圓形','E'],['crop','⌗','裁切','C']];
+    const tools = [['select','↖','選取','V'],['pen','✎','畫筆','P'],['eraser','⌫','橡皮擦','X'],['text','T','文字','T'],['arrow','↗','箭頭','A'],['rect','□','方框','R'],['highlight','▰','螢光筆','H'],['line','╱','直線','L'],['ellipse','○','圓形','E'],['crop','⌗','裁切','C']];
     /* 直線、箭頭、圓形合成一個按鈕：顯示上次用的形狀，▾ 可以換。方框維持獨立。 */
     const SHAPES = ['arrow','line','ellipse'];
     const shapeInfo = tool => tools.find(t => t[0] === tool);
@@ -9020,7 +9185,7 @@ const noteStudioUI = (() => {
 /* Note image studio. Original assets are retained separately from editable objects. */
 const noteImageStudio = (() => {
     const M=noteStudioModel,NS='http://www.w3.org/2000/svg',ATTR='data-note-image-edit';
-    const names={image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
+    const names={eraser:'橡皮擦',image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
     const colorMemory=createNoteImageColorMemory();
     let session=null,sequence=0,frame=0,clipboard=null,space=false;
     const el=id=>document.getElementById(id),isOpen=()=>!!session;
@@ -9055,6 +9220,8 @@ const noteImageStudio = (() => {
         root.addEventListener('input',event=>{if(['studio-brightness','studio-contrast','studio-saturation'].includes(event.target.id))el(event.target.id+'-value').textContent=event.target.value;if(['studio-text-size'].includes(event.target.id)&&event.target.value!=='')propertyChange(event);});
         root.addEventListener('pointerdown',event=>{if(session?.textEdit&&event.target!==el('studio-text-editor')){if(event.target.closest('[data-studio-action="edit-text"]')){event.preventDefault();return;}finishText();}},true);
         root.addEventListener('focusout',event=>{if(['studio-text-size','studio-w','studio-h'].includes(event.target.id)&&selected().some(o=>o.type==='text'))requestAnimationFrame(()=>{if(session)update();});});
+        const eraserCursor=document.createElement('div');eraserCursor.id='studio-eraser-cursor';eraserCursor.hidden=true;eraserCursor.setAttribute('aria-hidden','true');root.append(eraserCursor);
+        el('studio-viewport').addEventListener('pointermove',moveEraserCursor);el('studio-viewport').addEventListener('pointerleave',moveEraserCursor);
         const viewport=el('studio-viewport');viewport.addEventListener('pointerdown',pointerDown);viewport.addEventListener('pointermove',pointerMove);viewport.addEventListener('pointerup',pointerUp);viewport.addEventListener('pointercancel',event=>{cancelGesture();session?.pointers.delete(event.pointerId);if(session?.pointers.size<2)session.pinch=null;});
         viewport.addEventListener('lostpointercapture',event=>{if(session?.gesture?.id===event.pointerId||session?.pendingPress?.event.pointerId===event.pointerId){cancelGesture();session?.pointers.delete(event.pointerId);}});
         viewport.addEventListener('dblclick',event=>{if(!session?.ready||session.busy||inputTarget(event.target))return;const hit=document.elementFromPoint(event.clientX,event.clientY);if(hit?.closest('[data-studio-handle]'))return;const item=hit?.closest('[data-studio-object]')||event.target.closest('[data-studio-object]'),o=session.doc.objects.find(o=>o.id===item?.dataset.studioObject);if(o&&!o.locked&&['text','callout','badge'].includes(o.type))beginText(o.id);else if(o?.type==='image'){setSelection([o.id],{individual:true});void openImageCrop();}});
@@ -9281,7 +9448,7 @@ const noteImageStudio = (() => {
         setTool(next.dataset.studioTool);
         next.scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    function setTool(tool){if(!session?.ready||session.busy)return;showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
+    function setTool(tool){if(!session?.ready||session.busy)return;if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。',eraser:'拖曳擦掉畫筆的筆跡（只擦畫筆，圖片和其他標記不會被擦到）；滾輪放大可以擦得更細。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
     function setStyle(values){
         const s=session;if(!s?.ready||s.busy)return;const items=editable();
         if(Object.hasOwn(values,'bold'))values={...values,weight:values.bold?700:400};if(Object.hasOwn(values,'weight'))values={...values,bold:values.weight>=600};
@@ -9414,7 +9581,8 @@ const noteImageStudio = (() => {
             }else if(event.ctrlKey||event.metaKey||event.shiftKey){g.mode='marquee';g.clickId=o?.id||null;g.additive=event.shiftKey;if(!event.shiftKey)setSelection(o?[o.id]:[]);}
             // 按住左鍵拖曳照片的空白處（或鎖定的底圖）＝移動畫面；框選改成 Ctrl+拖曳。只點一下照樣選取／取消選取。
             else{setSelection(o?[o.id]:[]);g.mode='pan';g.clickId=o?.id||null;g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
-        }else if(s.tool==='crop'){g.mode='crop';}
+        }else if(s.tool==='eraser'){g.mode='erase';g.last=point.world;eraseAt(point.world);}
+        else if(s.tool==='crop'){g.mode='crop';}
         else if(s.tool==='text'){
             const hit=event.target.closest('[data-studio-object]'),existing=s.doc.objects.find(o=>o.id===hit?.dataset.studioObject);if(existing?.type==='text'&&!existing.locked){beginText(existing.id);return;}
             if(s.doc.objects.length>=1000){message('這張圖片已達 1000 個物件，請先整理標記。');return;}
@@ -9464,7 +9632,13 @@ const noteImageStudio = (() => {
         else if(g.mode==='rotate'){let delta=Math.atan2(p.y-g.center.y,p.x-g.center.x)-g.angle;if(event.shiftKey)delta=Math.round(delta/(Math.PI/12))*Math.PI/12;applyTransform(M.around(M.rotate(delta*180/Math.PI),g.center),g.originals);}
         else if(g.mode==='marquee'){
             g.currentDisplay=display;const selection=M.corners(M.box([g.startDisplay,display])),matrix=sceneGeometry().m,found=s.doc.objects.filter(o=>!o.locked&&o.visible&&overlaps(selection,M.objectCorners(o).map(p=>M.transform(p,matrix)))).map(o=>o.id);setSelection(g.additive?[...g.previous,...found]:found);
-        }else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
+        }else if(g.mode==='erase'){
+            // Fill the gap between two mouse positions so a fast stroke still erases a continuous path.
+            const radius=eraserRadius(),distance=Math.hypot(p.x-g.last.x,p.y-g.last.y),steps=Math.max(1,Math.ceil(distance/(radius*.5)));
+            for(let i=1;i<=steps;i++)eraseAt({x:g.last.x+(p.x-g.last.x)*i/steps,y:g.last.y+(p.y-g.last.y)*i/steps});
+            g.last=p;
+        }
+        else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
         else if(g.mode==='draw'){
             const o=s.doc.objects.find(o=>o.id===g.objectId);if(!o)return;
             if(o.type==='pen'){const point={x:p.x-g.start.x,y:p.y-g.start.y},last=o.points.at(-1);if(o.points.length<20000&&Math.hypot(point.x-last.x,point.y-last.y)*s.zoom>1.2)o.points.push(point);}
@@ -9488,6 +9662,49 @@ const noteImageStudio = (() => {
             if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';
         }
         commit(g.before);
+    }
+    /* 橡皮擦：只擦畫筆（pen）的筆跡。擦到中間的筆畫會分成兩段，各自仍可選取、移動、復原。 */
+    const ERASER_SIZE=24;   // 螢幕上的直徑（像素）；放大圖片就能擦得更細
+    function eraserRadius(){return ERASER_SIZE/2/(session?.zoom||1);}
+    function eraseAt(world){
+        const s=session,radius=eraserRadius();let changed=false;
+        for(let index=s.doc.objects.length-1;index>=0;index--){
+            const o=s.doc.objects[index];
+            if(o.type!=='pen'||!o.visible||o.locked||!Array.isArray(o.points))continue;
+            const m=o.matrix,scale=Math.sqrt(Math.abs(m[0]*m[3]-m[1]*m[2]))||1,r=radius/scale+(o.stroke||1)/2,q=M.inverse(world,m);
+            if(q.x<-r||q.y<-r||q.x>o.w+r||q.y>o.h+r)continue;
+            const inside=p=>Math.hypot(p.x-q.x,p.y-q.y)<r,step=Math.max(r/4,.25),points=[];
+            // Segments that pass through the eraser are cut into short pieces, so only the touched part goes.
+            o.points.forEach((p,i)=>{
+                if(i){
+                    const a=o.points[i-1],dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy),t=len?M.clamp(((q.x-a.x)*dx+(q.y-a.y)*dy)/(len*len),0,1):0;
+                    if(len>step&&Math.hypot(a.x+dx*t-q.x,a.y+dy*t-q.y)<r){const pieces=Math.ceil(len/step);for(let k=1;k<pieces;k++)points.push({x:a.x+dx*k/pieces,y:a.y+dy*k/pieces});}
+                }
+                points.push(p);
+            });
+            if(!points.some(inside))continue;
+            const runs=[];let run=[];
+            for(const p of points){if(inside(p)){if(run.length)runs.push(run);run=[];}else run.push(p);}
+            if(run.length)runs.push(run);
+            const kept=runs.filter(r=>r.length>1);
+            if(kept.length>1&&s.doc.objects.length+kept.length-1>1000){message('這張圖片已達 1000 個物件，請先整理標記再擦。');continue;}
+            const pieces=kept.map((run,i)=>{
+                const piece=i?{...M.copy(o),id:M.uid()}:o,b=M.box(run);
+                piece.points=run.map(p=>({x:p.x-b.x,y:p.y-b.y}));piece.matrix=M.mul(m,M.translate(b.x,b.y));piece.w=Math.max(1,b.w);piece.h=Math.max(1,b.h);
+                return piece;
+            });
+            s.doc.objects.splice(index,1,...pieces);
+            if(!pieces.length)s.selected=s.selected.filter(id=>id!==o.id);
+            changed=true;
+        }
+        if(changed)schedule();
+    }
+    function moveEraserCursor(event){
+        const cursor=el('studio-eraser-cursor');if(!cursor)return;
+        const show=!!session?.ready&&session.tool==='eraser'&&event.type!=='pointerleave';
+        cursor.hidden=!show;if(!show)return;
+        cursor.style.width=cursor.style.height=ERASER_SIZE+'px';
+        cursor.style.transform=`translate(${event.clientX-ERASER_SIZE/2}px,${event.clientY-ERASER_SIZE/2}px)`;
     }
     function cancelGesture(){clearPendingPress();const s=session,g=s?.gesture;if(!g)return;s.gesture=null;if(g.mode!=='pan'){s.doc=JSON.parse(g.before);s.selected=g.previous;}s.dragGuides=[];const viewport=el('studio-viewport');viewport.classList.remove('is-panning');if(viewport.hasPointerCapture(g.id))viewport.releasePointerCapture(g.id);update();schedule();}
     function ratioRect(rect,ratio,bounds){
@@ -9535,7 +9752,7 @@ const noteImageStudio = (() => {
             if(event.shiftKey&&(document.activeElement===first||!el('noteImageEditModal').contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}return;
         }
         if(event.target===el('studio-text-editor')){if(event.key==='Escape'){event.preventDefault();finishText(true);}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();finishText();el('studio-artboard').focus();}return;}
-        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
+        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
         if(s.imageCrop){if(event.key==='Enter'&&!inputTarget(event.target)){event.preventDefault();void action('crop-apply');}return;}
         if(inputTarget(event.target))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
         if(mod&&(key==='c'||key==='v'||key==='x'))return;

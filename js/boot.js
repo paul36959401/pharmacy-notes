@@ -81,13 +81,29 @@
         await loadApp();
     }
 
-    async function afterSignIn() {
-        say('正在尋找你 Google Drive 裡的「藥學筆記雲端工作台」資料夾…');
-        const root = await noteDriveServer.initialize({books: config.books});
+    /* Remembers which Google account holds the notes (used to pre-select it at sign-in).
+       Runs in the background: the notes do not wait for it. */
+    async function rememberAccount() {
         try {
             const about = await (await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {headers: {Authorization: 'Bearer ' + await noteAuth.getToken()}})).json();
             if (about.user?.emailAddress) localStorage.setItem('nd-login-hint', about.user.emailAddress);
         } catch (_) {}
+    }
+    /* Opened before on this device: show the notes kept here at once; Drive is checked in the background. */
+    async function quickStart() {
+        const root = await noteDriveServer.initialize({books: config.books, deferred: true, onRootChanged: () => location.reload()});
+        if (!localStorage.getItem('nd-login-hint')) void rememberAccount();
+        window.NOTE_CLOUD_BOOTSTRAP = {native: true, release: config.release, workspace: root, book: book.id, title: book.title,
+            books: config.books, appUrl: location.origin + location.pathname};
+        readOnlyBanner();
+        gate.hidden = true;
+        await loadApp();
+    }
+
+    async function afterSignIn() {
+        say('正在尋找你 Google Drive 裡的「藥學筆記雲端工作台」資料夾…');
+        const root = await noteDriveServer.initialize({books: config.books});
+        void rememberAccount();
         window.NOTE_CLOUD_BOOTSTRAP = {native: true, release: config.release, workspace: root, book: book.id, title: book.title,
             books: config.books, appUrl: location.origin + location.pathname};
         readOnlyBanner();
@@ -113,6 +129,6 @@
     if (navigator.onLine === false && localStorage.getItem('nd-root')) {offlineStart().catch(startupError); return;}
     noteAuth.loadLibrary().catch(error => say(error.message));
     gateButton.onclick = () => signIn(localStorage.getItem('nd-login-hint') ? '' : 'consent');
-    if (noteAuth.hasToken()) afterSignIn().catch(startupError);
+    if (noteAuth.hasToken()) (localStorage.getItem('nd-root') ? quickStart() : afterSignIn()).catch(startupError);
     else say('用你的 Google 帳號登入，網站會直接讀取你 Google Drive 裡的筆記。', '用 Google 登入');
 })();

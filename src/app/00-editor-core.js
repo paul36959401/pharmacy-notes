@@ -583,10 +583,14 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
     function changeArrowNoteIndent(direction) {
         restoreEditorSelection();
-        if (!getArrowNoteContext()?.arrow) return false;
+        const before = getArrowNoteContext();
+        if (!before?.item) return false;
         document.execCommand(direction > 0 ? 'indent' : 'outdent', false, null);
-        markArrowNoteList(getArrowNoteContext()?.list);
-        prepareArrowNoteLists();
+        // 一般項目清單只調層級；箭頭清單的新層也要是箭頭。
+        if (before.arrow) {
+            markArrowNoteList(getArrowNoteContext()?.list);
+            prepareArrowNoteLists();
+        }
         rememberEditorSelection();
         return true;
     }
@@ -617,13 +621,28 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             addArrowNoteLine();
             return true;
         }
-        if (code === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey &&
-            getArrowNoteContext()?.arrow) {
+        // Alt+E／Alt+Q：增加／減少一層。按住 Alt 再按 Tab 會被 Windows 拿去切換視窗（Alt+Tab），
+        // 網頁攔不住，所以按完 Alt+A 不用放開 Alt 就能直接調層級。
+        if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+            (code === 'KeyE' || code === 'KeyQ')) {
             event.preventDefault();
             event.stopPropagation();
-            rememberEditorSelection();
-            changeArrowNoteIndent(event.shiftKey ? -1 : 1);
+            if (getArrowNoteContext()?.item) {
+                rememberEditorSelection();
+                changeArrowNoteIndent(code === 'KeyE' ? 1 : -1);
+            }
             return true;
+        }
+        if (code === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            const context = getArrowNoteContext();
+            // 箭頭和一般項目清單都用 Tab／Shift+Tab 調整層級（表格裡的一般文字仍由表格換格）。
+            if (context?.arrow || (context?.item && context.item.closest('td, th') === context.element?.closest('td, th'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                rememberEditorSelection();
+                changeArrowNoteIndent(event.shiftKey ? -1 : 1);
+                return true;
+            }
         }
         return false;
     }
@@ -1593,8 +1612,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         }
 
         if (code === 'Tab') {
-            const tableCell = e.target.closest?.('[data-note-table="1"] th, [data-note-table="1"] td');
+            const selectionNode = window.getSelection()?.anchorNode;
+            const selectionElement = selectionNode?.nodeType === Node.ELEMENT_NODE ? selectionNode : selectionNode?.parentElement;
+            const tableCell = (selectionElement || e.target).closest?.('[data-note-table="1"] th, [data-note-table="1"] td');
             if (tableCell && handleTableCellTab(e, tableCell)) return;
+            // 一般文字按 Tab 不做事：以前會把游標移到筆記外面的按鈕，整頁跟著跳。
+            e.preventDefault();
             return;
         }
 

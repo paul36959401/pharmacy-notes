@@ -823,25 +823,39 @@
         const dragHandle = wrapper.querySelector('.table-drag-handle');
         let hideTimer = null;
 
+        // 表格工具列浮在表格上方（上方太擠就放下方），不會把表格往下推；
+        // 只有點進表格（游標在儲存格裡）才出現，滑鼠只是經過不會跳出來。
+        const placeControls = () => {
+            if (!controls) return;
+            const editor = document.getElementById('modal-text');
+            let scroller = wrapper.parentElement;
+            while (scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+            const limit = Math.max(editor?.getBoundingClientRect().top ?? 0, scroller && scroller !== document.body ? scroller.getBoundingClientRect().top : 0, 0);
+            wrapper.classList.toggle('controls-below', wrapper.getBoundingClientRect().top - limit < controls.offsetHeight + 10);
+        };
+
         const showControls = () => {
             if (hideTimer) clearTimeout(hideTimer);
+            if (wrapper.classList.contains('controls-open')) return;
+            placeControls();
             wrapper.classList.add('controls-open');
         };
 
         const scheduleHide = () => {
             if (hideTimer) clearTimeout(hideTimer);
             hideTimer = setTimeout(() => {
-                if (!wrapper.matches(':hover') && !wrapper.contains(document.activeElement)) {
-                    wrapper.classList.remove('controls-open');
+                const anchor = window.getSelection()?.anchorNode;
+                if (!wrapper.contains(document.activeElement) && !(anchor && wrapper.contains(anchor))) {
+                    wrapper.classList.remove('controls-open', 'controls-below');
                 }
-            }, 350);
+            }, 200);
         };
-
-        wrapper.addEventListener('mouseenter', showControls);
-        wrapper.addEventListener('mouseleave', scheduleHide);
 
         wrapper.addEventListener('click', event => {
             if (!event.target.closest('.note-table-controls')) showControls();
+        });
+        wrapper.addEventListener('focusout', event => {
+            if (!wrapper.contains(event.relatedTarget)) scheduleHide();
         });
 
         wrapper.addEventListener('mousedown', event => {
@@ -887,6 +901,7 @@
         wrapper.addEventListener('focusin', event => {
             const cell = event.target.closest('th, td');
             if (!cell) return;
+            showControls();
 
             if (!applyingTableCellColor && !wrapper.classList.contains('cell-selection-mode')) {
                 clearTableCellSelection();
@@ -923,6 +938,12 @@
     function setupNoteTableEditor() {
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
+        // 點到表格外面：收起表格工具列。
+        document.addEventListener('pointerdown', event => {
+            document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
+                if (!block.contains(event.target)) block.classList.remove('controls-open', 'controls-below');
+            });
+        }, true);
 
         const editor = document.getElementById('modal-text');
 

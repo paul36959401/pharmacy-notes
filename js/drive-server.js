@@ -286,7 +286,7 @@ const noteDriveServer = (() => {
     }
     /* Large files: one resumable session straight from the browser, 8 MB pieces. */
     async function uploadBlob(blob, role, onProgress = () => {}) {
-        guardWrite();
+        guardWrite(); await ready();
         const bytesAll = new Uint8Array(await blob.arrayBuffer()), key = await sha256(bytesAll), mime = blob.type || 'application/octet-stream';
         if (!['asset', 'preview', 'catalog'].includes(role)) throw fail('上傳資訊不正確。', 'UPLOAD', false);
         if (blob.size <= 5 * 1024 * 1024) return storeBytes(bytesAll, key, mime, role);
@@ -392,12 +392,15 @@ const noteDriveServer = (() => {
         if (blob.size === d.bytes && await sha256(new Uint8Array(await blob.arrayBuffer())) === d.key) await pageCache.put(d.key, new Blob([blob], {type: d.mime}));
         return {file: d, data: blob};
     }
-    async function read(book, knownRevision, skipPreviews, verify = false) {
+    async function read(book, knownRevision, skipPreviews, verify = false, knownPreviews = []) {
         const head = await currentHead(book);
         if (head.revision && knownRevision === head.revision) return {success: true, format: APP, unchanged: true, head};
         // Direct Drive reads are cheap, so fetch every text page in parallel.
         const pages = await limit(head.pages.map((d, index) => ({d, index})), async ({d, index}) => ({...await pageData(d, verify), index}), 8);
-        const previews = skipPreviews ? [] : (await getPreviews((head.preload || []).slice(0, 4))).files;
+        // First-page pictures already kept on this device are not downloaded again.
+        const known = new Set(Array.isArray(knownPreviews) ? knownPreviews : []);
+        const wanted = (head.preload || []).slice(0, 4).filter(d => !known.has(d?.key));
+        const previews = skipPreviews || !wanted.length ? [] : (await getPreviews(wanted)).files;
         return {success: true, format: APP, head, pages, previews};
     }
     async function pages(book, revision, indices) {
@@ -442,6 +445,7 @@ const noteDriveServer = (() => {
         rootFileIds.set(name, file.id); return file.id;
     }
     async function rootJsonRead(name) {
+        await ready();
         const id = await rootJsonFile(name, false);
         if (!id) return null;
         try {return JSON.parse(await mediaText(id));} catch (_) {return null;}
@@ -449,7 +453,7 @@ const noteDriveServer = (() => {
     /* update(current) returns the new value; read + write run as one step so two saves never mix. */
     function rootJsonUpdate(name, update) {
         return serialize(async () => {
-            guardWrite();
+            guardWrite(); await ready();
             const id = await rootJsonFile(name, true);
             let current = null;
             try {current = JSON.parse(await mediaText(id));} catch (_) {}
@@ -583,13 +587,18 @@ const noteDriveServer = (() => {
         return value;
     }
     const ocrPrefix = key => Math.floor(parseInt(key.slice(0, 2), 16) / 4).toString(16).padStart(2, '0');
+    let ocrShardJob = null;
     async function ocrShards() {
         if (ocrShardMap) return ocrShardMap;
-        await buckets();
-        const map = new Map();
-        if (ocrFolder) for (const f of await list("'" + ocrFolder + "' in parents and trashed=false", 'id,name,createdTime', 'createdTime'))
-            {const m = /^ocr-v1-([0-9a-f]{2})\.json$/.exec(f.name); if (m && !map.has(m[1])) map.set(m[1], f.id);}
-        ocrShardMap = map; return map;
+        // Several shards are read at once: they share one folder listing instead of each listing it.
+        if (!ocrShardJob) ocrShardJob = (async () => {
+            await buckets();
+            const map = new Map();
+            if (ocrFolder) for (const f of await list("'" + ocrFolder + "' in parents and trashed=false", 'id,name,createdTime', 'createdTime'))
+                {const m = /^ocr-v1-([0-9a-f]{2})\.json$/.exec(f.name); if (m && !map.has(m[1])) map.set(m[1], f.id);}
+            ocrShardMap = map; return map;
+        })().finally(() => {ocrShardJob = null;});
+        return ocrShardJob;
     }
     async function ocrShard(prefix) {
         const id = (await ocrShards()).get(prefix);
@@ -719,8 +728,9 @@ const noteDriveServer = (() => {
         try {
             if (!packet || typeof packet !== 'object') throw fail('請求格式不正確。', 'REQUEST', false);
             const book = bookOf(packet.book);
+            await ready();
             switch (packet.action) {
-                case 'read': return await read(book, packet.knownRevision, packet.skipPreviews === true, packet.verify === true);
+                case 'read': return await read(book, packet.knownRevision, packet.skipPreviews === true, packet.verify === true, packet.knownPreviews);
                 case 'pages': return await pages(book, packet.revision, packet.indices);
                 case 'commit': return await commit(book, packet);
                 case 'small': {
@@ -748,8 +758,26 @@ const noteDriveServer = (() => {
         }
     }
 
+    /* Quick start: the folder found last time is used at once (the notes on this device show right
+       away); Drive confirms it in the background, and every Drive request waits for that. */
+    let deferred = null;
+    async function ready() {
+        if (!deferred || deferred.done) return;
+        if (!deferred.job) deferred.job = (async () => {
+            const found = await findRoot();
+            root = found; await buckets(); deferred.done = true;
+            if (found !== deferred.saved) deferred.onRootChanged?.(found);
+        })().finally(() => {if (deferred) deferred.job = null;});
+        await deferred.job;
+    }
     async function initialize(config) {
         books = config.books;
+        if (config.deferred && localStorage.getItem('nd-root')) {
+            root = localStorage.getItem('nd-root');
+            deferred = {saved: root, onRootChanged: config.onRootChanged, done: false, job: null};
+            ready().catch(() => {});   // a failure is retried by the next Drive request
+            return root;
+        }
         if (config.offline) {   // no internet: use the folder found last time; Drive is contacted again once online
             root = localStorage.getItem('nd-root');
             if (!root) throw fail('這台裝置還沒有連線開過筆記，請先連上網路開一次。', 'OFFLINE', false);

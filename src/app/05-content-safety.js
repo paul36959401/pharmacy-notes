@@ -5,6 +5,9 @@
 let noteLastTypingAt = 0;
 document.addEventListener('keydown', event => {if (event.target?.closest?.('#noteModal')) noteLastTypingAt = performance.now();}, true);
 document.addEventListener('input', event => {if (event.target?.closest?.('#noteModal')) noteLastTypingAt = performance.now();}, true);
+function noteTypingActive(quiet = 1200) {
+    return !!document.getElementById('noteModal')?.classList.contains('active') && performance.now() - noteLastTypingAt < quiet;
+}
 function noteTypingIdle(quiet = 1200, maxWait = 15000) {
     const start = performance.now();
     const typing = () => document.getElementById('noteModal')?.classList.contains('active') && performance.now() - noteLastTypingAt < quiet;

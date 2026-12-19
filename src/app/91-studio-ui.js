@@ -1,7 +1,7 @@
 /* Source: 91-studio-ui.js */
 /* Presentation catalog: no document or persistence state here. */
 const noteStudioUI = (() => {
-    const tools = [['select','↖','選取','V'],['pen','✎','畫筆','P'],['text','T','文字','T'],['arrow','↗','箭頭','A'],['rect','□','方框','R'],['highlight','▰','螢光筆','H'],['line','╱','直線','L'],['ellipse','○','圓形','E'],['crop','⌗','裁切','C']];
+    const tools = [['select','↖','選取','V'],['pen','✎','畫筆','P'],['eraser','⌫','橡皮擦','X'],['text','T','文字','T'],['arrow','↗','箭頭','A'],['rect','□','方框','R'],['highlight','▰','螢光筆','H'],['line','╱','直線','L'],['ellipse','○','圓形','E'],['crop','⌗','裁切','C']];
     /* 直線、箭頭、圓形合成一個按鈕：顯示上次用的形狀，▾ 可以換。方框維持獨立。 */
     const SHAPES = ['arrow','line','ellipse'];
     const shapeInfo = tool => tools.find(t => t[0] === tool);

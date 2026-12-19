@@ -746,3 +746,57 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 .category-search-empty button {margin-left: 6px; padding: 3px 10px; border: 1px solid #0f766e; border-radius: 999px; background: #fff; color: #0f766e; font: inherit; font-size: .85rem; cursor: pointer;}
 [data-category-id][hidden] {display: none !important;}
 @media (max-width: 650px) {.category-search input {font-size: 16px;}}
+
+/* Table tools in the editor float above the table (below it when there is no room above), so the
+   table never moves; they open when you click into the table, not when the mouse passes over it. */
+#modal-text .note-table-block .note-table-controls {
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  top: auto !important;
+  bottom: calc(100% + 6px);
+  width: auto !important;
+  max-width: none !important;
+  max-height: none;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid #c7d2fe;
+  box-shadow: 0 6px 16px rgba(30, 41, 59, 0.14);
+  overflow: visible;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
+}
+#modal-text .note-table-block.controls-below .note-table-controls {
+  top: calc(100% + 6px) !important;
+  bottom: auto;
+}
+#modal-text .note-table-block:not(.controls-open):hover .note-table-controls,
+#modal-text .note-table-block:not(.controls-open):focus-within .note-table-controls {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+#modal-text .note-table-block.controls-open .note-table-controls {
+  margin: 0;
+  max-height: none;
+}
+
+/* Image editor eraser: a round outline follows the mouse while the eraser is chosen. */
+#studio-eraser-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3000;
+  box-sizing: border-box;
+  border: 1.5px solid #334155;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+#studio-eraser-cursor[hidden] {
+  display: none;
+}
+#studio-viewport.studio-erasing,
+#studio-viewport.studio-erasing * {
+  cursor: none !important;
+}

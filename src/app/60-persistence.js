@@ -30,6 +30,8 @@
         const request = req => new Promise((resolve,reject) => { req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error); });
         const transaction = tx => new Promise((resolve,reject) => { tx.oncomplete=resolve; tx.onerror=tx.onabort=()=>reject(tx.error || new Error('本機寫入未完成')); });
         const stampNow = () => stamp = Math.max(Date.now(), stamp + 1);
+        const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));   // lets a waiting keystroke through
+        async function sliced(items,fn){let start=performance.now();for(const item of items){fn(item);if(performance.now()-start>12){await nextTask();start=performance.now();}}}
         function asset(value) {
             if (!value) return value;
             let id=byValue.get(value);
@@ -69,6 +71,12 @@
             if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
             const ak=Object.keys(a),bk=Object.keys(b);if(ak.length!==bk.length)return false;for(let i=0;i<ak.length;i++)if(ak[i]!==bk[i]||!sameShape(a[ak[i]],b[bk[i]]))return false;return true;
         }
+        const packedTextCache=new Map();let packedTextSize=0;
+        function rememberPackedText(source,text){
+            if(source.length>2*1024*1024)return;
+            packedTextCache.set(source,text);packedTextSize+=source.length+text.length;
+            while(packedTextCache.size>8000||packedTextSize>48*1024*1024){const key=packedTextCache.keys().next().value;packedTextSize-=key.length+packedTextCache.get(key).length;packedTextCache.delete(key);}
+        }
         function copyShape(value){if(!value||typeof value!=='object')return value;return Array.isArray(value)?value.map(copyShape):Object.fromEntries(Object.entries(value).map(([key,v])=>[key,copyShape(v)]));}
         function packNote(note) {
             if (isRecoveryCarrier(note)) return JSON.parse(JSON.stringify({...note,record:{...note.record,...(note.record.snapshot?{snapshot:packNote(note.record.snapshot)}:{})}}));
@@ -77,8 +85,15 @@
             if (note.text) {
                 let cached=htmlCache.get(note);
                 if (!cached || cached.source!==note.text) {
-                    const t=document.createElement('template');t.innerHTML=sanitizeNoteHtml(note.text);packImages(t.content);
-                    cached={source:note.text,text:t.innerHTML};htmlCache.set(note,cached);
+                    // Same text → same packed text. Notes read back from the cloud are new objects each
+                    // time, so look the text up by its content instead of parsing every note again.
+                    let text=packedTextCache.get(note.text);
+                    if(text===undefined){
+                        const before=assets.size;
+                        const t=document.createElement('template');t.innerHTML=sanitizeNoteHtml(note.text);packImages(t.content);text=t.innerHTML;
+                        if(assets.size===before)rememberPackedText(note.text,text);
+                    }else{packedTextCache.delete(note.text);packedTextCache.set(note.text,text);}
+                    cached={source:note.text,text};htmlCache.set(note,cached);
                 }
                 packed.text=cached.text;
             }
@@ -97,7 +112,7 @@
         }
         const packPayload = () => buildSavePayload().map(packNote);
         const unpackPayload = payload => payload.map(unpackNote);
-        const same = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+        const same = (a,b) => a===b || sameShape(a,b) || JSON.stringify(a)===JSON.stringify(b);
         const stable = value => JSON.stringify(value, (_,v) => v && typeof v==='object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
         function comparable(note) {
             if (!note) return '';
@@ -130,7 +145,9 @@
             try{return comparable(a)===comparable(b);}catch(_){return false;}
         }
         function matchesStoredNote(expected,actual) {
-            return !!actual && Object.keys(expected).every(key=>stable(expected[key])===stable(actual[key]));
+            if(!actual)return false;
+            if(expected===actual||sameShape(expected,actual)||JSON.stringify(expected)===JSON.stringify(actual))return true;
+            return Object.keys(expected).every(key=>stable(expected[key])===stable(actual[key]));
         }
         function status() {
             const protectedLocal=(tailSafe || durableStamp>=stamp)&&!capturePending;
@@ -399,7 +416,13 @@
         }
         async function prepareNoteForEditing(note) {return packNote(note);}
         async function resolveEditorValue(value){return typeof value==='string'&&value.startsWith(tokenPrefix)?chunkCloud.ensureAsset(value.slice(tokenPrefix.length)):value;}
-        function imageSearchIds(note){return tokenIds(packNote(note)).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
+        const searchIdMemo=new WeakMap();
+        function noteTokenIds(note){
+            const memo=searchIdMemo.get(note);
+            if(memo&&memo.text===note.text&&memo.images===note.images&&memo.image===note.image&&memo.edits===note.galleryImageEdits)return memo.ids;
+            const ids=tokenIds(packNote(note));searchIdMemo.set(note,{text:note.text,images:note.images,image:note.image,edits:note.galleryImageEdits,ids});return ids;
+        }
+        function imageSearchIds(note){return noteTokenIds(note).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
 
         async function openDatabase() {
             const req=indexedDB.open(scope,1);
@@ -418,6 +441,9 @@
         function writeTail() {
             clearTimeout(tailTimer);tailTimer=null;
             if (tailSafe && tailStamp===stamp) return;
+            // The copy in this browser's database already has this exact version: the extra
+            // synchronous copy (the whole subject as text) is not needed and only made typing stutter.
+            if (db && !dbError && durableStamp>=stamp) return;
             tailSafe=false;
             try {
                 const missing=tokenIds([workspace,base,draft]).filter(id=>pendingAssets.has(id));
@@ -429,18 +455,35 @@
                 tailSafe=complete;tailStamp=stamp;
             } catch (_) { /* IndexedDB 可容納大圖；同步寫入失敗時由離開頁面保護補上。 */ }
         }
+        // While typing only the open note's draft changes. Writing the whole subject (every note) to
+        // this device on each pause made typing stutter in big subjects, so then only the draft is
+        // written ('current-draft'); the whole state is written again as soon as any note changes.
+        let lastFullWrite=null,fullPersistWanted=false,forceFullPersist=false;
+        function scheduleFullPersist(){
+            if(fullPersistWanted)return;fullPersistWanted=true;
+            const run=()=>{if(savingLocal){setTimeout(run,100);return;}void persist();};
+            void noteTypingIdle(1200,8000).then(()=>{fullPersistWanted=false;forceFullPersist=true;run();});
+        }
         async function persist() {
             if (savingLocal || !db) {if(!db&&dbError){localError=dbError;status();}return;}
             savingLocal=true;
             const savedStamp=stamp, pending=[...pendingAssets], saved={workspace,base,draft,dirty,stamp,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3};
+            const core=[workspace,base,dirty,lastCloudAt,lastContentAt,saved.verificationVersion];
+            let draftOnly=!!lastFullWrite&&core.every((value,i)=>value===lastFullWrite[i]);
+            // Typing in the open note: its draft is enough to restore the text right now; the whole
+            // subject is written as soon as the typing pauses.
+            if(!draftOnly&&!forceFullPersist&&lastFullWrite&&draft&&editSession&&noteTypingActive()){draftOnly=true;scheduleFullPersist();}
             try {
                 const tx=db.transaction(['state','assets'],'readwrite'),done=transaction(tx);
                 for(const [id,value] of pending)tx.objectStore('assets').put(value,id);
-                tx.objectStore('state').put(saved,'current');await done;
+                if(draftOnly)tx.objectStore('state').put({draft,stamp:savedStamp},'current-draft');
+                else tx.objectStore('state').put(saved,'current');
+                await done;
+                if(!draftOnly){lastFullWrite=core;forceFullPersist=false;}
                 for(const [id,value]of pending)if(pendingAssets.get(id)===value)pendingAssets.delete(id);
                 durableStamp=Math.max(durableStamp,savedStamp);lastLocalAt=new Date().toISOString();localError='';
                 // IndexedDB is already durable; the synchronous fallback waits for a pause in typing.
-            } catch(e) {writeTail();localError='瀏覽器的本機空間不足或無法寫入，請用「下載備份」保留內容。';}
+            } catch(e) {lastFullWrite=null;writeTail();localError='瀏覽器的本機空間不足或無法寫入，請用「下載備份」保留內容。';}
             finally {savingLocal=false;if(!editSession&&!running&&!pendingAssets.size){for(const[id,value]of assets){if(value.length>100000&&chunkCloud.canReleaseAsset(id)){assets.delete(id);if(byValue.get(value)===id)byValue.delete(value);}}}status();if(savedStamp!==stamp)setTimeout(()=>void persist(),100);}
         }
         function touch() {
@@ -525,7 +568,9 @@
                 if(dirty&&delay!=null){clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),delay);}
                 return;
             }
-            workspace=next;seq++;dirty=true;cloudVerified=false;lastContentAt=new Date().toISOString();if(!firstDirtyAt)firstDirtyAt=Date.now();touch();
+            // Unchanged notes keep their objects, so the save only re-processes the notes that changed.
+            const previous=new Map(workspace.map(n=>[n?.id,n]));
+            workspace=next.map(n=>{const old=previous.get(n?.id);return old&&sameShape(n,old)?old:n;});seq++;dirty=true;cloudVerified=false;lastContentAt=new Date().toISOString();if(!firstDirtyAt)firstDirtyAt=Date.now();touch();
             const quiet=delay??1600,max=8000;
             clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(0,Math.min(quiet,max-(Date.now()-firstDirtyAt))));
         }
@@ -639,22 +684,32 @@
                     // 舊後端沒有分段能力時，先停止大包重送，不能把新協定物件寫入舊資料檔。
                     if(!chunkCloud.isSupported() && originalUploadBytes>4*1048576) await chunkCloud.legacyWrite(payload);
                     const compacted=chunkCloud.isSupported() ? {notes:payload} : await noteImageEditor.compactPayload(payload,{compressAll:false});
-                    cloudStage='上傳筆記';status();await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
+                    cloudStage='上傳筆記';status();
+                    await noteTypingIdle();   // packing the notes for upload waits for a pause in typing
+                    await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
                     // 成功回覆後重新讀回；不能只因 HTTP 200 就清掉尚未寫入的圖片草稿。
                     cloudStage='確認雲端已保存內容';status();
                     await noteTypingIdle();
                     const confirmed=await fetchBackend('GET',null,null,true),list=Array.isArray(confirmed)?confirmed:confirmed.notes;
-                    await noteTypingIdle();
-                    const confirmedMap=new Map(list.map(n=>[n.id,packNote(n)])),oldMap=new Map(previous.map(n=>[n.id,n]));
-                    const submitted=compacted.notes.map(packNote);
-                    if(submitted.length!==confirmedMap.size||submitted.some(n=>!matchesStoredNote(n,confirmedMap.get(n.id)))||previous.some(n=>!sent.some(x=>x.id===n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
+                    await noteTypingIdle();await nextTask();
+                    // Checked a slice at a time, so a keystroke typed meanwhile is never held up.
+                    const confirmedMap=new Map(),submitted=[];
+                    await sliced(list,n=>confirmedMap.set(n.id,packNote(n)));
+                    await sliced(compacted.notes,n=>submitted.push(packNote(n)));
+                    let mismatch=submitted.length!==confirmedMap.size;
+                    if(!mismatch)await sliced(submitted,n=>{if(!mismatch&&!matchesStoredNote(n,confirmedMap.get(n.id)))mismatch=true;});
+                    const sentIds=new Set(sent.map(n=>n.id));
+                    if(mismatch||previous.some(n=>!sentIds.has(n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
                     const sentMap=new Map(sent.map(n=>[n.id,n]));
                     // 讀回已確認的較小圖片格式，避免往後每次打字都重新編碼全部舊圖片。
                     // 正在輸入的新版本與筆記 DOM 保持原狀，既有游標、拖曳與復原不受影響。
-                    workspace=workspace.map(n=>same(n,sentMap.get(n.id))?(confirmedMap.get(n.id)||n):n);
-                    base=sent.map(n=>confirmedMap.get(n.id)||n);ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
+                    // A note that reads back exactly as sent keeps its object, so later saves can reuse
+                    // the work already done for it (only changed notes are processed again).
+                    const settled=n=>{const c=confirmedMap.get(n.id);return c&&!same(n,c)?c:n;};
+                    workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
+                    base=sent.map(settled);ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
                     cloudVerified=!dirty;
-                    normalizeLoadedData(workspace);refreshUi();touch();
+                    await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
                 }
                 cloudError='';retryCount=0;
             }catch(e){loading=false;cloudVerified=false;cloudError=(cloudStage?cloudStage+'失敗：':'')+e.message;ready=false;if(e.retryable!==false){const delay=Math.min(120000,5000*2**Math.min(retryCount++,5));retryTimer=setTimeout(()=>void synchronize(),delay);}}
@@ -692,7 +747,11 @@
             await chunkCloud.initializeCache();
             let record=null,tail=null;
             try{tail=JSON.parse(localStorage.getItem(tailKey)||'null');}catch(_){}
-            try{await openDatabase();record=await request(db.transaction('state').objectStore('state').get('current'));}
+            try{
+                await openDatabase();const store=db.transaction('state').objectStore('state');
+                const [full,typed]=await Promise.all([request(store.get('current')),request(store.get('current-draft'))]);
+                record=full&&typed&&typed.stamp>(full.stamp||0)?{...full,draft:typed.draft,stamp:typed.stamp}:full;
+            }
             catch(e){dbError='瀏覽器無法使用大型圖片草稿空間；文字仍會嘗試保留，建議先下載備份。';}
             try{
                 for(const[id,value]of Object.entries(tail?.assets||{})){assets.set(id,value);byValue.set(value,id);pendingAssets.set(id,value);}

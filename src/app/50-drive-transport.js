@@ -40,17 +40,50 @@ function createNoteDriveCloud(options){
     let previewTimer=null,previewDue=0,previewQueue=[],activePreviewBatches=0;
     function rememberPreview(key,value){previewValues.delete(key);previewValues.set(key,value);while(previewValues.size>40)previewValues.delete(previewValues.keys().next().value);return value;}
     const ids=value=>[...new Set((JSON.stringify(value).match(/note-local-asset:[a-zA-Z0-9-]+/g)||[]).map(s=>s.slice(prefix.length)))];
+    const storedPages=new Set(),recordBytes=new WeakMap(),recordIds=new WeakMap(),decodedPages=new Map();let stateIds={records:null,list:[]},pageMemo=[];
+    // Picture ids per note, worked out once per note object (saved notes are never changed in place).
+    const idsOfRecords=list=>{const out=new Set();for(const record of list){let found=recordIds.get(record);if(!found){found=ids(record);recordIds.set(record,found);}for(const id of found)out.add(id);}return [...out];};
+    const currentIds=()=>{if(stateIds.records!==records)stateIds={records,list:idsOfRecords(records)};return stateIds.list;};
+    const sizeOf=record=>{let n=recordBytes.get(record);if(n===undefined){n=enc.encode(JSON.stringify(record)).length;recordBytes.set(record,n);}return n;};
     const b64=bytes=>{let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
     const un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+    // Same text → same checksum: big pictures are not re-encoded and re-hashed on every save.
+    const valueHashes=new Map();let valueHashChars=0;
+    async function checksumOf(value){
+        const known=valueHashes.get(value);if(known){valueHashes.delete(value);valueHashes.set(value,known);return known;}
+        const result=await hash(enc.encode(value));
+        if(value.length<=32*1024*1024){valueHashes.set(value,result);valueHashChars+=value.length;while(valueHashes.size>96||valueHashChars>96*1024*1024){const key=valueHashes.keys().next().value;valueHashChars-=key.length;valueHashes.delete(key);}}
+        return result;
+    }
     async function hash(bytes){if(!crypto?.subtle)throw noteDriveError('瀏覽器不支援安全校驗，請更新瀏覽器。','CRYPTO',false);return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');}
     async function parallel(items,fn,limit=3){let i=0,failed=null;const out=new Array(items.length);await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{while(!failed&&i<items.length){const n=i++;try{out[n]=await fn(items[n],n);}catch(e){failed=e;}}}));if(failed)throw failed;return out;}
     async function initializeCache(){
         if(initialized)return initialized;
-        initialized=(async()=>{const saved=await cache.get('snapshot');if(saved&&await hash(enc.encode(JSON.stringify(saved.data)))===saved.hash){
-            head=saved.data.head;records=saved.data.records;for(const[id,d]of Object.entries(saved.data.assets))assets.set(id,d);
-        }await previewDisk.initialize();} )();return initialized;
+        initialized=(async()=>{const saved=await cache.get('snapshot');let data=null;
+            if(typeof saved?.json==='string'){if(await hash(enc.encode(saved.json))===saved.hash){try{data=JSON.parse(saved.json);}catch(_){}}}
+            else if(saved?.data&&await hash(enc.encode(JSON.stringify(saved.data)))===saved.hash)data=saved.data;
+            if(data){head=data.head;records=data.records;for(const[id,d]of Object.entries(data.assets))assets.set(id,d);}
+        await previewDisk.initialize();} )();return initialized;
     }
-    async function saveSnapshot(){const data={head,records,assets:Object.fromEntries(assets)};await cache.put([['snapshot',{data,hash:await hash(enc.encode(JSON.stringify(data)))}]]);}
+    /* The quick-start copy of the whole subject is written once the writer pauses (it turns every
+       note into text, which held up typing when it ran right after each save). */
+    let snapshotTimer=null;
+    function saveSnapshot(){
+        clearTimeout(snapshotTimer);
+        snapshotTimer=setTimeout(async()=>{
+            snapshotTimer=null;await noteTypingIdle();
+            await new Promise(resolve=>typeof requestIdleCallback==='function'?requestIdleCallback(resolve,{timeout:3000}):setTimeout(resolve,50));
+            if(snapshotTimer)return;   // a newer save is already waiting
+            try{
+                // Built a slice at a time so typing is never held up; stored as one text.
+                const list=records,parts=[];
+                for(let i=0;i<list.length;i+=150){const part=JSON.stringify(list.slice(i,i+150)).slice(1,-1);if(part)parts.push(part);await new Promise(resolve=>setTimeout(resolve,0));if(list!==records||snapshotTimer)return;}
+                const json='{"head":'+JSON.stringify(head)+',"records":['+parts.join(',')+'],"assets":'+JSON.stringify(Object.fromEntries(assets))+'}';
+                await cache.put([['snapshot',{json,hash:await hash(enc.encode(json))}]]);
+            }catch(_){}
+        },1500);
+        return Promise.resolve();
+    }
     async function checkedBlob(d,data){const bytes=typeof data==='string'?un64(data):new Uint8Array(await data.arrayBuffer());if(bytes.length!==d.bytes||await hash(bytes)!==d.key)throw noteDriveError('雲端檔案校驗失敗，未取代原內容。','CHECKSUM',false);return new Blob([bytes],{type:d.mime});}
     async function download(d,priority=0){
         if(binaries.has(d.key))return binaries.get(d.key);
@@ -131,7 +164,7 @@ function createNoteDriveCloud(options){
     }
     async function encode(value,withPreview=true,depth=0,signal){
         noteDriveCheckSignal(signal);
-        const valueHash=await hash(enc.encode(value)),cached=encoded.get(valueHash);
+        const valueHash=await checksumOf(value),cached=encoded.get(valueHash);
         if(cached&&(!withPreview||cached.preview||!/^data:image\//.test(value)))return cached;
         const saved=await cache.get('encoded:'+valueHash);
         if(saved&&(!withPreview||saved.preview||!/^data:image\//.test(value))){encoded.set(valueHash,saved);return saved;}
@@ -168,7 +201,7 @@ function createNoteDriveCloud(options){
         else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority);value=JSON.stringify(body);}
         else if(d.kind==='text')value=dec.decode(await blob.arrayBuffer());
         else throw noteDriveError('未知的原圖封裝。','IMAGE_FORMAT',false);
-        if(await hash(enc.encode(value))!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
+        if(await checksumOf(value)!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
     }
     function legacyReader(){throw noteDriveError('舊版雲端已全部搬移完成，新版網站不再讀取舊雲端；可改用完整 JSON 備份補圖。','LEGACY_REMOVED',false);}
     async function ensureAsset(id,signal,priority=0){
@@ -176,7 +209,7 @@ function createNoteDriveCloud(options){
         if(jobs.has(id))return jobs.get(id);
         const job=(async()=>{
             await initializeCache();const d=assets.get(id);let value=getAsset(id)??await loadAsset(id);
-            if(typeof value==='string'&&(!d||await hash(enc.encode(value))===d.valueHash))return value;
+            if(typeof value==='string'&&(!d||await checksumOf(value)===d.valueHash))return value;
             if(!d)throw noteDriveError('找不到完整原圖，已保留草稿。','LOCAL_ASSET',false);
             if(d.kind==='legacy'){
                 const reader=legacyReader(d.sourceBook,signal);reader.adoptAssets({[id]:d.source});value=await reader.ensureAsset(id);
@@ -226,12 +259,18 @@ function createNoteDriveCloud(options){
     }
     async function decodePage(item){
         const blob=await checkedBlob(item.file,item.data);let raw=blob;
+        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
+        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count)return known;
         if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
         const page=JSON.parse(await raw.text());if(page.schema!==1||!Array.isArray(page.records)||!page.assets||page.records.length!==item.file.count)throw noteDriveError('筆記文字頁不完整。','CATALOG',false);
-        await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);return page;
+        if(!storedPages.has(item.file.key)){await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);storedPages.add(item.file.key);}
+        decodedPages.set(item.file.key,page);while(decodedPages.size>400)decodedPages.delete(decodedPages.keys().next().value);
+        return page;
     }
     async function read({verify=false}={}){
-        await initializeCache();const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:verify&&loaded,verify});
+        await initializeCache();
+        const knownPreviews=(head.preload||[]).filter(d=>d?.key&&previewDisk.has(d.key)).map(d=>d.key);
+        const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:verify&&loaded,verify,knownPreviews});
         if(verify&&result.unchanged)throw noteDriveError('雲端尚未提供可重新校驗的內容，未確認同步完成。','VERIFY');
         if(expected&&result.head.revision!==expected){expected=null;throw noteDriveError('另一個裝置已修改雲端，正在合併。','CONFLICT');}expected=null;
         if(result.format!=='pharmacy-notes-drive-v2')throw noteDriveError('雲端版本不相容。','FORMAT',false);
@@ -242,7 +281,7 @@ function createNoteDriveCloud(options){
             const groups=[];for(let i=0;i<missing.length;i+=8)groups.push(missing.slice(i,i+8));
             await parallel(groups,async indices=>{const response=await noteDriveRpc('pages',{revision:newHead.revision,indices});for(const item of response.pages)pages[item.index]=await decodePage(item);});
             const nextRecords=pages.flatMap(p=>p.records),nextAssets=Object.assign({},...pages.map(p=>p.assets));
-            if(nextRecords.length!==newHead.count||new Set(nextRecords.map(n=>String(n.id))).size!==nextRecords.length||ids(nextRecords).some(id=>!nextAssets[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
+            if(nextRecords.length!==newHead.count||new Set(nextRecords.map(n=>String(n.id))).size!==nextRecords.length||idsOfRecords(nextRecords).some(id=>!nextAssets[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
             head=newHead;records=nextRecords;assets.clear();for(const[id,d]of Object.entries(nextAssets))assets.set(id,d);await saveSnapshot();
         }
         loaded=true;window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return {packed:structuredClone(records)};
@@ -251,31 +290,39 @@ function createNoteDriveCloud(options){
     function write(nextRecords){return serialize(()=>writeNow(nextRecords));}
     async function writeNow(nextRecords){
         if(!loaded)throw noteDriveError('請先完整讀取文字再儲存。','NOT_READY');
-        const nextAssets={},list=ids(nextRecords);transferred=0;
+        const nextAssets={},list=idsOfRecords(nextRecords);transferred=0;
         await parallel(list,async id=>{
             const d=assets.get(id),value=getAsset(id);
-            const matches=d&&(typeof value!=='string'||await hash(enc.encode(value))===d.valueHash);
+            const matches=d&&(typeof value!=='string'||await checksumOf(value)===d.valueHash);
             if(matches&&!(d.kind==='legacy'&&restoredLegacy.has(id)&&typeof value==='string')){nextAssets[id]=d;return;}
             const original=value??await loadAsset(id);if(typeof original!=='string')throw noteDriveError('這張原圖尚未準備完成，草稿仍保留。','LOCAL_ASSET',false);
             nextAssets[id]=await encode(original);
         },2);
         // Fixed note-count pages avoid repartitioning the whole catalog on each keystroke.
         const groups=[];let group=[],size=0;
-        for(const record of nextRecords){const length=enc.encode(JSON.stringify(record)).length;if(group.length&&(group.length>=120||size+length>700000)){groups.push(group);group=[];size=0;}group.push(record);size+=length;}if(group.length)groups.push(group);
-        const pages=await parallel(groups,async group=>{
-            const page={schema:1,records:group,assets:Object.fromEntries(ids(group).map(id=>[id,nextAssets[id]]))};
+        for(const record of nextRecords){const length=sizeOf(record);if(group.length&&(group.length>=120||size+length>700000)){groups.push(group);group=[];size=0;}group.push(record);size+=length;}if(group.length)groups.push(group);
+        // A page whose notes and pictures are the very same objects as last time is unchanged:
+        // reuse it instead of turning it into text, compressing and checksumming it again.
+        const memos=[];
+        const pages=await parallel(groups,async (group,index)=>{
+            const pageIds=idsOfRecords(group),assetRefs=pageIds.map(id=>nextAssets[id]);
+            const memo=pageMemo.find(m=>m.refs.length===group.length&&m.assetRefs.length===assetRefs.length&&m.refs.every((r,i)=>r===group[i])&&m.assetRefs.every((d,i)=>d===assetRefs[i]));
+            const reused=memo&&head.pages.find(p=>p.key===memo.key);
+            if(reused){memos[index]=memo;return {file:reused};}
+            const page={schema:1,records:group,assets:Object.fromEntries(pageIds.map(id=>[id,nextAssets[id]]))};
             const blob=await pageBlob(page),key=await hash(await blob.arrayBuffer()),previous=head.pages.find(p=>p.key===key);
+            memos[index]={refs:[...group],assetRefs,key};
             if(previous)return {file:previous};
             if(blob.size<=260000)return {inline:{key,bytes:blob.size,mime:blob.type,data:b64(new Uint8Array(await blob.arrayBuffer()))}};
             return {file:await upload(blob,'catalog')};
         });
         const preload=[];for(const id of list){const p=nextAssets[id].preview;if(p&&!preload.some(d=>d.key===p.key))preload.push(p);if(preload.length===4)break;}
         progress({phase:'保存筆記文字',completed:0,total:1,bytes:transferred});
-        const result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload});
+        const result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload});pageMemo=memos.filter(Boolean);
         head=result.head;records=structuredClone(nextRecords);assets.clear();for(const[id,d]of Object.entries(nextAssets)){assets.set(id,d);if(d.kind!=='legacy')restoredLegacy.delete(id);}expected=head.revision;
         await saveSnapshot();progress({phase:'已確認雲端版本',completed:1,total:1,bytes:transferred});window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return result;
     }
-    function state(){const list=ids(records),remaining=list.filter(id=>assets.get(id)?.kind==='legacy').length;return {loaded,records:records.length,images:list.length,remaining,revision:head.revision};}
+    function state(){const list=currentIds(),remaining=list.filter(id=>assets.get(id)?.kind==='legacy').length;return {loaded,records:records.length,images:list.length,remaining,revision:head.revision};}
     async function importLegacy(signal){
         if(!loaded||records.length)throw noteDriveError('只可將舊雲端匯入空白科目，避免覆蓋現有筆記。','IMPORT',false);
         const reader=legacyReader(noteDriveBoot.book,signal),result=await reader.read();noteDriveCheckSignal(signal);
@@ -286,7 +333,7 @@ function createNoteDriveCloud(options){
         const byHash=new Map(),fingerprints={},aliases={},recovered=new Set();
         for(const[id,d]of assets){fingerprints[id]=d.valueHash;if(!byHash.has(d.valueHash))byHash.set(d.valueHash,[]);byHash.get(d.valueHash).push(id);}
         for(const[id,value]of entries){
-            noteDriveCheckSignal(signal);const key=await hash(enc.encode(value));fingerprints[id]=key;
+            noteDriveCheckSignal(signal);const key=await checksumOf(value);fingerprints[id]=key;
             const matches=byHash.get(key)||[];
             for(const target of matches)if(assets.get(target)?.kind==='legacy'){installAsset(target,value);restoredLegacy.add(target);recovered.add(target);}
             if(matches.length)aliases[id]=matches[0];

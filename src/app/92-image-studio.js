@@ -2,7 +2,7 @@
 /* Note image studio. Original assets are retained separately from editable objects. */
 const noteImageStudio = (() => {
     const M=noteStudioModel,NS='http://www.w3.org/2000/svg',ATTR='data-note-image-edit';
-    const names={image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
+    const names={eraser:'橡皮擦',image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
     const colorMemory=createNoteImageColorMemory();
     let session=null,sequence=0,frame=0,clipboard=null,space=false;
     const el=id=>document.getElementById(id),isOpen=()=>!!session;
@@ -37,6 +37,8 @@ const noteImageStudio = (() => {
         root.addEventListener('input',event=>{if(['studio-brightness','studio-contrast','studio-saturation'].includes(event.target.id))el(event.target.id+'-value').textContent=event.target.value;if(['studio-text-size'].includes(event.target.id)&&event.target.value!=='')propertyChange(event);});
         root.addEventListener('pointerdown',event=>{if(session?.textEdit&&event.target!==el('studio-text-editor')){if(event.target.closest('[data-studio-action="edit-text"]')){event.preventDefault();return;}finishText();}},true);
         root.addEventListener('focusout',event=>{if(['studio-text-size','studio-w','studio-h'].includes(event.target.id)&&selected().some(o=>o.type==='text'))requestAnimationFrame(()=>{if(session)update();});});
+        const eraserCursor=document.createElement('div');eraserCursor.id='studio-eraser-cursor';eraserCursor.hidden=true;eraserCursor.setAttribute('aria-hidden','true');root.append(eraserCursor);
+        el('studio-viewport').addEventListener('pointermove',moveEraserCursor);el('studio-viewport').addEventListener('pointerleave',moveEraserCursor);
         const viewport=el('studio-viewport');viewport.addEventListener('pointerdown',pointerDown);viewport.addEventListener('pointermove',pointerMove);viewport.addEventListener('pointerup',pointerUp);viewport.addEventListener('pointercancel',event=>{cancelGesture();session?.pointers.delete(event.pointerId);if(session?.pointers.size<2)session.pinch=null;});
         viewport.addEventListener('lostpointercapture',event=>{if(session?.gesture?.id===event.pointerId||session?.pendingPress?.event.pointerId===event.pointerId){cancelGesture();session?.pointers.delete(event.pointerId);}});
         viewport.addEventListener('dblclick',event=>{if(!session?.ready||session.busy||inputTarget(event.target))return;const hit=document.elementFromPoint(event.clientX,event.clientY);if(hit?.closest('[data-studio-handle]'))return;const item=hit?.closest('[data-studio-object]')||event.target.closest('[data-studio-object]'),o=session.doc.objects.find(o=>o.id===item?.dataset.studioObject);if(o&&!o.locked&&['text','callout','badge'].includes(o.type))beginText(o.id);else if(o?.type==='image'){setSelection([o.id],{individual:true});void openImageCrop();}});
@@ -263,7 +265,7 @@ const noteImageStudio = (() => {
         setTool(next.dataset.studioTool);
         next.scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    function setTool(tool){if(!session?.ready||session.busy)return;showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
+    function setTool(tool){if(!session?.ready||session.busy)return;if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。',eraser:'拖曳擦掉畫筆的筆跡（只擦畫筆，圖片和其他標記不會被擦到）；滾輪放大可以擦得更細。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
     function setStyle(values){
         const s=session;if(!s?.ready||s.busy)return;const items=editable();
         if(Object.hasOwn(values,'bold'))values={...values,weight:values.bold?700:400};if(Object.hasOwn(values,'weight'))values={...values,bold:values.weight>=600};
@@ -396,7 +398,8 @@ const noteImageStudio = (() => {
             }else if(event.ctrlKey||event.metaKey||event.shiftKey){g.mode='marquee';g.clickId=o?.id||null;g.additive=event.shiftKey;if(!event.shiftKey)setSelection(o?[o.id]:[]);}
             // 按住左鍵拖曳照片的空白處（或鎖定的底圖）＝移動畫面；框選改成 Ctrl+拖曳。只點一下照樣選取／取消選取。
             else{setSelection(o?[o.id]:[]);g.mode='pan';g.clickId=o?.id||null;g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
-        }else if(s.tool==='crop'){g.mode='crop';}
+        }else if(s.tool==='eraser'){g.mode='erase';g.last=point.world;eraseAt(point.world);}
+        else if(s.tool==='crop'){g.mode='crop';}
         else if(s.tool==='text'){
             const hit=event.target.closest('[data-studio-object]'),existing=s.doc.objects.find(o=>o.id===hit?.dataset.studioObject);if(existing?.type==='text'&&!existing.locked){beginText(existing.id);return;}
             if(s.doc.objects.length>=1000){message('這張圖片已達 1000 個物件，請先整理標記。');return;}
@@ -446,7 +449,13 @@ const noteImageStudio = (() => {
         else if(g.mode==='rotate'){let delta=Math.atan2(p.y-g.center.y,p.x-g.center.x)-g.angle;if(event.shiftKey)delta=Math.round(delta/(Math.PI/12))*Math.PI/12;applyTransform(M.around(M.rotate(delta*180/Math.PI),g.center),g.originals);}
         else if(g.mode==='marquee'){
             g.currentDisplay=display;const selection=M.corners(M.box([g.startDisplay,display])),matrix=sceneGeometry().m,found=s.doc.objects.filter(o=>!o.locked&&o.visible&&overlaps(selection,M.objectCorners(o).map(p=>M.transform(p,matrix)))).map(o=>o.id);setSelection(g.additive?[...g.previous,...found]:found);
-        }else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
+        }else if(g.mode==='erase'){
+            // Fill the gap between two mouse positions so a fast stroke still erases a continuous path.
+            const radius=eraserRadius(),distance=Math.hypot(p.x-g.last.x,p.y-g.last.y),steps=Math.max(1,Math.ceil(distance/(radius*.5)));
+            for(let i=1;i<=steps;i++)eraseAt({x:g.last.x+(p.x-g.last.x)*i/steps,y:g.last.y+(p.y-g.last.y)*i/steps});
+            g.last=p;
+        }
+        else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
         else if(g.mode==='draw'){
             const o=s.doc.objects.find(o=>o.id===g.objectId);if(!o)return;
             if(o.type==='pen'){const point={x:p.x-g.start.x,y:p.y-g.start.y},last=o.points.at(-1);if(o.points.length<20000&&Math.hypot(point.x-last.x,point.y-last.y)*s.zoom>1.2)o.points.push(point);}
@@ -470,6 +479,49 @@ const noteImageStudio = (() => {
             if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';
         }
         commit(g.before);
+    }
+    /* 橡皮擦：只擦畫筆（pen）的筆跡。擦到中間的筆畫會分成兩段，各自仍可選取、移動、復原。 */
+    const ERASER_SIZE=24;   // 螢幕上的直徑（像素）；放大圖片就能擦得更細
+    function eraserRadius(){return ERASER_SIZE/2/(session?.zoom||1);}
+    function eraseAt(world){
+        const s=session,radius=eraserRadius();let changed=false;
+        for(let index=s.doc.objects.length-1;index>=0;index--){
+            const o=s.doc.objects[index];
+            if(o.type!=='pen'||!o.visible||o.locked||!Array.isArray(o.points))continue;
+            const m=o.matrix,scale=Math.sqrt(Math.abs(m[0]*m[3]-m[1]*m[2]))||1,r=radius/scale+(o.stroke||1)/2,q=M.inverse(world,m);
+            if(q.x<-r||q.y<-r||q.x>o.w+r||q.y>o.h+r)continue;
+            const inside=p=>Math.hypot(p.x-q.x,p.y-q.y)<r,step=Math.max(r/4,.25),points=[];
+            // Segments that pass through the eraser are cut into short pieces, so only the touched part goes.
+            o.points.forEach((p,i)=>{
+                if(i){
+                    const a=o.points[i-1],dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy),t=len?M.clamp(((q.x-a.x)*dx+(q.y-a.y)*dy)/(len*len),0,1):0;
+                    if(len>step&&Math.hypot(a.x+dx*t-q.x,a.y+dy*t-q.y)<r){const pieces=Math.ceil(len/step);for(let k=1;k<pieces;k++)points.push({x:a.x+dx*k/pieces,y:a.y+dy*k/pieces});}
+                }
+                points.push(p);
+            });
+            if(!points.some(inside))continue;
+            const runs=[];let run=[];
+            for(const p of points){if(inside(p)){if(run.length)runs.push(run);run=[];}else run.push(p);}
+            if(run.length)runs.push(run);
+            const kept=runs.filter(r=>r.length>1);
+            if(kept.length>1&&s.doc.objects.length+kept.length-1>1000){message('這張圖片已達 1000 個物件，請先整理標記再擦。');continue;}
+            const pieces=kept.map((run,i)=>{
+                const piece=i?{...M.copy(o),id:M.uid()}:o,b=M.box(run);
+                piece.points=run.map(p=>({x:p.x-b.x,y:p.y-b.y}));piece.matrix=M.mul(m,M.translate(b.x,b.y));piece.w=Math.max(1,b.w);piece.h=Math.max(1,b.h);
+                return piece;
+            });
+            s.doc.objects.splice(index,1,...pieces);
+            if(!pieces.length)s.selected=s.selected.filter(id=>id!==o.id);
+            changed=true;
+        }
+        if(changed)schedule();
+    }
+    function moveEraserCursor(event){
+        const cursor=el('studio-eraser-cursor');if(!cursor)return;
+        const show=!!session?.ready&&session.tool==='eraser'&&event.type!=='pointerleave';
+        cursor.hidden=!show;if(!show)return;
+        cursor.style.width=cursor.style.height=ERASER_SIZE+'px';
+        cursor.style.transform=`translate(${event.clientX-ERASER_SIZE/2}px,${event.clientY-ERASER_SIZE/2}px)`;
     }
     function cancelGesture(){clearPendingPress();const s=session,g=s?.gesture;if(!g)return;s.gesture=null;if(g.mode!=='pan'){s.doc=JSON.parse(g.before);s.selected=g.previous;}s.dragGuides=[];const viewport=el('studio-viewport');viewport.classList.remove('is-panning');if(viewport.hasPointerCapture(g.id))viewport.releasePointerCapture(g.id);update();schedule();}
     function ratioRect(rect,ratio,bounds){
@@ -517,7 +569,7 @@ const noteImageStudio = (() => {
             if(event.shiftKey&&(document.activeElement===first||!el('noteImageEditModal').contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}return;
         }
         if(event.target===el('studio-text-editor')){if(event.key==='Escape'){event.preventDefault();finishText(true);}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();finishText();el('studio-artboard').focus();}return;}
-        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
+        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
         if(s.imageCrop){if(event.key==='Enter'&&!inputTarget(event.target)){event.preventDefault();void action('crop-apply');}return;}
         if(inputTarget(event.target))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
         if(mod&&(key==='c'||key==='v'||key==='x'))return;

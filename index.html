@@ -12,10 +12,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-13-pages-v42">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-13-pages-v42">
-<link rel="stylesheet" href="css/site.css?v=2026-12-13-pages-v42">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-13-pages-v42">
+<link rel="stylesheet" href="css/app.css?v=2026-12-20-pages-v43">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-20-pages-v43">
+<link rel="stylesheet" href="css/site.css?v=2026-12-20-pages-v43">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-20-pages-v43">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -134,8 +134,8 @@
                 <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;insertOrderedList&quot;]" data-prevent title="數字編號"><i class="fas fa-list-ol"></i></button>
                 <button type="button" data-on-mousedown="toggleUnorderedList" data-prevent title="項目符號開關（Alt + V）"><i class="fas fa-list-ul"></i></button>
                 <button id="arrow-note-add" class="arrow-tool" type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="addArrowNoteLine" title="新增／取消目前箭頭（Alt+A）；取消時保留文字，選取一般文字可轉成箭頭清單" aria-label="新增或取消箭頭（Alt+A）" aria-pressed="false">↳ 箭頭</button>
-                <button id="arrow-note-indent" class="arrow-tool" type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[1]" title="箭頭增加一層縮排（Tab）" aria-label="箭頭增加縮排" disabled><i class="fas fa-indent" aria-hidden="true"></i></button>
-                <button id="arrow-note-outdent" class="arrow-tool" type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[-1]" title="箭頭減少一層縮排（Shift+Tab）；最外層會還原為一般段落" aria-label="箭頭減少縮排" disabled><i class="fas fa-outdent" aria-hidden="true"></i></button>
+                <button id="arrow-note-indent" class="arrow-tool" type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[1]" title="增加一層縮排（Tab 或 Alt+E）" aria-label="箭頭增加縮排" disabled><i class="fas fa-indent" aria-hidden="true"></i></button>
+                <button id="arrow-note-outdent" class="arrow-tool" type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[-1]" title="減少一層縮排（Shift+Tab 或 Alt+Q）；最外層會還原為一般段落" aria-label="箭頭減少縮排" disabled><i class="fas fa-outdent" aria-hidden="true"></i></button>
                 <div class="toolbar-divider"></div>
 
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="chooseInlineImage" title="把圖片插入目前游標位置；插入後可拖曳、縮放與對齊"><i class="fas fa-image"></i> 插入圖片</button>
@@ -467,9 +467,9 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-13-pages-v42"></script>
-<script src="js/auth.js?v=2026-12-13-pages-v42"></script>
-<script src="js/drive-server.js?v=2026-12-13-pages-v42"></script>
-<script src="js/boot.js?v=2026-12-13-pages-v42"></script>
+<script src="js/config.js?v=2026-12-20-pages-v43"></script>
+<script src="js/auth.js?v=2026-12-20-pages-v43"></script>
+<script src="js/drive-server.js?v=2026-12-20-pages-v43"></script>
+<script src="js/boot.js?v=2026-12-20-pages-v43"></script>
 </body>
 </html>
