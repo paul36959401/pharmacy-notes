@@ -28,7 +28,9 @@
 
 - Alt+F / Alt+H colour palettes (`00-editor-core.js`, `EDITOR_FIXED_COLORS`): row 1 = 7 fixed colours (text: rainbow
   紅橙黃綠藍靛紫; highlighter: pale 粉紅橙黃綠藍靛紫, yellow kept different from the old default #fef08a) — not saved
-  colours, never removed, not counted in the 16; row 2 = the owner's own saved colours.
+  colours, never removed, not counted in the 16; Alt+F only: row 2 = 5 more fixed text colours (`EDITOR_EXTRA_COLORS`:
+  玫瑰 #db2777, 青綠 #0f766e, 天藍 #0279b8, 咖啡 #8b5e34, 灰藍 #64748b — same rules as row 1); last row = the owner's own
+  saved colours.
   With the palette open, holding F / H keeps cycling (after 500 ms, one colour every 200 ms) until the key is let go.
 
 - Mouse shortcuts (`src/app/99-mouse-shortcuts.js`): right button held + wheel = page (while searching: hit);

@@ -735,7 +735,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         const existing = Array.isArray(editorColorMemory[pickerId]) ? editorColorMemory[pickerId] : [];
 
         let listChanged = false;
-        // The 7 fixed palette colours are always there; they never join the saved colours.
+        // The fixed palette colours (rainbow + Alt+F's five extra) are always there; they never join the saved colours.
         if (!existing.includes(color) && !editorFixedColorName(pickerId, color)) {
             if (existing.length < EDITOR_COLOR_MEMORY_LIMIT) {
                 editorColorMemory[pickerId] = [...existing, color];
@@ -1400,12 +1400,18 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         textColor:[['#e02424','紅'],['#ea580c','橙'],['#ca8a04','黃'],['#16a34a','綠'],['#2563eb','藍'],['#4338ca','靛'],['#9333ea','紫']],
         bgColor:[['#fecdd3','粉紅'],['#fed7aa','橙'],['#fff59d','黃'],['#bbf7d0','綠'],['#bae6fd','藍'],['#c7d2fe','靛'],['#e9d5ff','紫']]
     };
+    /* Alt+F 色盤的第二排（彩虹色下面、自己的常用色上面）：另外五個適合筆記的固定文字色，
+       和彩虹色一樣不算常用色、不會被刪掉。白底上都清楚好讀（對比約 4.6～5.6 : 1）。 */
+    const EDITOR_EXTRA_COLORS={
+        textColor:[['#db2777','玫瑰'],['#0f766e','青綠'],['#0279b8','天藍'],['#8b5e34','咖啡'],['#64748b','灰藍']]
+    };
+    const editorFixedColorRows=pickerId=>[EDITOR_FIXED_COLORS[pickerId]||[],EDITOR_EXTRA_COLORS[pickerId]||[]].filter(row=>row.length).map(row=>row.map(([value])=>value));
     // 色盤開著時一直按住 F／H：停一下後自動往下換色，放開就停。
     const EDITOR_COLOR_REPEAT_DELAY_MS=500,EDITOR_COLOR_REPEAT_MS=200;
     function editorColorPalette(pickerId,color){
         const remembered=[...new Set((editorColorMemory[pickerId]||[]).map(value=>normalizeHexColorValue(value,'')).filter(Boolean))];
-        const fixed=(EDITOR_FIXED_COLORS[pickerId]||[]).map(([value])=>value),mine=remembered.filter(value=>!fixed.includes(value));
-        const rows=fixed.length||mine.length?[fixed,mine]:[[color]];
+        const fixedRows=editorFixedColorRows(pickerId),fixed=fixedRows.flat(),mine=remembered.filter(value=>!fixed.includes(value));
+        const rows=fixed.length||mine.length?[...fixedRows,mine]:[[color]];
         return {rows,palette:rows.flat(),remembered};
     }
     /* 滑鼠版色盤：編輯時在選取的字上按住右鍵＋滾輪（99-mouse-shortcuts.js）。和 Alt+F／Alt+H 同一個色盤，
@@ -1417,7 +1423,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         return editorColorChord={code:pickerId==='textColor'?'KeyF':'KeyH',pickerId,command:pickerId==='textColor'?'foreColor':'backColor',palette,rows,remembered,
             index:palette.indexOf(color),used:false,keyDown:false,phase:'pending',noteId:editingNoteId,timer:0,repeat:0,mouse:true};
     }
-    const editorFixedColorName=(pickerId,color)=>(EDITOR_FIXED_COLORS[pickerId]||[]).find(([value])=>value===color)?.[1]||'';
+    const editorFixedColorName=(pickerId,color)=>[...(EDITOR_FIXED_COLORS[pickerId]||[]),...(EDITOR_EXTRA_COLORS[pickerId]||[])].find(([value])=>value===color)?.[1]||'';
     function hasEditorColorTarget(){
         if(getBulkFormatTableCells().length)return true;
         const selection=getSelection(),editor=document.getElementById('modal-text');
@@ -1459,7 +1465,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         hint.querySelector('strong').textContent=label;
         hint.querySelector('.color-cycle-arrows').textContent=chord.mouse?'滾輪換色・放開右鍵':'Alt + '+key+' 換色';
         const swatches=hint.querySelector('.color-cycle-swatches');swatches.replaceChildren();
-        // One row per group: first the fixed rainbow colours (Alt+F only), then the saved colours.
+        // One row per group: the fixed rainbow colours, (Alt+F) the five extra fixed colours, then the saved colours.
         let index=0;
         for(const group of chord.rows.filter(row=>row.length)){
             const line=document.createElement('span');line.className='color-cycle-row';

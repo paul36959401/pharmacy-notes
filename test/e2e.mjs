@@ -636,7 +636,7 @@ try {
             'saved colours: #a242f0 back, 16 kept in place (new ones never push old ones out), shared via Drive: ' + JSON.stringify({before: r.before, n: r.after.length, synced: !!synced}));
         await page.evaluate(before => {editorColorMemory.textColor = before; saveEditorColorMemory();}, r.before);
     }
-    // Alt+F／Alt+H 色盤：第一排固定七色，第二排自己的常用色；選固定色不會加進常用色。
+    // Alt+F 色盤：第一排彩虹七色、第二排固定五色、第三排自己的常用色；Alt+H：第一排固定七色、第二排常用色；選固定色不會加進常用色。
     {
         await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(1500);
         await page.evaluate(() => {notesData.unshift({id: 'rainbow-a', title: '', text: '<p><b>彩虹測試</b> 其他字</p>', categoryIds: [], createdAt: '2025-01-01T00:00:00Z'}); filterNotes(); openEditModal('rainbow-a');});
@@ -647,11 +647,11 @@ try {
         await page.keyboard.down('Alt'); await page.keyboard.down('KeyF'); await page.waitForTimeout(350);
         const rows = await page.evaluate(() => [...document.querySelectorAll('#editor-color-cycle-hint .color-cycle-row')].map(r => [...r.children].map(s => s.title)));
         await page.keyboard.up('KeyF');
-        for (let i = 0; i < 30; i++) {if (await page.evaluate(() => document.getElementById('editor-color-cycle-hint').dataset.color) === '#ca8a04') break; await page.keyboard.press('KeyF'); await page.waitForTimeout(60);}
+        for (let i = 0; i < 30; i++) {if (await page.evaluate(() => document.getElementById('editor-color-cycle-hint').dataset.color) === '#8b5e34') break; await page.keyboard.press('KeyF'); await page.waitForTimeout(60);}
         await page.keyboard.up('Alt'); await page.waitForTimeout(300);
         const after = await page.evaluate(() => ({saved: [...editorColorMemory.textColor], last: editorColorMemory.last.textColor, html: document.querySelector('#modal-text b').innerHTML}));
-        check(rows.length === 2 && rows[0].join('') === '紅橙黃綠藍靛紫' && rows[1].length === saved.length && /ca8a04/.test(after.html) && JSON.stringify(after.saved) === JSON.stringify(saved) && after.last === '#ca8a04',
-            'Alt+F palette: row 1 = 紅橙黃綠藍靛紫, row 2 = own saved colours; picking 黃 colours the text, keeps the saved colours as they were: ' + JSON.stringify({rows, after}));
+        check(rows.length === 3 && rows[0].join('') === '紅橙黃綠藍靛紫' && rows[1].join('') === '玫瑰青綠天藍咖啡灰藍' && rows[2].length === saved.length && /8b5e34|139, 94, 52/.test(after.html) && JSON.stringify(after.saved) === JSON.stringify(saved) && after.last === '#8b5e34',
+            'Alt+F palette: row 1 = 紅橙黃綠藍靛紫, row 2 = 玫瑰青綠天藍咖啡灰藍, row 3 = own saved colours; picking 咖啡 colours the text, keeps the saved colours as they were: ' + JSON.stringify({rows, after}));
         await select();
         const savedBg = await page.evaluate(() => [...editorColorMemory.bgColor]);
         await page.keyboard.down('Alt'); await page.keyboard.down('KeyH'); await page.waitForTimeout(350);
