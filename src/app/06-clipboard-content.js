@@ -5,7 +5,7 @@ const noteClipboardContent=(()=>{
     const inlineTags=new Set('a b strong i em u s strike sub sup font mark code'.split(' '));
     const textStyles='color background-color font-family font-size font-weight font-style font-variant text-decoration text-decoration-line text-decoration-color vertical-align'.split(' ');
     const blockTags=new Set('p div h1 h2 h3 h4 h5 h6 blockquote li td th caption section article header footer'.split(' '));
-    const structures='table,ol,ul,img,pre,hr,[data-note-table],[data-inline-image],[data-note-math]';
+    const structures='details,.note-fold,table,ol,ul,img,pre,hr,[data-note-table],[data-inline-image],[data-note-math]';
     const hiddenSelector='[hidden],[aria-hidden="true"],[data-selection-bookmark],.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker';
     const asciiSpace=/[\t\n\r\f ]+/g;
     function selectedHtml(raw){
@@ -70,7 +70,7 @@ const noteClipboardContent=(()=>{
         const atomic=node=>!!node.closest('img,table,[data-inline-image],[data-note-table],[data-note-math]');
         for(const node of root.querySelectorAll('*')){
             if(atomic(node))continue;
-            for(const key of [...node.style]){if(key==='white-space'&&preformatted.has(node))continue;if(/^(?:margin|padding)(?:-|$)/.test(key)||['width','height','min-width','min-height','max-width','max-height','text-indent','letter-spacing','word-spacing','line-height','white-space','float','clear'].includes(key))node.style.removeProperty(key);}
+            for(const key of [...node.style]){if(key==='white-space'&&preformatted.has(node))continue;if(/^(?:margin|padding)(?:-|$)/.test(key)&&node.style.backgroundColor&&node.closest('details,.note-fold'))continue;if(/^(?:margin|padding)(?:-|$)/.test(key)||['width','height','min-width','min-height','max-width','max-height','text-indent','letter-spacing','word-spacing','line-height','white-space','float','clear'].includes(key))node.style.removeProperty(key);}
             if(node.localName==='p'){node.style.marginTop='0';node.style.marginBottom='0';}
         }
         const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;

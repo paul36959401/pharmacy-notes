@@ -37,7 +37,7 @@
         renderNoteCategoryPicker();
         renderPreviewGrid(); document.getElementById('noteModal').classList.add('active');
         prepareInlineImagesInEditor();
-        prepareNoteTablesInEditor();
+        prepareNoteTablesInEditor(); noteFolds.matchReading(note.id);
         document.getElementById('modal-text').scrollTop = 0;
         document.getElementById('modal-text').focus({preventScroll: true});
         prepareArrowNoteLists();
@@ -277,6 +277,7 @@
 
     function prepareNoteTablesInEditor() {
         const editor = document.getElementById('modal-text');
+        noteFolds.prepare();   // 摺疊區 first: tables inside them are moved along
 
         editor.querySelectorAll('[data-note-table="1"]').forEach(wrapper => {
             wrapper.classList.add('note-table-block');
@@ -2077,6 +2078,7 @@
                 );
             }
 
+            noteFolds.prepare();   // a copied 摺疊區
             prepareInlineImagesInEditor();
             rememberEditorSelection();
         }
@@ -2139,6 +2141,7 @@
         Array.from(clone.querySelectorAll('span, font')).reverse().forEach(element => {
             if (!element.textContent && !element.children.length) element.remove();
         });
+        noteFolds.toSaved(clone);
         return sanitizeNoteHtml(clone.innerHTML.trim());
     }
 

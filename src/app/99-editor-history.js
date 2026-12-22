@@ -10,7 +10,7 @@ const noteEditorHistory = (() => {
     'use strict';
     const LIMIT = 120, IDLE_MS = 800;
     const TRANSIENT_NODES = '.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]';
-    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'controls-below', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-editor-image-loading', 'note-editor-image-error'];
+    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'controls-below', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-fold-open', 'note-editor-image-loading', 'note-editor-image-error'];
     const byNote = new Map();       // note id → {states, index}
     let editor = null, history = null, noteKey = null, dirty = false, timer = 0, observer = null, restoring = false;
 
@@ -76,11 +76,14 @@ const noteEditorHistory = (() => {
         restoring = true;
         try {
             clearInlineImageSelection?.(); clearTableCellSelection?.();
+            const folds = noteFolds.state();   // which 摺疊區 are open is not part of a step
             editor.replaceChildren(...state.node.cloneNode(true).childNodes);
             prepareInlineImagesInEditor(); prepareNoteTablesInEditor(); prepareArrowNoteLists();
             if (typeof noteInstantEditor !== 'undefined') noteInstantEditor.prepare();
+            noteFolds.restoreState(folds);
             editor.focus({preventScroll: true});
             placeCaret(state.sel);
+            const at = getSelection(); if (at?.rangeCount) noteFolds.reveal(at.anchorNode);
             rememberEditorSelection?.();
             observer.takeRecords();
             editor.dispatchEvent(new Event('input', {bubbles: true}));   // autosave as usual

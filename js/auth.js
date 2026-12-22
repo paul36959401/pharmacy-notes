@@ -30,7 +30,8 @@ const noteAuth = (() => {
     function store(response) {
         token = response.access_token;
         expiresAt = Date.now() + (Number(response.expires_in || 3600) - 120) * 1000;
-        try {localStorage.setItem(KEY, JSON.stringify({token, expiresAt}));} catch (_) {}
+        const value = JSON.stringify({token, expiresAt});
+        try {localStorage.setItem(KEY, value);} catch (_) {try {sessionStorage.setItem(KEY, value);} catch (_) {}}   // storage full: at least for this tab
     }
     function banner(show) {
         let el = document.getElementById('auth-reconnect');

@@ -57,6 +57,7 @@ const noteMath = (() => {
             if (katex && width && wide > width + 1 && now > .7) katex.style.fontSize = (1.21 * Math.max(.7, now * width / wide)).toFixed(3) + 'em';
         }
     }
+    const refit = root => fit([...root.querySelectorAll('[data-note-math="block"]')]);   // after something hidden was opened
     let queue = new Set(), scheduled = false;
     function render(root = document) {
         const hosts = root.matches?.(SELECTOR) ? [root] : [...(root.querySelectorAll?.(SELECTOR) || [])];
@@ -252,6 +253,7 @@ const noteMath = (() => {
         if (document.querySelector(SELECTOR)) void render(document);
         // Formula fonts arrive a moment after the first drawing and make formulas wider: check the fit again.
         document.fonts?.addEventListener?.('loadingdone', () => {if (loadJob) requestAnimationFrame(() => fit([...document.querySelectorAll('[data-note-math="block"]')]));});
+        document.addEventListener('toggle', event => {if (event.target.open && event.target.matches?.('.note-text details')) refit(event.target);}, true);
         const editor = $('modal-text');
         editor?.addEventListener('input', afterTyping);
         editor?.addEventListener('dblclick', event => {const host = event.target.closest?.(SELECTOR); if (host) {event.preventDefault(); openDialog(host);}});
@@ -276,7 +278,7 @@ const noteMath = (() => {
             input.focus(); input.setSelectionRange(caret, caret); preview();
         }));
     }
-    return {start, render, load, convertDelimiters, preparePaste, finishPaste, preparePlain, makeHost, openDialog, closeDialog};
+    return {start, render, refit, load, convertDelimiters, preparePaste, finishPaste, preparePlain, makeHost, openDialog, closeDialog};
 })();
 function closeMathModal() {noteMath.closeDialog();}
 noteMath.start();

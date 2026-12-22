@@ -12,11 +12,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v50">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v50">
-<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v50">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v50">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v50">
+<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v51">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v51">
+<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v51">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v51">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v51">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -114,6 +114,7 @@
             <span><b>Tab／Shift+Tab</b> 增加／減少縮排</span>
             <span>空白箭頭按 <b>Enter</b> 退一層／結束</span>
             <span>箭頭行首按 <b>Backspace</b> 取消箭頭、保留文字</span>
+            <span>摺疊區：點<b>三角形</b>打開／收起；最後一行按兩次 <b>Enter</b> 跳出來</span>
             <span><b>$$公式$$</b> 打完自動變成公式；<b>雙擊</b>公式可修改</span>
         </div>
 
@@ -138,6 +139,7 @@
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="chooseInlineImage" data-phone="7" data-tool-label="插入圖片" data-tool-detail="也可以直接貼上截圖，或把圖片拖進來" aria-label="插入圖片"><i class="fas fa-image" aria-hidden="true"></i></button>
                 <input id="inline-image-file-input" type="file" accept="image/*" multiple hidden>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openTableCreateModal" data-tool-label="建立表格" data-tool-detail="從 Excel 或網頁複製的表格可以直接貼上" aria-label="建立表格"><i class="fas fa-table" aria-hidden="true"></i></button>
+                <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="insertNoteFold" data-tool-label="摺疊區" data-tool-detail="把選取的行收進可以打開／收起的摺疊區；沒選取就新增一個" aria-label="摺疊區"><i class="fas fa-fold" aria-hidden="true"></i></button>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openNoteLinkModal" data-tool-label="連結筆記" data-tool-detail="連到網站裡的另一則筆記" aria-label="連結筆記"><i class="fas fa-link" aria-hidden="true"></i></button>
                 <button type="button" id="editor-math" class="editor-math-button" data-tool-label="公式" data-tool-detail="分數、根號、上下標、化學式；也可以打 $$公式$$" aria-label="公式"><span class="editor-math-icon" aria-hidden="true">∑</span></button>
                 <div class="toolbar-divider"></div>
@@ -495,10 +497,10 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-22-pages-v50"></script>
-<script src="js/auth.js?v=2026-12-22-pages-v50"></script>
-<script src="js/drive-server.js?v=2026-12-22-pages-v50"></script>
-<script src="js/ask-box.js?v=2026-12-22-pages-v50"></script>
-<script src="js/boot.js?v=2026-12-22-pages-v50"></script>
+<script src="js/config.js?v=2026-12-22-pages-v51"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v51"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v51"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v51"></script>
+<script src="js/boot.js?v=2026-12-22-pages-v51"></script>
 </body>
 </html>

@@ -139,20 +139,21 @@ try {
     await first.locator('[data-ask-turn="2"]').uncheck();
     await first.locator('[data-ask="new"]').click(); await page.waitForSelector('#noteModal.active');
     const draft = await page.innerHTML('#modal-text');
-    check('new note: ticked questions with the picture, answer not in the text (便條紙)', /請回答這題/.test(draft) && /第二題/.test(draft) && !/第三題/.test(draft) && /data-inline-image/.test(draft) && !/正確答案/.test(draft), draft.replace(/data:[^"]+/g, 'DATA'));
+    check('new note: ticked questions with the picture, each answer folded up below its question', /請回答這題/.test(draft) && /第二題/.test(draft) && !/第三題/.test(draft) && /data-inline-image/.test(draft)
+        && await page.locator('#modal-text .note-fold').count() === 2 && await page.locator('#modal-text .note-fold .note-table-block').count() === 1 && !(await page.locator('#modal-text .note-fold-body').first().isVisible()) && await page.textContent('#modal-text .note-fold-title >> nth=0') === 'AI 回答（待確認）', draft.replace(/data:[^"]+/g, 'DATA'));
+    await shot(page, 'pc-note'); await page.locator('#modal-text .note-fold-title').first().click({position: {x: 8, y: 12}}); await page.waitForTimeout(200); await shot(page, 'pc-note-open'); await page.locator('#modal-text .note-fold-title').first().click({position: {x: 8, y: 12}});
+    await page.locator('#modal-text > div').first().click();
     await page.keyboard.type('我的重點：');
     await page.click('#noteModal .btn-save');
     await page.waitForFunction(() => document.querySelector('#askModal.active .ask-done-toggle'), null, {timeout: 20000});
     check('after saving: marked as done, back to the list', drive.files.get(viaExtension.first.id).appProperties.ndDone === '3' && await page.textContent('#dock-ask .dock-ask-count') === '1');
     const note = await page.evaluate(() => notesData.find(n => /我的重點/.test(n.text)));
-    const stickies = JSON.parse([...drive.files.values()].find(f => f.name === 'nd-ai-notes-pharmacology.json').content.toString());
-    check('the answers are AI 便條紙 of that note', stickies.items.length === 2 && stickies.items.every(i => i.noteId === note.id && i.html), JSON.stringify(stickies).slice(0, 300));
-    // into an existing note, answer in the text
+    check('saved as folds (<details>) with the table inside', (note.text.match(/<details/g) || []).length === 2 && /<details[^>]*><summary[^>]*>AI 回答（待確認）<\/summary>[\s\S]*note-table-block[\s\S]*<\/details>/.test(note.text) && !/note-fold/.test(note.text), note.text.replace(/data:[^"]+/g, 'DATA').slice(0, 900));
+    // into an existing note
     await card.locator('.ask-head').click();
     check('action row: one line, one coloured button', await card.evaluate(n => {const row = n.querySelector('.ask-actions'), tops = [...row.children].filter(c => c.offsetWidth).map(c => c.offsetTop + c.offsetHeight / 2); return Math.max(...tops) - Math.min(...tops) < 4 && row.querySelectorAll('.ask-main').length === 1;}));
     await card.locator('[data-ask="menu"]').click(); await shot(page, 'pc-menu'); await page.keyboard.press('Escape');
     check('Esc closes only the ⋯ menu', !(await page.locator('.ask-menu').count()) && await page.locator('#askModal.active').count() === 1);
-    await card.locator('[data-ask="menu"]').click(); await page.click('.ask-menu [data-ask-answer="text"]'); await page.waitForFunction(() => !document.querySelector('.ask-menu'));
     await card.locator('[data-ask="append"]').click(); await page.fill('#ask-find', '我的重點'); await page.waitForSelector('#ask-found button');
     await shot(page, 'pc-find');
     await page.click('#ask-found button'); await page.waitForSelector('#noteModal.active'); await page.waitForTimeout(300);
@@ -162,9 +163,9 @@ try {
     await page.click('#noteModal .btn-save'); await page.waitForFunction(() => !document.querySelector('#noteModal.active'));
     await page.waitForTimeout(2500);
     check('last one done: the note is shown, no badge', await page.isHidden('#dock-ask .dock-ask-count') && !(await page.locator('#askModal.active').count()));
-    check('便條紙 opens with the clean answer', await (async () => {await page.locator('.ai-sticky-star').first().click(); return /逐選項解析/.test(await page.textContent('.ai-pop')) && await page.locator('.ai-pop table').count() >= 1;})());
-    await shot(page, 'pc-sticky');
-    await page.locator('.ai-pop [data-pop="close"]').click();
+    const folded = page.locator('.note-item[data-id="' + note.id + '"] .note-text details').first();
+    await folded.locator('summary').first().click(); check('reading: one press shows the answer, one more hides it', await folded.locator('table').isVisible()); await shot(page, 'pc-reading');
+    await folded.locator('summary').first().click(); check('… hidden again', !(await folded.locator('table').isVisible()));
 
     /* 4. paste form, delete, put back */
     await page.click('#dock-ask'); await page.click('#ask-add'); await page.fill('.ask-q-input', '自己貼的題目 aspirin');
@@ -188,10 +189,14 @@ try {
 
     /* 5. another subject; phone layout of the window */
     await page.click('#dock-ask'); const other = page.locator('#ask-list > ul .ask-item').first(); await other.locator('.ask-head').click();
-    await page.locator('.ask-open [data-ask-book]').selectOption('herbal'); await page.locator('.ask-open [data-ask="new"]').click();
+    await page.locator('.ask-open [data-ask-book]').selectOption('herbal'); await page.locator('.ask-open [data-ask="menu"]').click(); await page.click('.ask-menu [data-ask="question"]');
     await page.waitForURL(/book=herbal/, {timeout: 20000}); await signIn(page); await page.waitForSelector('#noteModal.active', {timeout: 20000});
-    check('another subject: opens it and goes on with the new note there', (await page.textContent('#modal-text')).length > 3);
+    check('another subject: opens it and goes on there; 只放題目 brings no answer', (await page.textContent('#modal-text')).length > 3 && !(await page.locator('#modal-text .note-fold').count()));
     await page.click('#noteModal .btn-save'); await page.waitForTimeout(1500);
+    /* the emergency copy must not fill the settings storage (then no choice and no sign-in could be remembered) */
+    await page.evaluate(() => {notesData[0] = {...notesData[0], text: notesData[0].text + '<div>tail</div>'}; autoSave(); window.dispatchEvent(new Event('pagehide'));}); await page.evaluate(() => notePersistence.flush()); await page.waitForTimeout(800);
+    check('no copy of the notes is left in localStorage once the database has them', await page.evaluate(() => !Object.keys(localStorage).some(k => /:draft$/.test(k))), await page.evaluate(() => Object.keys(localStorage).join()));
+
     /* old copies of text pages in the browser */
     for (let i = 0; i < 4; i++) {await page.evaluate(i => {notesData[0] = {...notesData[0], text: notesData[0].text + '<div>' + i + '</div>'}; autoSave();}, i); await page.waitForTimeout(400); await page.evaluate(() => notePersistence.flush());}
     const copies = await page.evaluate(async () => {const before = notesData[0].text, removed = await noteDriveCloud.tidyCache(), again = await noteDriveCloud.tidyCache(); return {removed, again, same: before === notesData[0].text};});

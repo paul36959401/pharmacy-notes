@@ -852,7 +852,7 @@ body.note-reader-docked #note-cloud-news {bottom: calc(var(--note-reader-dock-he
 #modal-text mark {background: #fef08a; color: #172119; border-radius: 2px;}
 #noteModal .editor-toolbar {padding: 6px 8px;}
 #noteModal .toolbar-row-main {align-items: center; gap: 4px 2px;}
-#noteModal .toolbar-row-main > button {box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 5px; border-radius: 7px; border-color: #d5dfda; font-size: 14px; line-height: 1;}
+#noteModal .toolbar-row-main > button {box-sizing: border-box; min-width: 31px; height: 32px; padding: 0 5px; border-radius: 7px; border-color: #d5dfda; font-size: 14px; line-height: 1;}
 #noteModal .toolbar-row-main > button:hover:not(:disabled) {background: #eaf5ef; border-color: #b9d6c7; color: #14532d;}
 #noteModal .toolbar-row-main > button.active {background: #dbeafe; border-color: #60a5fa;}
 #noteModal .toolbar-row-main .toolbar-divider, #noteModal .editor-history-divider {align-self: center; width: 1px; height: 20px; margin: 0 2px; background: #d5dfda;}
@@ -980,3 +980,22 @@ body.note-reader-docked #note-cloud-news {bottom: calc(var(--note-reader-dock-he
   #modal-text .note-table-block .table-selection-help {display: none;}
 }
 @media print {.top-bar {transform: none !important;}}
+
+/* ---------- 摺疊區 (src/app/32-note-folds.js) ---------- */
+.note-text summary {cursor: pointer; border-radius: 6px;}
+.note-text summary:hover {background: rgba(15, 118, 110, .06);}
+#modal-text .note-fold-title {position: relative; min-height: 1.6em; padding-left: 1.15em; border-radius: 6px;}
+#modal-text .note-fold-title::before {content: ''; position: absolute; left: 1px; top: .48em; width: 0; height: 0; border: .34em solid transparent; border-left: .58em solid currentColor; border-right-width: 0; transition: transform .12s; cursor: pointer;}
+#modal-text .note-fold-open > .note-fold-title::before {transform: rotate(90deg);}
+#modal-text .note-fold-title[data-fold-empty]::after {content: '摺疊區的標題'; position: absolute; left: 1.15em; top: 0; color: #a3b0a9; pointer-events: none;}
+#modal-text .note-fold:not(.note-fold-open) > .note-fold-body {display: none;}
+#modal-text .note-fold-body {position: relative;}
+#modal-text .note-fold-body::before {content: ''; position: absolute; left: 7px; top: 2px; bottom: 2px; border-left: 2px solid #dbe7e1; pointer-events: none;}   /* shows how far the fold goes */
+#fold-tools {position: fixed; z-index: 3; display: flex; width: max-content; gap: 2px; padding: 1px 2px; border-radius: 8px; background: #fff;}
+#fold-tools[hidden] {display: none;}
+#fold-tools button {white-space: nowrap; min-height: 26px; padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: #8a9a92; font: inherit; font-size: .8rem; cursor: pointer;}
+#fold-tools button:hover {background: #edf4f0; color: #334740;}
+#fold-tools [data-fold-action="delete"]:hover {background: #fef2f2; color: #b91c1c;}
+@media (max-width: 650px) {
+  #fold-tools button {min-height: 34px; padding: 4px 10px;}
+}

@@ -286,13 +286,20 @@ const notePastedTables = (() => {
         compactTable(made);
         return wrapper;
     }
-    /* html (already cleaned) → {html, blocks}: each table is replaced by a marker line that `finish` swaps for the
+    /* html (already cleaned) → {html, blocks}: each table and 摺疊區 is replaced by a marker line that `finish` swaps for the
        real block after the paste, because the browser's own paste would add styles inside the cells. */
     const MARK = n => '\u2060nd-table-' + n + '\u2060';
     function prepare(html) {
-        if (!/<table/i.test(html || '')) return null;
+        if (!/<table|<details|note-fold/i.test(html || '')) return null;
         const box = document.createElement('template'); box.innerHTML = html;
         const blocks = [];
+        // A 摺疊區 goes in as a whole too (the browser's own paste would pull its title into the line and lose the rest).
+        noteFolds.toEditor(box.content);
+        for (const fold of [...box.content.querySelectorAll('.note-fold')]) {
+            if (fold.parentElement?.closest('.note-fold')) continue;
+            for (const table of [...fold.querySelectorAll('table')]) {const made = table.closest('[data-note-table]') ? null : block(table); if (made) table.replaceWith(made);}
+            const line = document.createElement('div'); line.textContent = MARK(blocks.length); blocks.push(fold); fold.replaceWith(line);
+        }
         for (const table of [...box.content.querySelectorAll('table')]) {
             if (table.closest('[data-note-table]')) continue;
             // A single copied Excel cell is just its text.
@@ -303,7 +310,7 @@ const notePastedTables = (() => {
             const line = document.createElement('div'); line.textContent = MARK(blocks.length); blocks.push(made); table.replaceWith(line);
         }
         if (!blocks.length && !blocks.touched) return null;
-        const only = blocks.length === 1 && box.content.textContent.trim() === MARK(0) && !box.content.querySelector('img');
+        const only = blocks.length === 1 && blocks[0].matches('[data-note-table]') && box.content.textContent.trim() === MARK(0) && !box.content.querySelector('img');
         return {html: box.innerHTML, blocks, only};
     }
     function finish(editor, blocks) {
@@ -316,7 +323,7 @@ const notePastedTables = (() => {
             let host = node;
             while (host.parentElement && host.parentElement !== editor && !host.parentElement.matches('td,th,li') && !host.parentElement.textContent.trim() && !host.parentElement.querySelector('img,[data-note-table],[data-note-math]')) host = host.parentElement;
             if (!host.textContent.trim()) host.replaceWith(made); else host.after(made);
-            const after = made.nextSibling;
+            const after = made.nextSibling; if (made.matches('.note-fold')) return;
             if (!after || after.nodeType === 1 && after.matches('[data-note-table]')) {const space = document.createElement('div'); space.innerHTML = '<br>'; made.after(space);}
         });
         const last = blocks.at(-1)?.nextSibling; if (!last) return;

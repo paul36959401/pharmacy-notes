@@ -68,7 +68,7 @@ async function signInAndWait(page) {
     await page.waitForFunction(() => window.noteDriveStartupComplete === true, null, {timeout: 60000});
 }
 const headFiles = () => [...drive.files.values()].filter(f => /^pharmacology-[0-9a-f-]{36}\.json$/.test(f.name));
-const check = (cond, message) => {console.log((cond ? 'PASS ' : 'FAIL ') + message); if (!cond) process.exitCode = 1;};
+const check = (cond, message, detail = '') => {console.log((cond ? 'PASS ' : 'FAIL ') + message + (cond || !detail ? '' : ' — ' + detail)); if (!cond) process.exitCode = 1;};
 
 try {
     let {context, page} = await open('m');

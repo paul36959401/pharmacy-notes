@@ -2,11 +2,11 @@
 /* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
  * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
  * One Drive file per item (js/drive-server.js → ask), so devices never overwrite each other; shared code in js/ask-box.js.
- * Nothing goes into a note by itself: 變成新筆記／加到現有的筆記 fill the normal editor, the owner looks and saves. The AI's
- * answer goes to an AI 便條紙 (apart from the note, the owner's way of working), into the text, or nowhere: his choice. */
+ * 放成摺疊筆記／加到現有的筆記 fill the normal editor: question and pictures as they are, the AI's answer inside a 摺疊區
+ * 「AI 回答（待確認）」, so it stays apart from the owner's own words. He looks, adds what he wants and saves. */
 const noteAskInbox = (() => {
     'use strict';
-    const box = window.NoteAskBox, LIST = 'nd-ask-list', NEXT = 'nd-ask-next', MARKS = 'nd-ask-marks', ANSWER = 'nd-ask-answer';
+    const box = window.NoteAskBox, LIST = 'nd-ask-list', NEXT = 'nd-ask-next', MARKS = 'nd-ask-marks';
     const $ = id => document.getElementById(id);
     const currentBook = () => String(noteDriveBoot?.book || '');
     const isDone = file => file.done >= file.turns;
@@ -14,7 +14,8 @@ const noteAskInbox = (() => {
     const writeJson = (key, value) => {try {localStorage.setItem(key, JSON.stringify(value));} catch (_) {}};
     let files = readJson(LIST, []), waiting = [], loadedAt = 0, pulling = null, opened = '', view = 'list', picking = '', showDone = false, form = null, pending = null, problem = '';
     const items = new Map();   // fileId → item (its text and pictures)
-    const answerMode = () => ['sticky', 'text', 'none'].includes(localStorage.getItem(ANSWER)) ? localStorage.getItem(ANSWER) : 'sticky';
+    /* done-marks that Drive does not have yet: kept in memory, and on this device in case the page is closed first */
+    const marks = readJson(MARKS, {});
 
     /* ---------- the list ---------- */
     async function load(file) {
@@ -38,7 +39,7 @@ const noteAskInbox = (() => {
             try {
                 if ((await box.waiting()).length) await box.send();
                 await sendMarks();
-                const next = await noteDriveServer.ask.list(), marks = readJson(MARKS, {});
+                const next = await noteDriveServer.ask.list();
                 next.sort((a, b) => b.createdAt - a.createdAt).forEach(f => {if (f.fileId in marks) f.done = marks[f.fileId];});
                 const changed = JSON.stringify(next) !== JSON.stringify(files) || !loadedAt;
                 files = next; loadedAt = Date.now(); problem = ''; writeJson(LIST, files);
@@ -98,7 +99,7 @@ const noteAskInbox = (() => {
         if (picking === file.fileId) html += '<div class="ask-picker"><label class="ask-label" for="ask-find">加到哪一則筆記？</label><input type="search" id="ask-find" placeholder="輸入筆記裡的字" autocomplete="off"><div class="ask-found" id="ask-found"></div>' +
             '<div class="ask-buttons"><button type="button" class="ask-button" data-ask="pick-cancel">取消</button></div></div>';
         // One quiet row: a single coloured button; everything that is not needed each time is behind ⋯ (openMenu).
-        else html += '<button type="button" class="ask-button ask-main" data-ask="new">變成新筆記</button><button type="button" class="ask-plain" data-ask="append">加到<span class="ask-long">現有的</span>筆記</button><span class="ask-space"></span>' +
+        else html += '<button type="button" class="ask-button ask-main" data-ask="new">' + (answered(item) ? '放成摺疊筆記' : '變成新筆記') + '</button><button type="button" class="ask-plain" data-ask="append">加到<span class="ask-long">現有的</span>筆記</button><span class="ask-space"></span>' +
             '<select class="ask-book" data-ask-book aria-label="放到哪個科目">' + books.map(b => '<option value="' + escapeAttribute(b.id) + '"' + (b.id === currentBook() ? ' selected' : '') + '>' + escapeHtml(b.title) + '</option>').join('') + '</select>' +
             '<button type="button" class="ask-plain ask-dots" data-ask="menu" aria-label="更多" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg></button>';
         return html + '</div>';
@@ -194,14 +195,14 @@ const noteAskInbox = (() => {
         }
         return out;
     }
-    function putIntoEditor(turns, pictures, mode) {
+    function putIntoEditor(turns, pictures, answers) {
         const editor = $('modal-text'), empty = !editor.textContent.trim() && !editor.querySelector('img,table');
         const parts = [];
         turns.forEach((turn, i) => {
             if (i) parts.push('<div><br></div>');
             if (turn.q) parts.push(escapeLines(turn.q));
             pictures[i].forEach((_, n) => parts.push('<div data-ask-slot="' + i + ',' + n + '"></div>'));
-            if (mode === 'text' && turn.a) parts.push('<div><br></div><div><span style="color:#64748b">〔AI 回答，待確認〕</span></div>' + answerLines(turn.a));
+            if (answers && turn.a) parts.push(noteFolds.html('AI 回答（待確認）', answerLines(turn.a)));
         });
         noteEditorHistory.step();
         const tables = notePastedTables.prepare(parts.join('')), holder = document.createElement('div');
@@ -224,43 +225,39 @@ const noteAskInbox = (() => {
             requestAnimationFrame(() => {if (!empty) first.scrollIntoView({block: 'start'}); else editor.scrollTop = 0;});
         }
     }
-    async function toNote(file, {noteId = '', turnNumbers = null, mode = answerMode()} = {}) {
+    async function toNote(file, {noteId = '', turnNumbers = null, answers = true} = {}) {
         const item = await load(file), numbers = (turnNumbers || item.turns.map((_, i) => i)).filter(i => item.turns[i]), turns = numbers.map(i => item.turns[i]);
         if (!turns.length) {showPreviewModeToast('請先勾選要放進筆記的問答。'); return;}
         const pictures = await originals(turns);
         close();
         if (noteId) await openEditModal(noteId); else openAddModal();
         if (!$('noteModal').classList.contains('active') || noteId && String(editingNoteId) !== String(noteId)) return;   // editing is not possible right now (a message was shown)
-        putIntoEditor(turns, pictures, mode);
-        pending = {file, mode, book: currentBook(), turns: turns.map(t => ({q: t.q, a: t.a})), all: numbers.length + file.done >= file.turns || numbers.length === item.turns.length};
+        putIntoEditor(turns, pictures, answers);
+        pending = {file, book: currentBook()};
     }
-    /* The editor was closed: the note is saved. Now the answer goes to a 便條紙 and the question moves to 已整理. */
+    /* The editor was closed: the note is saved, so the question moves to 已整理. */
     async function editorClosed(event) {
         const job = pending; pending = null;
         if (!job || job.book !== currentBook()) return;
         const note = resolveLinkedNote(event.detail?.id); if (!note) return;
-        try {
-            const answers = job.mode === 'sticky' ? job.turns.filter(t => t.a) : [];
-            if (answers.length) await noteAi.attach(answers.map(t => ({noteId: note.id, quote: (t.q.split('\n').map(l => l.trim()).find(Boolean) || '').slice(0, 40), html: box.clean(t.a), model: 'Google AI，待確認'})));
-            await mark(job.file, job.file.turns);
-            showPreviewModeToast(answers.length ? '已存成筆記，AI 回答在 ✦ 便條紙裡；題目移到「已整理」。' : '已存成筆記，題目移到「已整理」。');
-            // More questions waiting: back to the list to go on; otherwise show the note.
-            if (document.querySelector('.modal-overlay.active')) return;
-            if (files.some(f => !isDone(f)) || waiting.length) {opened = ''; open();} else locateNote(note.id);
-        } catch (error) {showPreviewModeToast('筆記已存好，但 AI 回答的便條紙沒有存成功，題目先留在暫存區：' + error.message);}
+        await mark(job.file, job.file.turns);
+        showPreviewModeToast('已存成筆記，題目移到「已整理」。');
+        // More questions waiting: back to the list to go on; otherwise show the note.
+        if (document.querySelector('.modal-overlay.active')) return;
+        if (files.some(f => !isDone(f)) || waiting.length) {opened = ''; open();} else locateNote(note.id);
     }
     /* Marks made without a connection wait on this device. */
     async function mark(file, done) {
         const known = files.find(f => f.fileId === file.fileId); if (known) known.done = done;
-        writeJson(LIST, files); writeJson(MARKS, {...readJson(MARKS, {}), [file.fileId]: done});
+        marks[file.fileId] = done; writeJson(LIST, files); writeJson(MARKS, marks);
         paintDot(); if (isOpen()) render();
         await sendMarks();
     }
     async function sendMarks() {
         if (!box.canSend()) return;
-        for (const [fileId, done] of Object.entries(readJson(MARKS, {}))) {
+        for (const [fileId, done] of Object.entries(marks)) {
             try {await noteDriveServer.ask.mark(fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
-            const left = readJson(MARKS, {}); if (left[fileId] === done) {delete left[fileId]; writeJson(MARKS, left);}
+            if (marks[fileId] === done) {delete marks[fileId]; writeJson(MARKS, marks);}
         }
     }
     async function remove(list, question) {
@@ -316,7 +313,7 @@ const noteAskInbox = (() => {
         out.scrollIntoView({block: 'nearest'});
     }
 
-    /* ---------- ⋯: where the AI's answer goes, and what is used less often ---------- */
+    /* ---------- ⋯: what is used less often ---------- */
     let menu = null;
     function closeMenu(focus = false) {
         if (!menu) return;
@@ -327,8 +324,7 @@ const noteAskInbox = (() => {
         if (menu) {const same = menu.button === button; closeMenu(); if (same) return;}
         const item = items.get(file.fileId), panel = document.createElement('div'), done = isDone(file);
         panel.className = 'ask-menu'; panel.setAttribute('role', 'menu'); panel.setAttribute('aria-label', '更多');
-        panel.innerHTML = (answered(item) ? '<p>AI 的回答</p>' + [['sticky', '放成便條紙'], ['text', '放進筆記'], ['none', '不要帶']].map(([value, name]) =>
-                '<button type="button" role="menuitemradio" data-ask-answer="' + value + '" aria-checked="' + (answerMode() === value) + '">' + name + '</button>').join('') + '<hr>' : '') +
+        panel.innerHTML = (answered(item) ? '<button type="button" role="menuitem" data-ask="question">只放題目，不帶 AI 回答</button>' : '') +
             (done ? '<button type="button" role="menuitem" data-ask="undone">放回暫存區</button>' : '<button type="button" role="menuitem" data-ask="done">不做筆記，移到已整理</button>') +
             (item.url ? '<a role="menuitem" href="' + escapeAttribute(noteSafeContent.url(item.url)) + '" target="_blank" rel="noopener noreferrer">打開原本的 Google 頁面</a>' : '') +
             '<button type="button" role="menuitem" class="ask-menu-danger" data-ask="delete">刪除</button>';
@@ -338,20 +334,24 @@ const noteAskInbox = (() => {
         panel.style.top = Math.max(8, r.top - h - 6 >= 8 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
         button.setAttribute('aria-expanded', 'true'); menu = {box: panel, button};
         panel.addEventListener('click', event => {
-            const answer = event.target.closest('[data-ask-answer]'), action = event.target.closest('[data-ask]')?.dataset.ask;
-            if (answer) {
-                try {localStorage.setItem(ANSWER, answer.dataset.askAnswer);} catch (_) {}
-                panel.querySelectorAll('[data-ask-answer]').forEach(b => b.setAttribute('aria-checked', String(b === answer)));
-                setTimeout(() => closeMenu(), 160);   // long enough to see the tick move
-                return;
-            }
+            const action = event.target.closest('[data-ask]')?.dataset.ask;
             if (event.target.closest('a')) {closeMenu(); return;}
-            if (action) {closeMenu(); void act(file, action).catch(report);}
+            if (action) {closeMenu(); void act(file, action, node).catch(report);}
         });
         if (matchMedia('(pointer: fine)').matches) panel.querySelector('button').focus({preventScroll: true});
     }
     const report = error => {problem = error.message; status(); showPreviewModeToast(error.message);};
-    async function act(file, action) {
+    /* Ticked questions (null = there is only one) and the subject chosen in an open card. */
+    const ticked = node => {const boxes = [...node.querySelectorAll('[data-ask-turn]')]; return boxes.length ? boxes.filter(b => b.checked).map(b => Number(b.dataset.askTurn)) : null;};
+    async function makeNote(file, node, step) {
+        const turns = ticked(node), book = node.querySelector('[data-ask-book]')?.value || currentBook();
+        if (turns && !turns.length) {showPreviewModeToast('請先勾選要放進筆記的問答。'); return;}
+        if (book !== currentBook()) {goToBook(book, {id: file.fileId, step, turns}); return;}
+        if (step === 'append') {pickedTurns = turns; picking = file.fileId; paintItem(file.fileId); return;}
+        await toNote(file, {turnNumbers: turns, answers: step !== 'question'});
+    }
+    async function act(file, action, node) {
+        if (action === 'question') await makeNote(file, node, 'question');
         if (action === 'done') {opened = ''; await mark(file, file.turns);}
         if (action === 'undone') await mark(file, 0);
         if (action === 'delete') await remove([file], '要刪除這一題嗎？\n（30 天內可以在 Google 雲端硬碟的垃圾桶找回來）');
@@ -369,7 +369,6 @@ const noteAskInbox = (() => {
             return;
         }
         if (!file) return;
-        const chosen = () => {const boxes = [...node.querySelectorAll('[data-ask-turn]')]; return boxes.length ? boxes.filter(b => b.checked).map(b => Number(b.dataset.askTurn)) : null;};
         if (action === 'toggle') {
             const before = opened; opened = before === file.fileId ? '' : file.fileId; picking = '';
             if (before && before !== opened) paintItem(before);
@@ -384,13 +383,7 @@ const noteAskInbox = (() => {
         }
         if (action === 'menu') {openMenu(file, node, event.target.closest('[data-ask]')); return;}
         if (target) {await toNote(file, {noteId: target.dataset.askNote, turnNumbers: pickedTurns}); return;}
-        const book = node.querySelector('[data-ask-book]')?.value || currentBook();
-        if (action === 'new' || action === 'append') {
-            const turns = chosen(); if (turns && !turns.length) {showPreviewModeToast('請先勾選要放進筆記的問答。'); return;}
-            if (book !== currentBook()) {goToBook(book, {id: file.fileId, step: action, turns}); return;}
-            if (action === 'new') {await toNote(file, {turnNumbers: turns}); return;}
-            pickedTurns = turns; picking = file.fileId; paintItem(file.fileId); return;
-        }
+        if (action === 'new' || action === 'append') {await makeNote(file, node, action); return;}
         if (action === 'pick-cancel') {picking = ''; paintItem(file.fileId); return;}
     }
     let pickedTurns = null;
@@ -421,7 +414,7 @@ const noteAskInbox = (() => {
             if (!next) {setTimeout(() => void pull({force: true}), 3000); return;}
             if (!next.id) {open(); return;}
             const file = files.find(f => f.fileId === next.id); if (!file) {open(); return;}
-            if (next.step === 'new') {await toNote(file, {turnNumbers: next.turns}); void pull({force: true}); return;}
+            if (next.step === 'new' || next.step === 'question') {await toNote(file, {turnNumbers: next.turns, answers: next.step === 'new'}); void pull({force: true}); return;}
             await load(file); pickedTurns = next.turns; open({id: next.id, step: 'append'});
         };
         const wait = setInterval(() => {if (!window.noteDriveStartupComplete || !document.querySelector('#note-list .note-item') && !noteDriveCloud?.state?.().loaded) return; clearInterval(wait); void ready();}, 200);

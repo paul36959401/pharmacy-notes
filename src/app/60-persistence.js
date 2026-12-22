@@ -471,8 +471,33 @@
                 const complete=missing.every(id=>id in embedded);
                 if(!complete)return; // 等 IndexedDB 寫完大圖後，才發布指向該圖片的新草稿版本。
                 localStorage.setItem(tailKey,JSON.stringify({stamp,draft,workspace,base,baseHead,dirty,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3,assets:complete?embedded:{}}));
-                tailSafe=complete;tailStamp=stamp;
+                tailSafe=complete;tailStamp=stamp;tailLeft=true;
             } catch (_) { /* IndexedDB 可容納大圖；同步寫入失敗時由離開頁面保護補上。 */ }
+        }
+        /* That synchronous copy is the whole subject as text (often several MB) in the browser's small settings storage
+           (about 5 MB for the whole site). Left behind, it fills it up, and then no choice can be remembered any more and the
+           Google sign-in is lost on every reload. So it goes as soon as this browser's database has the same or a newer version. */
+        let tailLeft=true;
+        const tailStampOf=text=>Number(/^\{"stamp":(\d+)/.exec(text||'')?.[1]||0);
+        function dropTail(){
+            if(!tailLeft||pendingAssets.size)return;
+            try{const text=localStorage.getItem(tailKey);if(text&&tailStampOf(text)>durableStamp)return;if(text)localStorage.removeItem(tailKey);tailLeft=false;}catch(_){}
+        }
+        /* The other subjects' copies: only when their own database really has that version. */
+        async function dropOtherTails(){
+            for(const key of Object.keys(localStorage)){
+                if(key===tailKey||!/^pharmacy-notes-drive-v2-.+:draft$/.test(key))continue;
+                try{
+                    const text=localStorage.getItem(key),name=key.slice(0,-6),value=JSON.parse(text);
+                    if(Object.keys(value.assets||{}).length||indexedDB.databases&&!(await indexedDB.databases()).some(d=>d.name===name))continue;
+                    const req=indexedDB.open(name,1);req.onupgradeneeded=()=>req.transaction.abort();
+                    const other=await request(req);
+                    try{
+                        const store=other.transaction('state').objectStore('state'),[full,typed]=await Promise.all([request(store.get('current')),request(store.get('current-draft'))]);
+                        if(full&&Math.max(full.stamp||0,typed?.stamp||0)>=(value.stamp||0)&&localStorage.getItem(key)===text)localStorage.removeItem(key);
+                    }finally{other.close();}
+                }catch(_){/* kept */}
+            }
         }
         // While typing only the open note's draft changes. Writing the whole subject (every note) to
         // this device on each pause made typing stutter in big subjects, so then only the draft is
@@ -500,7 +525,7 @@
                 await done;
                 if(!draftOnly){lastFullWrite=core;forceFullPersist=false;}
                 for(const [id,value]of pending)if(pendingAssets.get(id)===value)pendingAssets.delete(id);
-                durableStamp=Math.max(durableStamp,savedStamp);lastLocalAt=new Date().toISOString();localError='';
+                durableStamp=Math.max(durableStamp,savedStamp);lastLocalAt=new Date().toISOString();localError='';dropTail();
                 // IndexedDB is already durable; the synchronous fallback waits for a pause in typing.
             } catch(e) {lastFullWrite=null;writeTail();localError='瀏覽器的本機空間不足或無法寫入，請用「下載備份」保留內容。';}
             finally {savingLocal=false;if(!editSession&&!running&&!pendingAssets.size){for(const[id,value]of assets){if(value.length>100000&&chunkCloud.canReleaseAsset(id)){assets.delete(id);if(byValue.get(value)===id)byValue.delete(value);}}}status();if(savedStamp!==stamp)setTimeout(()=>void persist(),100);}
@@ -967,7 +992,7 @@
             const noteModal=$('noteModal');
             noteModal.addEventListener('input',changed,true);noteModal.addEventListener('change',changed,true);
             // Selection, drag markers and preview decorations are not saved content.
-            const transientClasses=new Set('image-selected inline-image-dragging controls-open controls-below note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-editor-image-loading note-editor-image-error'.split(' '));
+            const transientClasses=new Set('image-selected inline-image-dragging controls-open controls-below note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-fold-open note-editor-image-loading note-editor-image-error'.split(' '));
             const contentClasses=value=>(value||'').split(/\s+/).filter(name=>name&&!transientClasses.has(name)).sort().join(' ');
             const transientNode=node=>node.nodeType===Node.TEXT_NODE?!node.data.replace(/\u200B/g,''):node.nodeType===Node.ELEMENT_NODE&&node.matches('.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]');
             new MutationObserver(records=>{
@@ -985,6 +1010,7 @@
             document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){capture();checkpoint();writeTail();void persist();}});
             window.addEventListener('pagehide',()=>{capture();writeTail();void persist();});
             window.addEventListener('beforeunload',event=>{capture();writeTail();if((editSession||dirty)&&!tailSafe&&durableStamp<stamp){event.preventDefault();event.returnValue='';}});
+            if(!dbError&&!localError){dropTail();setTimeout(()=>void dropOtherTails(),15000);}
             void synchronize();status();watchOtherDevices();
         }
         function downloadTextBackup() {

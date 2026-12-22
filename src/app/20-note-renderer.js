@@ -60,10 +60,11 @@
             }
 
             const noteItem = target.closest('.note-item[data-id]');
-            if (!noteItem) return false;
+            if (!noteItem || target.closest('.note-text summary')) return false;   // title of a 摺疊區: opening and closing it quickly is not a double click
             openEditModal(noteItem.dataset.id, noteOpenAt.find(noteItem, x, y, target));
             return true;
         };
+        list.addEventListener('mousedown', event => {if (event.detail > 1 && event.target.closest('.note-text summary')) event.preventDefault();});   // no word gets selected
         let tap = null, tappedAt = 0;   // phones: not every browser reports a double tap as a double click
         list.addEventListener('dblclick', event => {
             if (performance.now() - tappedAt < 900) {event.preventDefault(); event.stopPropagation(); return;}

@@ -24,13 +24,20 @@
   - Drive folder `藥學筆記雲端工作台/題目暫存區`: one `ask-<id>.json` per conversation (+ `ask-img-…` for big originals). Marks in
     appProperties: `ndKey` (same conversation = same key; `askKey` in save.js and `keyOf` in ask-box.js must stay the same),
     `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
-  - Nothing goes into a note by itself: it fills the normal editor; `note-editor-closed` (60-persistence.js) then marks it done
-    and puts the answer into an AI 便條紙 (`noteAi.attach`, `html` field), the owner's default: AI text apart from his own.
+  - Nothing goes into a note by itself: 放成摺疊筆記 fills the normal editor (question + pictures, the answer inside a 摺疊區
+    「AI 回答（待確認）」, so AI text stays apart from his own); `note-editor-closed` (60-persistence.js) then marks it done. The
+    便條紙 made by v48–v50 (`html` field) are still shown by `99-ai-assistant.js`.
   - The row under an open question stays quiet (the owner found the first version too busy): one line, one coloured button; new
     options go into the ⋯ menu (`openMenu`), not into the row.
   - Google changes its page: `ask.js` relies on `data-subtree="aimc"`, `data-container-id="main-col"`, `span.VndcI`,
     `data-xpm-latex`; without them it saves the whole text (`rough`). `test/google-ai-page.html` imitates the page.
     Test: `node test/ask-e2e.mjs` (all must PASS; `SHOTS=/tmp/x` keeps screenshots).
+- 摺疊區 (`src/app/32-note-folds.js`): saved as plain `<details><summary>`; while editing they are `.note-fold` boxes (`toEditor` /
+  `toSaved`, untouched ones round-trip exactly) because browsers cannot edit a `<summary>` properly. Keys go through one
+  `beforeinput` handler: a single Backspace/Delete never removes or joins a fold. When you write notes for the owner he likes
+  these for original questions and answers. Test: `node test/harness.mjs test/folds.js` (all must PASS).
+- localStorage is small (5 MB for the whole site) and must stay nearly empty: the emergency copy of a subject (`<scope>:draft`,
+  `writeTail`) is removed by `dropTail` / `dropOtherTails` once IndexedDB has it. When it was full, every setting silently failed.
 - Copies in the browser: `tidyCache()` (50-drive-transport.js, called by `tidyThisDevice` in 60-persistence.js 40 s after start
   and every 20 min) removes `page:`/`binary:` copies the current version does not use. Never touch the `state`/`assets` stores there.
 - Formulas in notes: write LaTeX as `$$…$$` (own line) or `\(…\)` (inline); they are stored as

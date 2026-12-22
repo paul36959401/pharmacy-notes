@@ -202,6 +202,7 @@ const noteOpenAt = (() => {
         }
         if (!found && last) found = [last, last.data.length];
         if (!found) return;
+        noteFolds.reveal(found[0]);
         const range = document.createRange(); range.setStart(...found); range.collapse(true);
         const cell = found[0].parentElement.closest('[data-note-table] :is(th, td)'); if (cell) cell.focus({preventScroll: true});
         const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);

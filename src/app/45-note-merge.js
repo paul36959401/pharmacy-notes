@@ -7,7 +7,7 @@
  * Works on packed notes (pictures are note-local-asset: ids), so pictures are never decoded here. */
 const noteMerge = (() => {
     'use strict';
-    const INSIDE = new Set(['DIV', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'BLOCKQUOTE']);
+    const INSIDE = new Set(['DIV', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'BLOCKQUOTE', 'DETAILS']);
     const LIMIT = 4000000;
     const TABLE_PART = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT']);   // the same table, however much was added to it
     const same = (a, b) => a.length === b.length && a.every((x, i) => x.key === b[i].key);

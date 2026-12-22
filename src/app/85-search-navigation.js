@@ -199,6 +199,8 @@ const noteSearchNavigation = (() => {
             if (hit < 0) hit = Math.max(0, targets.length-1);
             cursor = {id:String(list[index].id),hit};
             const target = targets[hit] || item;
+            // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
+            for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;
             const group = target?.dataset?.searchGroup;
             if (target) flash(group != null && item ? [...item.querySelectorAll('mark[data-search-group="'+group+'"]')] : [target]);
             if (target) { target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }

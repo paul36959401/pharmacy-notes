@@ -262,11 +262,6 @@ const noteAi = (() => {
         await writeStickies([item]);
         return item;
     }
-    /* Answers from the 題目暫存區: [{noteId, quote, html, model}] (quote = the words in the note it belongs to). */
-    async function attach(list) {
-        const now = new Date().toISOString();
-        await writeStickies(list.map(e => ({id: crypto.randomUUID(), noteId: String(e.noteId), quote: e.quote || '', prefix: '', suffix: '', question: '', answer: '', html: e.html || '', model: e.model || '', createdAt: now, updatedAt: now})));
-    }
     async function removeSticky(id) {
         const item = stickies.get(id); if (!item) return;
         await writeStickies([{...item, deleted: true, answer: '', html: undefined, structure: undefined, updatedAt: new Date().toISOString()}]);
@@ -702,6 +697,6 @@ const noteAi = (() => {
         if (window.noteDriveStartupComplete) later(); else window.addEventListener('note-drive-state', function once(event) {if (event.detail?.loaded) {removeEventListener('note-drive-state', once); later();}});
         document.addEventListener('visibilitychange', () => {if (!document.hidden && stickiesLoaded && Date.now() - stickiesAt > 5 * 60000) void loadStickies();});
     }
-    return {start, open, close, ask, attach, decorate, loadStickies, markdown, locate, state: () => ({stickies: [...stickies.values()], key: !!key, models, usage: usage(), limit})};
+    return {start, open, close, ask, decorate, loadStickies, markdown, locate, state: () => ({stickies: [...stickies.values()], key: !!key, models, usage: usage(), limit})};
 })();
 noteAi.start();
