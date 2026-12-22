@@ -3434,27 +3434,49 @@ const noteActions = (() => {
             }
         });
 
-        list.addEventListener('dblclick', event => {
-            if (isPreviewMode) return;
+        // Double click (or two quick taps) on a note = edit it, right at the words that were clicked.
+        const editAt = (target, x, y) => {
+            if (isPreviewMode) return false;
 
             if (
-                event.target.closest(
+                target.closest(
                     '.inline-note-image, .note-image-frame, img, ' +
                     '.note-category-chip, .note-category-add, ' +
                     '.star-icon, .note-star-button, .note-memo-button, .btn-delete, .note-internal-link, ' +
                     'a, button'
                 )
             ) {
-                return;
+                return false;
             }
 
-            const noteItem = event.target.closest('.note-item[data-id]');
-            if (!noteItem) return;
-
+            const noteItem = target.closest('.note-item[data-id]');
+            if (!noteItem) return false;
+            openEditModal(noteItem.dataset.id, noteOpenAt.find(noteItem, x, y, target));
+            return true;
+        };
+        let tap = null, tappedAt = 0;   // phones: not every browser reports a double tap as a double click
+        list.addEventListener('dblclick', event => {
+            if (performance.now() - tappedAt < 900) {event.preventDefault(); event.stopPropagation(); return;}
+            if (!editAt(event.target, event.clientX, event.clientY)) return;
             event.preventDefault();
             event.stopPropagation();
-            openEditModal(noteItem.dataset.id);
         });
+        list.addEventListener('touchstart', event => {
+            const t = event.touches[0];
+            if (event.touches.length !== 1) {tap = null; return;}
+            tap = {x: t.clientX, y: t.clientY, at: performance.now(), before: tap?.done && performance.now() - tap.at < 420 && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) < 28};
+        }, {passive: true});
+        list.addEventListener('touchend', event => {
+            const t = event.changedTouches[0], now = performance.now();
+            if (!tap || event.touches.length || now - tap.at > 260 || Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 12) {tap = null; return;}
+            if (tap.before) {
+                tap = null; tappedAt = now;
+                if (editAt(event.target, t.clientX, t.clientY)) {event.preventDefault(); getSelection()?.removeAllRanges();} else tappedAt = 0;
+                return;
+            }
+            tap.done = true; tap.at = now;
+        }, {passive: false});
+        list.addEventListener('touchcancel', () => {tap = null;}, {passive: true});
 
         list.addEventListener(
             'error',
@@ -3728,7 +3750,8 @@ const noteActions = (() => {
 
 
 /* Source: 30-rich-editor.js */
-    async function openEditModal(id) {
+    // `spot` (from noteOpenAt.find) = the words that were double-clicked: the editor opens right there.
+    async function openEditModal(id, spot = null) {
         if (previewModeBlocksEditing()) return;
         const openRequest=++noteOpenRequest;
         let expanded;
@@ -3766,9 +3789,12 @@ const noteActions = (() => {
         renderPreviewGrid(); document.getElementById('noteModal').classList.add('active');
         prepareInlineImagesInEditor();
         prepareNoteTablesInEditor();
-        document.getElementById('modal-text').focus();
-        rememberEditorSelection();
+        document.getElementById('modal-text').scrollTop = 0;
+        document.getElementById('modal-text').focus({preventScroll: true});
         prepareArrowNoteLists();
+        noteEditorLayout.matchReading(); noteEditorLayout.fit();
+        if (spot) noteOpenAt.place(spot);
+        rememberEditorSelection();
         notePersistence.begin();
     }
 
@@ -3879,7 +3905,7 @@ const noteActions = (() => {
     function tableControlsHtml() {
         return `<div class="note-table-controls" contenteditable="false">
             <button type="button" class="table-drag-handle" draggable="true" title="抓住這裡拖曳整張表格"><i class="fas fa-grip-vertical"></i> <span>拖曳</span></button>
-            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍"><i class="fas fa-border-all"></i> <span>選格</span></button>
+            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍。選好後可以 Ctrl+C 複製、Delete 清空、合併"><i class="fas fa-border-all"></i> <span>選格</span></button>
 
             <button type="button" data-table-action="row-above" title="在目前儲存格上方新增一列"><i class="fas fa-arrow-up"></i><i class="fas fa-plus"></i> <span>列</span></button>
             <button type="button" data-table-action="row-below" title="在目前儲存格下方新增一列"><i class="fas fa-arrow-down"></i><i class="fas fa-plus"></i> <span>列</span></button>
@@ -3889,8 +3915,10 @@ const noteActions = (() => {
             <button type="button" data-table-action="col-right" title="在目前儲存格右側新增一欄"><i class="fas fa-arrow-right"></i><i class="fas fa-plus"></i> <span>欄</span></button>
             <button type="button" data-table-action="delete-col" title="刪除目前儲存格所在欄"><i class="fas fa-minus"></i> <span>欄</span></button>
 
+            <button type="button" data-table-action="merge-cells" title="合併選取的格子（文字都會保留）"><i class="fas fa-merge"></i> <span>合併</span></button>
+            <button type="button" data-table-action="split-cell" title="把合併過的格子拆開"><i class="fas fa-split"></i> <span>拆開</span></button>
+
             <button type="button" data-table-action="toggle-header" title="切換第一列是否為標題列"><i class="fas fa-heading"></i> <span>標題列</span></button>
-            <span class="table-selection-help"><i class="fas fa-copy"></i> Ctrl+C／Delete／貼表格</span>
             <button type="button" class="table-delete-button" data-table-action="delete-table" title="刪除整張表格"><i class="fas fa-trash"></i></button>
         </div>`;
     }
@@ -3977,7 +4005,11 @@ const noteActions = (() => {
         }
 
         targetRange.collapse(false);
-        targetRange.insertNode(tableBlock);
+        // On an empty line the table takes that line (no blank line left above it).
+        let line = targetRange.startContainer;
+        while (line && line !== editor && line.parentElement !== editor) line = line.parentElement;
+        const emptyLine = line && line !== editor && line.nodeType === 1 && /^(DIV|P)$/.test(line.tagName) && !line.textContent.replace(/[\s\u200B]/g, '') && !line.querySelector('img,[data-note-table],[data-note-math],hr,ul,ol');
+        if (emptyLine) line.replaceWith(tableBlock); else targetRange.insertNode(tableBlock);
 
         const spacer = document.createElement('div');
         spacer.innerHTML = '<br>';
@@ -3999,6 +4031,7 @@ const noteActions = (() => {
 
         editor.querySelectorAll('[data-note-table="1"]').forEach(wrapper => {
             wrapper.classList.add('note-table-block');
+            if (!wrapper.classList.contains('controls-open')) wrapper.classList.remove('controls-below');
             wrapper.contentEditable = 'false';
 
             if (!wrapper.querySelector('.note-table-controls')) {
@@ -4008,6 +4041,9 @@ const noteActions = (() => {
             // 舊版本曾加入表格小標題；新版進入編輯時會自動移除。
             wrapper.querySelectorAll('[data-table-caption="1"], .note-table-caption')
                 .forEach(caption => caption.remove());
+
+            const table = wrapper.querySelector('table');
+            if (table) noteTableWidths.check(table);
 
             wrapper.querySelectorAll('th, td').forEach(cell => {
                 cell.contentEditable = 'true';
@@ -4038,15 +4074,6 @@ const noteActions = (() => {
         tableSelectionState.dragging = false;
     }
 
-    function tableCellCoordinates(cell) {
-        if (!cell) return null;
-        const row = cell.parentElement;
-        return {
-            row: row?.rowIndex ?? -1,
-            col: cell.cellIndex
-        };
-    }
-
     function setTableActiveCell(cell) {
         if (!cell) return;
         const wrapper = cell.closest('[data-note-table="1"]');
@@ -4069,28 +4096,24 @@ const noteActions = (() => {
 
         clearTableCellSelection(false);
 
-        const table = wrapper.querySelector('table');
-        const anchor = tableCellCoordinates(anchorCell);
-        const focus = tableCellCoordinates(focusCell);
-        if (!table || !anchor || !focus) return;
-
-        const minRow = Math.min(anchor.row, focus.row);
-        const maxRow = Math.max(anchor.row, focus.row);
-        const minCol = Math.min(anchor.col, focus.col);
-        const maxCol = Math.max(anchor.col, focus.col);
+        const table = wrapper.querySelector('table'), grid = tableGrid(table);
+        const from = grid.pos.get(anchorCell), to = grid.pos.get(focusCell);
+        if (!from || !to) return;
+        // The rectangle grows until no merged cell sticks out of it.
+        const box = {top: Math.min(from.row, to.row), bottom: Math.max(from.row + from.rows, to.row + to.rows), left: Math.min(from.col, to.col), right: Math.max(from.col + from.cols, to.col + to.cols)};
         const cells = [];
-
-        for (let rowIndex = minRow; rowIndex <= maxRow; rowIndex++) {
-            const row = table.rows[rowIndex];
-            if (!row) continue;
-
-            for (let colIndex = minCol; colIndex <= maxCol; colIndex++) {
-                const cell = row.cells[colIndex];
-                if (!cell) continue;
-                cell.classList.add('table-cell-selected');
+        for (let grown = true; grown;) {
+            grown = false; cells.length = 0;
+            for (const [cell, p] of grid.pos) {
+                if (p.row >= box.bottom || p.row + p.rows <= box.top || p.col >= box.right || p.col + p.cols <= box.left) continue;
                 cells.push(cell);
+                if (p.row < box.top || p.col < box.left || p.row + p.rows > box.bottom || p.col + p.cols > box.right) {
+                    box.top = Math.min(box.top, p.row); box.left = Math.min(box.left, p.col); box.bottom = Math.max(box.bottom, p.row + p.rows); box.right = Math.max(box.right, p.col + p.cols);
+                    grown = true;
+                }
             }
         }
+        cells.forEach(cell => cell.classList.add('table-cell-selected'));
 
         anchorCell.classList.add('table-cell-anchor');
         focusCell.classList.add('table-active-cell');
@@ -4185,32 +4208,6 @@ const noteActions = (() => {
         return Number.isFinite(size) && size >= 1 && size <= 7 ? size : 3;
     }
 
-    function insertTableRow(wrapper, insertIndex) {
-        const table = wrapper.querySelector('table');
-        const columnCount = Math.max(1, table.rows[0]?.cells.length || 1);
-        const headerMode = Array.from(table.rows[0]?.cells || []).every(cell => cell.tagName === 'TH');
-        const row = table.insertRow(insertIndex);
-        const shouldBeHeader = headerMode && insertIndex === 0;
-
-        for (let index = 0; index < columnCount; index++) {
-            row.appendChild(createEditableCell(shouldBeHeader ? 'th' : 'td'));
-        }
-
-        return row;
-    }
-
-    function insertTableColumn(wrapper, insertIndex) {
-        const table = wrapper.querySelector('table');
-
-        Array.from(table.rows).forEach((row, rowIndex) => {
-            const isHeaderRow = rowIndex === 0 &&
-                Array.from(row.cells).every(cell => cell.tagName === 'TH');
-            const newCell = createEditableCell(isHeaderRow ? 'th' : 'td');
-            const reference = row.cells[insertIndex] || null;
-            row.insertBefore(newCell, reference);
-        });
-    }
-
     function handleNoteTableAction(wrapper, action) {
         const table = wrapper.querySelector('table');
         if (!table?.rows.length) return;
@@ -4232,64 +4229,41 @@ const noteActions = (() => {
         }
 
         const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
-        const rowIndex = reference.parentElement.rowIndex;
-        const colIndex = reference.cellIndex;
+        const place = tableGrid(table).pos.get(reference);
+        const rowIndex = place.row, colIndex = place.col;
+        const go = (row, col) => {
+            const grid = tableGrid(table), target = grid.at[Math.min(row, grid.rows - 1)]?.[Math.min(col, grid.cols - 1)] || table.querySelector('th, td');
+            clearTableCellSelection(); setTableActiveCell(target); target?.focus();
+        };
 
-        if (action === 'row-above') {
-            const row = insertTableRow(wrapper, rowIndex);
-            const target = row.cells[Math.min(colIndex, row.cells.length - 1)];
-            clearTableCellSelection();
-            setTableActiveCell(target);
-            target.focus();
-        }
-
-        if (action === 'row-below') {
-            const row = insertTableRow(wrapper, rowIndex + 1);
-            const target = row.cells[Math.min(colIndex, row.cells.length - 1)];
-            clearTableCellSelection();
-            setTableActiveCell(target);
-            target.focus();
-        }
-
+        if (action === 'row-above') {insertTableRow(wrapper, rowIndex); go(rowIndex, colIndex);}
+        if (action === 'row-below') {const at = rowIndex + place.rows; insertTableRow(wrapper, at); go(at, colIndex);}
         if (action === 'delete-row') {
             if (table.rows.length <= 1) return alert('表格至少需要保留一列。');
-
-            table.deleteRow(rowIndex);
-            clearTableCellSelection();
-
-            const nextRow = table.rows[Math.min(rowIndex, table.rows.length - 1)];
-            const target = nextRow.cells[Math.min(colIndex, nextRow.cells.length - 1)];
-            setTableActiveCell(target);
-            target.focus();
+            deleteTableRow(table, rowIndex); go(rowIndex, colIndex);
         }
-
-        if (action === 'col-left') {
-            insertTableColumn(wrapper, colIndex);
-            clearTableCellSelection();
-            const target = table.rows[rowIndex].cells[colIndex];
-            setTableActiveCell(target);
-            target.focus();
-        }
-
-        if (action === 'col-right') {
-            insertTableColumn(wrapper, colIndex + 1);
-            clearTableCellSelection();
-            const target = table.rows[rowIndex].cells[colIndex + 1];
-            setTableActiveCell(target);
-            target.focus();
-        }
-
+        if (action === 'col-left') {insertTableColumn(wrapper, colIndex); go(rowIndex, colIndex);}
+        if (action === 'col-right') {const at = colIndex + place.cols; insertTableColumn(wrapper, at); go(rowIndex, at);}
         if (action === 'delete-col') {
-            const columnCount = table.rows[0]?.cells.length || 0;
-            if (columnCount <= 1) return alert('表格至少需要保留一欄。');
+            if (tableGrid(table).cols <= 1) return alert('表格至少需要保留一欄。');
+            deleteTableColumn(table, colIndex); go(rowIndex, colIndex);
+        }
 
-            Array.from(table.rows).forEach(row => row.deleteCell(colIndex));
-            clearTableCellSelection();
+        if (action === 'merge-cells') {
+            const selected = getSelectedTableCells();
+            if (selected.length < 2) {
+                if (!wrapper.classList.contains('cell-selection-mode')) handleNoteTableAction(wrapper, 'select-mode');
+                showPreviewModeToast(matchMedia('(pointer: coarse)').matches ? '點第一格，再點最後一格，然後再按一次「合併」' : '按住滑鼠拖過要合併的格子，然後再按一次「合併」');
+                return;
+            }
+            const merged = mergeTableCells(selected);
+            if (wrapper.classList.contains('cell-selection-mode')) handleNoteTableAction(wrapper, 'select-mode');
+            clearTableCellSelection(); setTableActiveCell(merged); merged.focus();
+        }
 
-            const targetCol = Math.min(colIndex, table.rows[0].cells.length - 1);
-            const target = table.rows[Math.min(rowIndex, table.rows.length - 1)].cells[targetCol];
-            setTableActiveCell(target);
-            target.focus();
+        if (action === 'split-cell') {
+            if (place.rows * place.cols < 2) {showPreviewModeToast('這一格沒有合併過；先點要拆開的那一格'); return;}
+            splitTableCell(reference); go(rowIndex, colIndex);
         }
 
         if (action === 'toggle-header') {
@@ -4298,14 +4272,14 @@ const noteActions = (() => {
 
             Array.from(firstRow.cells).forEach(oldCell => {
                 const replacement = document.createElement(currentlyHeader ? 'td' : 'th');
+                for (const attribute of oldCell.attributes) if (attribute.name !== 'class') replacement.setAttribute(attribute.name, attribute.value);
                 replacement.contentEditable = 'true';
                 replacement.innerHTML = oldCell.innerHTML || '<br>';
                 oldCell.replaceWith(replacement);
             });
 
             clearTableCellSelection();
-            const target = table.rows[0].cells[Math.min(colIndex, table.rows[0].cells.length - 1)];
-            setTableActiveCell(target);
+            setTableActiveCell(tableGrid(table).at[0][Math.min(colIndex, tableGrid(table).cols - 1)]);
         }
 
         if (action === 'delete-table') {
@@ -4366,32 +4340,30 @@ const noteActions = (() => {
     function tableSelectionBounds(cells) {
         if (!cells.length) return null;
 
-        const positions = cells.map(tableCellCoordinates);
+        const grid = tableGrid(cells[0].closest('table')), places = cells.map(cell => grid.pos.get(cell)).filter(Boolean);
+        if (!places.length) return null;
         return {
-            minRow: Math.min(...positions.map(item => item.row)),
-            maxRow: Math.max(...positions.map(item => item.row)),
-            minCol: Math.min(...positions.map(item => item.col)),
-            maxCol: Math.max(...positions.map(item => item.col))
+            minRow: Math.min(...places.map(p => p.row)),
+            maxRow: Math.max(...places.map(p => p.row + p.rows - 1)),
+            minCol: Math.min(...places.map(p => p.col)),
+            maxCol: Math.max(...places.map(p => p.col + p.cols - 1))
         };
     }
 
     function selectedTableMatrix(cells) {
-        const wrapper = cells[0]?.closest('[data-note-table="1"]');
-        const table = wrapper?.querySelector('table');
+        const table = cells[0]?.closest('[data-note-table="1"]')?.querySelector('table');
         const bounds = tableSelectionBounds(cells);
         if (!table || !bounds) return [];
 
-        const matrix = [];
-        for (let rowIndex = bounds.minRow; rowIndex <= bounds.maxRow; rowIndex++) {
-            const rowData = [];
-            for (let colIndex = bounds.minCol; colIndex <= bounds.maxCol; colIndex++) {
-                const cell = table.rows[rowIndex]?.cells[colIndex];
-                rowData.push({
-                    text: cell?.innerText || '',
-                    html: cell?.innerHTML || ''
-                });
+        const grid = tableGrid(table), matrix = [];
+        for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
+            const line = [];
+            for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+                // A merged cell counts once, at its first place; the places it covers stay empty.
+                const cell = grid.at[r][c], p = cell && grid.pos.get(cell), own = p && p.row === r && p.col === c;
+                line.push(own ? {text: cell.innerText || '', html: cell.innerHTML || '', rows: p.rows, cols: p.cols} : {text: '', html: '', covered: !!cell});
             }
-            matrix.push(rowData);
+            matrix.push(line);
         }
         return matrix;
     }
@@ -4404,7 +4376,7 @@ const noteActions = (() => {
 
     function selectedMatrixAsHtml(matrix) {
         return `<table>${matrix.map(row =>
-            `<tr>${row.map(cell => `<td>${cell.html || ''}</td>`).join('')}</tr>`
+            `<tr>${row.filter(cell => !cell.covered).map(cell => `<td${cell.rows > 1 ? ` rowspan="${cell.rows}"` : ''}${cell.cols > 1 ? ` colspan="${cell.cols}"` : ''}>${cell.html || ''}</td>`).join('')}</tr>`
         ).join('')}</table>`;
     }
 
@@ -4428,12 +4400,15 @@ const noteActions = (() => {
         const plainRows=typeof plainText==='string'?plainText.replace(/\r\n?/g,'\n').split('\n').map(line=>line.split('\t')):[];if(plainRows.length===table.rows.length+1&&plainRows.at(-1).length===1&&plainRows.at(-1)[0]==='')plainRows.pop();
         const hasCellText=table.rows.length===plainRows.length&&[...table.rows].every((row,i)=>row.cells.length===plainRows[i].length&&[...row.cells].every((c,j)=>c.colSpan===1&&c.rowSpan===1&&c.textContent.replace(/\s/g,'')===plainRows[i][j].replace(/\s/g,'')));
 
-        const rows = Array.from(table.rows).map((row,i) =>
-            Array.from(row.cells).map((cell,j) => ({
+        const grid = tableGrid(table);
+        const rows = grid.at.map((line,i) => Array.from({length:grid.cols},(_,j) => {
+            const cell=line[j],p=cell&&grid.pos.get(cell);
+            if(!cell||p.row!==i||p.col!==j)return {text:'',html:''};   // covered by a merged cell
+            return {
                 text: hasCellText?plainRows[i][j]:cell.innerText || cell.textContent || '',
                 html: sanitizePastedCellHtml(cell.innerHTML,hasCellText?plainRows[i][j]:null)
-            }))
-        ).filter(row => row.length);
+            };
+        })).filter(row => row.length);
 
         return rows.length ? rows : null;
     }
@@ -4501,9 +4476,7 @@ const noteActions = (() => {
             insertTableRow(wrapper, table.rows.length);
         }
 
-        while ((table.rows[0]?.cells.length || 0) < requiredCols) {
-            insertTableColumn(wrapper, table.rows[0].cells.length);
-        }
+        for (let cols = tableGrid(table).cols; cols < requiredCols; cols++) insertTableColumn(wrapper, cols);
     }
 
     function pasteMatrixIntoTable(startCell, matrix) {
@@ -4529,16 +4502,17 @@ const noteActions = (() => {
             start.col + colCount
         );
 
+        const grid = tableGrid(table), done = new Set();
         matrix.forEach((row, rowOffset) => {
             row.forEach((value, colOffset) => {
-                const target = table.rows[start.row + rowOffset]?.cells[start.col + colOffset];
-                if (!target) return;
+                const target = grid.at[start.row + rowOffset]?.[start.col + colOffset];
+                if (!target || done.has(target)) return;   // one place of a merged cell takes the text
+                done.add(target);
                 target.innerHTML = value.html || escapeHtml(value.text || '') || '<br>';
             });
         });
 
-        const focus = table.rows[start.row + rowCount - 1]
-            ?.cells[start.col + colCount - 1];
+        const focus = grid.at[start.row + rowCount - 1]?.[start.col + colCount - 1];
 
         selectTableCellRange(wrapper, startCell, focus || startCell);
     }
@@ -4587,6 +4561,8 @@ const noteActions = (() => {
             if (!wrapper.contains(event.relatedTarget)) scheduleHide();
         });
 
+        let touched = false;
+        wrapper.addEventListener('pointerdown', event => {touched = event.pointerType === 'touch';}, true);
         wrapper.addEventListener('mousedown', event => {
             const cell = event.target.closest('th, td');
             if (!cell || !wrapper.contains(cell)) return;
@@ -4600,7 +4576,9 @@ const noteActions = (() => {
                     tableSelectionState.wrapper === wrapper &&
                     tableSelectionState.anchorCell?.isConnected
                     ? tableSelectionState.anchorCell
-                    : cell;
+                    : touched && tableSelectionState.wrapper === wrapper && tableSelectionState.anchorCell?.isConnected && getSelectedTableCells().length === 1
+                        ? tableSelectionState.anchorCell   // 手指：點第一格，再點最後一格
+                        : cell;
 
                 tableSelectionState.dragging = true;
                 selectTableCellRange(wrapper, anchor, cell);
@@ -4667,6 +4645,7 @@ const noteActions = (() => {
     function setupNoteTableEditor() {
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
+        noteTableWidths.start(); notePastedTables.start();
         // 點到表格外面：收起表格工具列。
         document.addEventListener('pointerdown', event => {
             document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
@@ -5823,16 +5802,24 @@ const noteActions = (() => {
             // 公式（Claude、網頁上的 KaTeX／MathML，或 $$…$$）貼上後保留成可排版的公式。
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
-            if (mathHtml) {
-                document.execCommand('insertHTML', false, noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found));
+            // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
+            const clean = !html ? '' : mathHtml ? noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const tables = html ? notePastedTables.prepare(clean) : null;
+            if (tables?.only) {
+                const range = savedEditorRange?.cloneRange();
+                if (range && !range.collapsed) {range.deleteContents(); savedEditorRange = range;}
+                insertTableAtEditorRange(tables.blocks[0], savedEditorRange);
+                prepareNoteTablesInEditor();
+            } else if (tables) {
+                document.execCommand('insertHTML', false, tables.html);
+                notePastedTables.finish(editor, tables.blocks);
+                prepareNoteTablesInEditor();
+            } else if (mathHtml) {
+                document.execCommand('insertHTML', false, clean);
             } else if (mathText) {
                 document.execCommand('insertHTML', false, noteMath.finishPaste(noteClipboardContent.text(mathText.text), mathText.found));
             } else if (html) {
-                document.execCommand(
-                    'insertHTML',
-                    false,
-                    sanitizePastedCellHtml(html,clipboardData.getData('text/plain'))
-                );
+                document.execCommand('insertHTML', false, clean);
             } else {
                 document.execCommand(
                     'insertHTML',
@@ -5875,6 +5862,7 @@ const noteActions = (() => {
             wrapper.removeAttribute('data-table-bound');
             wrapper.classList.remove(
                 'controls-open',
+                'controls-below',
                 'note-table-dragging',
                 'cell-selection-mode'
             );
@@ -5893,6 +5881,7 @@ const noteActions = (() => {
 
             wrapper.querySelectorAll('table, tbody, tr, th, td').forEach(element => {
                 element.removeAttribute('contenteditable');
+                for (const name of ['class', 'style']) if (element.getAttribute(name) === '') element.removeAttribute(name);
             });
         });
         // 清掉為了讓游標可停在圖片後方而加入的零寬字元。
@@ -6121,6 +6110,359 @@ const noteActions = (() => {
     }
 
 
+/* Source: 31-note-tables.js */
+/* Tables in the note editor: everything that has to know the real grid (cells can be merged).
+ *   tableGrid(table)            rows × columns with the cell that covers each place
+ *   rows / columns              insert and delete, merged cells grow or shrink with them
+ *   mergeTableCells / split     合併／拆開
+ *   noteTableWidths             drag a column border (mouse); double-click it = automatic widths again
+ *   notePastedTables            a table pasted from Excel, a web page or an AI answer becomes a table of this site
+ * Column widths are saved as <colgroup class="note-cols"><col style="width: 25%">… (always % of the table, so the
+ * same note fits the editor, the reading page and the phone). Merged cells use plain colspan / rowspan. */
+function tableGrid(table) {
+    const rows = [...table.rows], at = rows.map(() => []), pos = new Map();
+    rows.forEach((row, r) => {
+        let c = 0;
+        for (const cell of row.cells) {
+            while (at[r][c]) c++;
+            const tall = Math.max(1, Math.min(cell.rowSpan || 1, rows.length - r)), wide = Math.max(1, cell.colSpan || 1);
+            pos.set(cell, {row: r, col: c, rows: tall, cols: wide});
+            for (let i = 0; i < tall; i++) for (let j = 0; j < wide; j++) at[r + i][c + j] = cell;
+            c += wide;
+        }
+    });
+    return {at, pos, rows: rows.length, cols: Math.max(0, ...at.map(line => line.length))};
+}
+function tableCellCoordinates(cell) {
+    const place = cell && tableGrid(cell.closest('table')).pos.get(cell);
+    return place ? {row: place.row, col: place.col} : cell ? {row: -1, col: -1} : null;
+}
+function setTableCellSpan(cell, rows, cols) {
+    if (rows > 1) cell.setAttribute('rowspan', rows); else cell.removeAttribute('rowspan');
+    if (cols > 1) cell.setAttribute('colspan', cols); else cell.removeAttribute('colspan');
+}
+// Put `cell` into row r so that it stands at column c of the grid.
+function placeTableCell(table, grid, r, c, cell) {
+    const row = table.rows[r];
+    row.insertBefore(cell, [...row.cells].find(other => other !== cell && (grid.pos.get(other)?.col ?? -1) >= c) || null);
+}
+const tableHasHeader = table => !!table.rows[0]?.cells.length && [...table.rows[0].cells].every(cell => cell.tagName === 'TH');
+
+function insertTableRow(wrapper, index) {
+    const table = wrapper.querySelector('table'), grid = tableGrid(table), header = index === 0 && tableHasHeader(table);
+    const row = table.insertRow(index), grown = new Set();
+    for (let c = 0; c < Math.max(1, grid.cols); c++) {
+        const across = index > 0 && index < grid.rows ? grid.at[index - 1][c] : null;
+        if (across && across === grid.at[index][c]) {
+            if (!grown.has(across)) {grown.add(across); setTableCellSpan(across, grid.pos.get(across).rows + 1, grid.pos.get(across).cols);}
+            continue;
+        }
+        row.appendChild(createEditableCell(header ? 'th' : 'td'));
+    }
+    return row;
+}
+function insertTableColumn(wrapper, index) {
+    const table = wrapper.querySelector('table'), grid = tableGrid(table), header = tableHasHeader(table), grown = new Set();
+    for (let r = 0; r < grid.rows; r++) {
+        const across = index > 0 && index < grid.cols ? grid.at[r][index - 1] : null;
+        if (across && across === grid.at[r][index]) {
+            if (!grown.has(across)) {grown.add(across); setTableCellSpan(across, grid.pos.get(across).rows, grid.pos.get(across).cols + 1);}
+            continue;
+        }
+        placeTableCell(table, grid, r, index, createEditableCell(header && r === 0 ? 'th' : 'td'));
+    }
+    noteTableWidths.columnAdded(table, index);
+}
+function deleteTableRow(table, r) {
+    const grid = tableGrid(table);
+    for (const cell of new Set(grid.at[r].filter(Boolean))) {
+        const place = grid.pos.get(cell);
+        if (place.rows < 2) continue;
+        setTableCellSpan(cell, place.rows - 1, place.cols);
+        if (place.row === r) placeTableCell(table, grid, r + 1, place.col, cell);   // the merged cell goes on in the next row
+    }
+    table.deleteRow(r);
+}
+function deleteTableColumn(table, c) {
+    const grid = tableGrid(table);
+    for (const cell of new Set(grid.at.map(line => line[c]).filter(Boolean))) {
+        const place = grid.pos.get(cell);
+        if (place.cols > 1) setTableCellSpan(cell, place.rows, place.cols - 1); else cell.remove();
+    }
+    noteTableWidths.columnRemoved(table, c);
+}
+/* After merging: a row or column that has no cell of its own any more is taken out. */
+function compactTable(table) {
+    for (let r = table.rows.length - 1; r > 0; r--) {
+        if (table.rows[r].cells.length) continue;
+        const grid = tableGrid(table);
+        for (const cell of new Set(grid.at[r].filter(Boolean))) {const p = grid.pos.get(cell); setTableCellSpan(cell, p.rows - 1, p.cols);}
+        table.rows[r].remove();
+    }
+    let grid = tableGrid(table);
+    for (let c = grid.cols - 1; c > 0; c--) {
+        if (!grid.at.every(line => line[c] && line[c] === line[c - 1])) continue;
+        for (const cell of new Set(grid.at.map(line => line[c]))) {const p = grid.pos.get(cell); setTableCellSpan(cell, p.rows, p.cols - 1);}
+        noteTableWidths.columnRemoved(table, c, true);
+        grid = tableGrid(table);
+    }
+}
+const tableCellIsEmpty = cell => !cell.textContent.replace(/[\s\u200B]/g, '') && !cell.querySelector('img,[data-note-math],hr,table');
+function mergeTableCells(cells) {
+    const table = cells[0].closest('table'), bounds = tableSelectionBounds(cells), first = tableGrid(table).at[bounds.minRow][bounds.minCol];
+    // All the text stays: the pieces go under each other in the merged cell.
+    const parts = cells.filter(cell => !tableCellIsEmpty(cell)).map(cell => cell.innerHTML.replace(/(?:<br\s*\/?>\s*)+$/i, ''));
+    first.innerHTML = parts.join('<br>') || '<br>';
+    cells.forEach(cell => {if (cell !== first) cell.remove();});
+    setTableCellSpan(first, bounds.maxRow - bounds.minRow + 1, bounds.maxCol - bounds.minCol + 1);
+    compactTable(table);
+    return first;
+}
+function splitTableCell(cell) {
+    const table = cell.closest('table'), grid = tableGrid(table), place = grid.pos.get(cell);
+    setTableCellSpan(cell, 1, 1);
+    for (let i = 0; i < place.rows; i++) {
+        const row = table.rows[place.row + i];
+        const next = [...row.cells].find(other => other !== cell && grid.pos.get(other).col >= place.col + place.cols) || null;
+        for (let j = i ? 0 : 1; j < place.cols; j++) row.insertBefore(createEditableCell(cell.tagName.toLowerCase()), next);
+    }
+}
+
+/* ---------- column widths ---------- */
+const noteTableWidths = (() => {
+    'use strict';
+    const EDGE = 5, MIN = 34;
+    let drag = null, last = null, hoverFrame = 0;
+    const group = table => table.querySelector(':scope > colgroup.note-cols');
+    const read = table => [...(group(table)?.children || [])].map(col => parseFloat(col.style.width) || 0);
+    function write(table, list) {
+        const total = list.reduce((sum, w) => sum + w, 0) || 1;
+        let cols = group(table);
+        if (!cols) {cols = document.createElement('colgroup'); cols.className = 'note-cols'; table.prepend(cols);}
+        while (cols.children.length > list.length) cols.lastChild.remove();
+        while (cols.children.length < list.length) cols.append(document.createElement('col'));
+        list.forEach((w, i) => {const text = Math.round(w / total * 1000) / 10 + '%'; if (cols.children[i].style.width !== text) cols.children[i].style.width = text;});
+    }
+    const clear = table => group(table)?.remove();
+    // Column widths that no longer fit the table (e.g. after joining two devices' edits) would leave an empty strip.
+    function check(table) {
+        const groups = table.querySelectorAll(':scope > colgroup.note-cols');
+        for (let i = 1; i < groups.length; i++) groups[i].remove();
+        if (groups[0] && groups[0].children.length !== tableGrid(table).cols) groups[0].remove();
+    }
+    function columnAdded(table, index) {
+        const list = read(table); if (!list.length) return;
+        const share = 100 / (list.length + 1), rest = list.map(w => w * (100 - share) / 100);
+        rest.splice(index, 0, share); write(table, rest);
+    }
+    function columnRemoved(table, index, joined = false) {
+        const list = read(table); if (!list.length) return;
+        const [gone] = list.splice(index, 1); if (joined) list[index - 1] += gone;
+        write(table, list);
+    }
+    // Pixel widths as they are on the screen now.
+    function measure(table) {
+        const grid = tableGrid(table), box = table.getBoundingClientRect(), edges = new Array(grid.cols + 1).fill(null);
+        edges[0] = box.left; edges[grid.cols] = box.right;
+        for (const [cell, p] of grid.pos) {const r = cell.getBoundingClientRect(); edges[p.col] ??= r.left; edges[p.col + p.cols] ??= r.right;}
+        for (let i = 1; i < grid.cols; i++) if (edges[i] === null) {let j = i; while (edges[j] === null) j++; edges[i] = edges[i - 1] + (edges[j] - edges[i - 1]) / (j - i + 1);}
+        return edges.slice(1).map((x, i) => x - edges[i]);
+    }
+    // The border between two columns under the mouse, if any: {table, border} (border = number of columns on its left).
+    function edgeAt(event) {
+        const cell = event.target.closest?.('#modal-text [data-note-table] :is(th, td)');
+        if (!cell || cell.closest('.cell-selection-mode')) return null;
+        const box = cell.getBoundingClientRect(), right = box.right - event.clientX <= EDGE, left = event.clientX - box.left <= EDGE;
+        if (!right && !left) return null;
+        const table = cell.closest('table'), grid = tableGrid(table), p = grid.pos.get(cell), border = right ? p.col + p.cols : p.col;
+        return border > 0 && border < grid.cols ? {table, border} : null;
+    }
+    const cursor = on => document.documentElement.classList.toggle('note-col-edge', on);
+    function down(event) {
+        if (event.button !== 0 || event.pointerType === 'touch' || event.shiftKey) return;
+        const edge = edgeAt(event); if (!edge) {last = null; return;}
+        event.preventDefault(); event.stopPropagation();
+        const again = last && last.table === edge.table && last.border === edge.border && performance.now() - last.at < 420;
+        last = {...edge, at: performance.now()};
+        noteEditorHistory.step();
+        if (again) {last = null; clear(edge.table); noteEditorHistory.step(); return;}
+        drag = {...edge, id: event.pointerId, x: event.clientX, start: measure(edge.table), moved: false};
+        cursor(true);
+    }
+    function move(event) {
+        if (!drag) {
+            if (event.buttons || event.pointerType === 'touch') return;
+            cancelAnimationFrame(hoverFrame); hoverFrame = requestAnimationFrame(() => cursor(!!edgeAt(event)));
+            return;
+        }
+        if (event.pointerId !== drag.id) return;
+        event.preventDefault();
+        if (!drag.moved && Math.abs(event.clientX - drag.x) < 3) return;
+        drag.moved = true; last = null;
+        const list = [...drag.start], i = drag.border, pair = list[i - 1] + list[i], least = Math.min(MIN, pair / 2);
+        list[i - 1] = Math.max(least, Math.min(pair - least, list[i - 1] + event.clientX - drag.x)); list[i] = pair - list[i - 1];
+        write(drag.table, list);
+    }
+    function up() {
+        if (!drag) return;
+        const {moved} = drag; drag = null; cursor(false);
+        if (moved) noteEditorHistory.step();
+    }
+    function start() {
+        window.addEventListener('pointerdown', down, true);
+        window.addEventListener('mousedown', event => {if (drag) {event.preventDefault(); event.stopPropagation();}}, true);
+        document.getElementById('modal-text').addEventListener('pointermove', move);
+        window.addEventListener('pointermove', event => {if (drag) move(event); else if (document.documentElement.classList.contains('note-col-edge') && !event.target.closest?.('#modal-text table')) cursor(false);}, true);
+        for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, up, true);
+        // A press on a border is not a click into the cell.
+        window.addEventListener('click', event => {if (last && performance.now() - last.at < 600 && event.target.closest?.('#modal-text table')) {event.preventDefault(); event.stopPropagation();}}, true);
+    }
+    return {start, check, columnAdded, columnRemoved, read, write, clear};
+})();
+
+/* ---------- pasted tables ---------- */
+const notePastedTables = (() => {
+    'use strict';
+    const MAX_ROWS = 300, MAX_COLS = 30, KEEP = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'vertical-align'];
+    let paint = null;
+    // → [r, g, b] 0…255, or null when there is no (visible) colour.
+    function rgb(value) {
+        if (!value || /^(inherit|initial|unset|currentcolor|transparent|windowtext|auto)$/i.test(value.trim())) return null;
+        paint ||= document.createElement('canvas').getContext('2d');
+        paint.fillStyle = '#010203'; paint.fillStyle = value;
+        const text = paint.fillStyle; if (text === '#010203') return null;
+        if (text[0] === '#') return [1, 3, 5].map(i => parseInt(text.slice(i, i + 2), 16));
+        const part = text.match(/[\d.]+/g).map(Number); return part[3] < .15 ? null : part.slice(0, 3);
+    }
+    const light = c => (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
+    // Only real colours are kept: black / grey text and white or dark backgrounds belong to the other page's look.
+    const textColour = value => {const c = rgb(value); return c && light(c) < .72 && Math.max(...c) - Math.min(...c) > 40 ? value : '';};
+    const backColour = value => {const c = rgb(value); return c && light(c) > .6 && Math.min(...c) < 236 ? value : '';};
+    function tidyStyle(element) {
+        const s = element.style, keep = {};
+        for (const name of KEEP) {const v = s.getPropertyValue(name); if (v) keep[name] = v;}
+        if (/^(normal|400)$/.test(keep['font-weight'] || '')) delete keep['font-weight'];
+        if (keep['font-style'] === 'normal') delete keep['font-style'];
+        if (/^none/.test(keep['text-decoration'] || '')) delete keep['text-decoration'];
+        if (/^none/.test(keep['text-decoration-line'] || '')) delete keep['text-decoration-line'];
+        if (!/^(sub|super)$/.test(keep['vertical-align'] || '')) delete keep['vertical-align'];
+        const colour = textColour(s.color), back = backColour(s.backgroundColor);
+        element.removeAttribute('style');
+        for (const name in keep) s.setProperty(name, keep[name]);
+        if (colour) s.color = colour;
+        if (back) s.backgroundColor = back;
+        if (!s.length) element.removeAttribute('style');
+    }
+    function cellHtml(source) {
+        const box = document.createElement('div'); box.innerHTML = source.innerHTML;
+        for (const node of [...box.querySelectorAll('*')]) {
+            if (node.matches('img') || node.closest('[data-note-math],[data-inline-image]')) continue;
+            const tag = node.localName;
+            for (const name of ['class', 'width', 'height', 'align', 'valign', 'size', 'face', 'dir', 'lang', 'id']) if (!(name === 'class' && /note-/.test(node.className))) node.removeAttribute(name);
+            if (node.hasAttribute('color') && !textColour(node.getAttribute('color'))) node.removeAttribute('color');
+            tidyStyle(node);
+            if (/^h[1-6]$/.test(tag)) {const bold = document.createElement('b'); bold.append(...node.childNodes); const line = document.createElement('div'); line.append(bold); node.replaceWith(line);}
+            else if (tag === 'p') {const line = document.createElement('div'); line.append(...node.childNodes); if (node.getAttribute('style')) line.setAttribute('style', node.getAttribute('style')); node.replaceWith(line);}
+            else if (/^(span|font)$/.test(tag) && !node.attributes.length) node.replaceWith(...node.childNodes);
+        }
+        while (box.children.length === 1 && box.childNodes.length === 1 && box.firstChild.localName === 'div' && !box.firstChild.attributes.length) box.replaceChildren(...box.firstChild.childNodes);
+        while (box.lastChild && (box.lastChild.nodeName === 'BR' || box.lastChild.nodeType === 3 && !box.lastChild.data.replace(/[\s\u00a0]/g, ''))) box.lastChild.remove();
+        while (box.firstChild?.nodeType === 3 && !box.firstChild.data.trim()) box.firstChild.remove();
+        return box.innerHTML.trim();
+    }
+    // One pasted <table> → the site's table block; null = leave it as it is (page layout, nested, far too big).
+    function block(table) {
+        if (table.closest('[data-note-table]') || table.querySelector('table')) return null;
+        const grid = tableGrid(table);
+        if (!grid.rows || !grid.cols || grid.rows > MAX_ROWS || grid.cols > MAX_COLS) return null;
+        const bold = cell => {const text = cell.textContent.trim(); return !text || /^(bold|[6-9]00)$/.test(cell.style.fontWeight) || [...cell.querySelectorAll('b,strong,[style*="bold"],[style*="700"]')].some(b => b.textContent.trim() === text);};
+        const firstRow = [...table.rows[0].cells];
+        const header = firstRow.length > 0 && (firstRow.every(c => c.tagName === 'TH') || table.rows[0].parentElement.tagName === 'THEAD'
+            || grid.rows > 1 && firstRow.some(c => c.textContent.trim()) && firstRow.every(bold) && ![...table.rows].slice(1).every(row => [...row.cells].every(bold)));
+        const wrapper = document.createElement('div'); wrapper.className = 'note-table-block'; wrapper.dataset.noteTable = '1'; wrapper.contentEditable = 'false';
+        const scroll = document.createElement('div'); scroll.className = 'note-table-scroll';
+        const made = document.createElement('table'), body = document.createElement('tbody'); made.append(body); scroll.append(made); wrapper.append(scroll);
+        [...table.rows].forEach((row, r) => {
+            const line = document.createElement('tr'); body.append(line);
+            for (const cell of row.cells) {
+                const p = grid.pos.get(cell), next = createEditableCell(header && r === 0 || cell.tagName === 'TH' && r > 0 ? 'th' : 'td', cellHtml(cell), true);
+                setTableCellSpan(next, p.rows, p.cols);
+                const align = cell.style.textAlign || cell.getAttribute('align') || '', back = backColour(cell.style.backgroundColor || cell.getAttribute('bgcolor')), colour = textColour(cell.style.color);
+                if (/^center$/i.test(align)) next.style.textAlign = 'center';
+                if (back && !(header && r === 0)) next.style.backgroundColor = back;
+                if (colour) next.style.color = colour;
+                if (/^(bold|[6-9]00)$/.test(cell.style.fontWeight) && next.tagName === 'TD' && next.textContent.trim()) next.innerHTML = '<b>' + next.innerHTML + '</b>';
+                line.append(next);
+            }
+        });
+        compactTable(made);
+        return wrapper;
+    }
+    /* html (already cleaned) → {html, blocks}: each table is replaced by a marker line that `finish` swaps for the
+       real block after the paste, because the browser's own paste would add styles inside the cells. */
+    const MARK = n => '\u2060nd-table-' + n + '\u2060';
+    function prepare(html) {
+        if (!/<table/i.test(html || '')) return null;
+        const box = document.createElement('template'); box.innerHTML = html;
+        const blocks = [];
+        for (const table of [...box.content.querySelectorAll('table')]) {
+            if (table.closest('[data-note-table]')) continue;
+            // A single copied Excel cell is just its text.
+            if (table.rows.length === 1 && table.rows[0].cells.length === 1 && !table.querySelector('table')) {
+                const text = document.createElement('span'); text.innerHTML = cellHtml(table.rows[0].cells[0]); table.replaceWith(...text.childNodes); blocks.touched = true; continue;
+            }
+            const made = block(table); if (!made) continue;
+            const line = document.createElement('div'); line.textContent = MARK(blocks.length); blocks.push(made); table.replaceWith(line);
+        }
+        if (!blocks.length && !blocks.touched) return null;
+        const only = blocks.length === 1 && box.content.textContent.trim() === MARK(0) && !box.content.querySelector('img');
+        return {html: box.innerHTML, blocks, only};
+    }
+    function finish(editor, blocks) {
+        blocks.forEach((made, n) => {
+            const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT); let node;
+            while ((node = walker.nextNode()) && !node.data.includes(MARK(n))) { /* next */ }
+            if (!node) {editor.append(made); return;}
+            node.data = node.data.replace(MARK(n), '');
+            // The marker line itself, up to the first place that holds something else.
+            let host = node;
+            while (host.parentElement && host.parentElement !== editor && !host.parentElement.matches('td,th,li') && !host.parentElement.textContent.trim() && !host.parentElement.querySelector('img,[data-note-table],[data-note-math]')) host = host.parentElement;
+            if (!host.textContent.trim()) host.replaceWith(made); else host.after(made);
+            const after = made.nextSibling;
+            if (!after || after.nodeType === 1 && after.matches('[data-note-table]')) {const space = document.createElement('div'); space.innerHTML = '<br>'; made.after(space);}
+        });
+        const last = blocks.at(-1)?.nextSibling; if (!last) return;
+        const caret = document.createRange(); caret.selectNodeContents(last); caret.collapse(true);
+        const selection = getSelection(); selection.removeAllRanges(); selection.addRange(caret);
+    }
+    /* Tables pasted before this version have no tools: click into one and a small button offers to make it a real one. */
+    let offer = null;
+    const hideOffer = () => {offer?.remove(); offer = null;};
+    function onClick(event) {
+        hideOffer();
+        const table = event.target.closest?.('#modal-text table'); if (!table || table.closest('[data-note-table]')) return;
+        const made = block(table); if (!made) return;
+        offer = document.createElement('button'); offer.type = 'button'; offer.id = 'note-table-offer'; offer.textContent = '變成可編輯的表格';
+        offer.title = '加上框線和表格工具，文字都會保留';
+        offer.addEventListener('mousedown', e => e.preventDefault());
+        offer.addEventListener('click', () => {
+            const now = table.isConnected && block(table); hideOffer(); if (!now) return;
+            noteEditorHistory.step(); table.replaceWith(now); prepareNoteTablesInEditor(); noteEditorHistory.step();
+            now.querySelector('th,td')?.focus();
+        });
+        document.getElementById('noteModal').append(offer);
+        const box = table.getBoundingClientRect(), area = document.getElementById('modal-text').getBoundingClientRect();
+        offer.style.left = Math.max(area.left + 8, Math.min(box.right, area.right - 20) - offer.offsetWidth) + 'px';
+        offer.style.top = Math.max(area.top + 4, box.top - offer.offsetHeight - 6) + 'px';
+    }
+    function start() {
+        const editor = document.getElementById('modal-text');
+        editor.addEventListener('click', onClick);
+        editor.addEventListener('scroll', hideOffer, {passive: true}); editor.addEventListener('input', hideOffer);
+        document.addEventListener('pointerdown', event => {if (offer && event.target !== offer) hideOffer();}, true);
+    }
+    return {prepare, finish, block, start};
+})();
 /* Source: 40-cache.js */
     function createNoteReadCache(space) {
         let db = null, opening = null, writable = true;
@@ -6198,6 +6540,7 @@ const noteMerge = (() => {
     'use strict';
     const INSIDE = new Set(['DIV', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'BLOCKQUOTE']);
     const LIMIT = 4000000;
+    const TABLE_PART = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT']);   // the same table, however much was added to it
     const same = (a, b) => a.length === b.length && a.every((x, i) => x.key === b[i].key);
     const holder = document.createElement('template');
     function blocks(parent) {
@@ -6236,7 +6579,7 @@ const noteMerge = (() => {
         const least = Math.min(a.length, b.length); let head = 0, tail = 0;
         while (head < least && a[head] === b[head]) head++;
         while (tail < least - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-        return Math.max((head + tail) / most, INSIDE.has(x.node.nodeName) && x.node.children.length > 1 ? .35 : 0) * .9;
+        return Math.max((head + tail) / most, INSIDE.has(x.node.nodeName) && (x.node.children.length > 1 || TABLE_PART.has(x.node.nodeName) || x.node.nodeName === 'DIV' && x.node.querySelector('table') && y.node.querySelector('table')) ? .35 : 0) * .9;
     }
     /* What one side did to these lines: `line[i]` = its version of base line i (null = removed),
        `added[i]` = its new lines before base line i. */
@@ -6256,6 +6599,17 @@ const noteMerge = (() => {
         return {line, added};
     }
     const shell = node => {const copy = node.cloneNode(false); holder.innerHTML = ''; holder.content.append(copy); return holder.innerHTML;};
+    /* A joined table must still be a full grid (one side may have merged cells the other one typed in), and it has one
+       set of column widths, for as many columns as there are. */
+    const even = table => {const g = tableGrid(table); return g.at.every(line => line.length === g.cols && Array.from(line).every(Boolean));};
+    function tableFits(table, mine, theirs) {
+        const widths = node => [...node.children].filter(x => x.matches('colgroup.note-cols')), own = widths(mine)[0]?.outerHTML;
+        const all = widths(table), keep = all.find(x => x.outerHTML === own) || all[0];
+        for (const x of all) if (x !== keep) x.remove();
+        if (even(mine) && even(theirs) && !even(table)) return false;
+        if (keep && keep.children.length !== tableGrid(table).cols) keep.remove();
+        return true;
+    }
     /* One line, changed or removed on either side. A line one side removed and the other changed stays. */
     function oneLine(base, mine, theirs, state) {
         const kept = mine?.key === base.key, untouched = theirs?.key === base.key;
@@ -6266,6 +6620,7 @@ const noteMerge = (() => {
         if (b.nodeType === 1 && INSIDE.has(b.tagName) && shell(b) === shell(a) && shell(b) === shell(c)) {
             const box = b.cloneNode(false);
             for (const part of join(blocks(b), blocks(a), blocks(c), state)) box.append(part.node.cloneNode(true));
+            if (b.tagName === 'TABLE' && !tableFits(box, a, c)) {state.clash++; return [mine];}
             holder.innerHTML = ''; holder.content.append(box.cloneNode(true));
             return [{node: box, key: holder.innerHTML}];
         }
@@ -7710,7 +8065,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             const noteModal=$('noteModal');
             noteModal.addEventListener('input',changed,true);noteModal.addEventListener('change',changed,true);
             // Selection, drag markers and preview decorations are not saved content.
-            const transientClasses=new Set('image-selected inline-image-dragging controls-open note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-editor-image-loading note-editor-image-error'.split(' '));
+            const transientClasses=new Set('image-selected inline-image-dragging controls-open controls-below note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-editor-image-loading note-editor-image-error'.split(' '));
             const contentClasses=value=>(value||'').split(/\s+/).filter(name=>name&&!transientClasses.has(name)).sort().join(' ');
             const transientNode=node=>node.nodeType===Node.TEXT_NODE?!node.data.replace(/\u200B/g,''):node.nodeType===Node.ELEMENT_NODE&&node.matches('.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]');
             new MutationObserver(records=>{
@@ -8046,6 +8401,7 @@ const noteBrowse=(()=>{
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
     function scrollToStart(){
+        noteAppearance.showTopBar();
         cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(()=>{
             scrollFrame=0;
             const list=el('note-list'),inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;
@@ -10633,7 +10989,12 @@ const noteFloatingKeyboard=(()=>{
         mountCommands();applySize();scheduleClamp();
     }
     function setMode(next){if(!modes.includes(next))return;mode=next;render();if(mode==='zhuyin'&&!dictionary)void loadDictionary().then(()=>{if(mode==='zhuyin')renderPhonetic();}).catch(()=>{message('字庫未能載入，請再點注音重試。');});}
-    function viewportBounds(){const v=window.visualViewport;return {x:v?.offsetLeft||0,y:v?.offsetTop||0,w:v?.width||innerWidth,h:v?.height||innerHeight};}
+    function viewportBounds(){
+        const v=window.visualViewport,area={x:v?.offsetLeft||0,y:v?.offsetTop||0,w:v?.width||innerWidth,h:v?.height||innerHeight};
+        // Phone: the toolbar at the bottom (with the button that closes this keyboard) must stay free.
+        if(noteEditorLayout.isPhone()&&modal?.classList.contains('active')){const top=modal.querySelector('.editor-toolbar').getBoundingClientRect().top;if(top>area.y+150)area.h=Math.min(area.h,top-area.y);}
+        return area;
+    }
     function applySize(width=panelWidth){
         panelWidth=Math.max(minWidth,Math.min(Number.isFinite(width)?width:defaultWidth,maxWidth));
         const visibleWidth=Math.max(160,Math.min(panelWidth,viewportBounds().w-16));
@@ -10742,7 +11103,7 @@ const noteFloatingKeyboard=(()=>{
         phoneticRows.forEach((values,i)=>{const row=document.createElement('div');row.className='nk-key-row nk-letter-row';values.forEach((c,j)=>{const key=button(c,{nkPhonetic:c},'注音 '+c);const hint=document.createElement('small');hint.textContent=phoneticHints[i][j];key.append(hint);row.append(key);});$('nk-phonetic-grid').append(row);});
         const tone=button('一聲',{nkPhonetic:'ˉ'},'注音一聲（ˉ）');tone.className='nk-command';$('nk-phonetic-grid').lastChild.prepend(tone);
         const spaceRow=document.createElement('div');spaceRow.className='nk-key-row nk-space-row';$('nk-phonetic-grid').append(spaceRow);
-        trigger=button('⌨ 鍵盤',{},'開啟／關閉浮動鍵盤（也可按右鍵）');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
+        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按右鍵'},'開啟／關閉浮動鍵盤（也可按右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
         trigger.addEventListener('pointerdown',event=>{if(event.button===0){captureTarget();event.preventDefault();}});trigger.addEventListener('click',()=>{if(shown&&!panel.hidden)hide();else show();});
         const toggleContext=event=>{if(event.shiftKey||!available()||panel.contains(event.target)&&event.target.closest('input,textarea,select'))return;event.preventDefault();if(shown&&!panel.hidden){captureTarget();hide();restoreTarget();}else show(event);};
         modal.addEventListener('contextmenu',toggleContext);panel.addEventListener('contextmenu',toggleContext);
@@ -11036,6 +11397,26 @@ const noteAppearance = (() => {
             });
         }, {passive: true});
     }
+    /* Phone: the search box and toolbar at the top slide away while the finger scrolls down and come back on the
+       way up. Only for finger scrolling: jumps to a note measure the free space and must not see it change. */
+    function setupTopBar() {
+        let lastY = window.scrollY, turn = window.scrollY, touchedAt = 0;
+        const show = () => document.body.classList.remove('note-top-tucked');
+        const touch = () => {touchedAt = performance.now();};
+        for (const type of ['touchstart', 'touchmove', 'touchend']) window.addEventListener(type, touch, {passive: true, capture: true});
+        window.addEventListener('scroll', () => {
+            const y = window.scrollY, down = y > lastY;
+            if (innerWidth > 650 || y < 90) {show(); lastY = turn = y; return;}
+            if (performance.now() - touchedAt > 1600) {lastY = turn = y; return;}
+            touchedAt = Math.max(touchedAt, performance.now() - 1200);   // the glide after the finger is lifted
+            if (down ? turn > lastY : turn < lastY) turn = lastY;        // changed direction here
+            if (down && y - turn > 28) document.body.classList.add('note-top-tucked');
+            else if (!down && turn - y > 18) show();
+            lastY = y;
+        }, {passive: true});
+        document.getElementById('search-input')?.addEventListener('focus', show);
+    }
+    const showTopBar = () => document.body.classList.remove('note-top-tucked');
     function initialize() {
         apply();
         media?.addEventListener?.('change', () => apply());
@@ -11043,8 +11424,9 @@ const noteAppearance = (() => {
         applyReading();
         setupReading();
         setupDock();
+        setupTopBar();
     }
-    return {initialize, apply};
+    return {initialize, apply, showTopBar};
 })();
 /* Source: 99-ai-assistant.js */
 /* 問 AI (Gemini) and AI 便條紙.
@@ -11854,7 +12236,7 @@ const noteEditorHistory = (() => {
     'use strict';
     const LIMIT = 120, IDLE_MS = 800;
     const TRANSIENT_NODES = '.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]';
-    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-editor-image-loading', 'note-editor-image-error'];
+    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'controls-below', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-editor-image-loading', 'note-editor-image-error'];
     const byNote = new Map();       // note id → {states, index}
     let editor = null, history = null, noteKey = null, dirty = false, timer = 0, observer = null, restoring = false;
 
@@ -12026,6 +12408,227 @@ const noteEditorHistory = (() => {
     return {start, undo, redo, checkpoint, step, state: () => history && {steps: history.states.length, index: history.index, dirty}};
 })();
 noteEditorHistory.start();
+/* Source: 99-editor-layout.js */
+/* The editor window (v47).
+ *  - Computer: as wide as the reading card, text wraps at the same places as when reading; one toolbar row that
+ *    stays put while the text scrolls; the window starts at the same height every time, so the buttons never move.
+ *  - Phone (up to 650 px): the whole screen above the on-screen keyboard; the toolbar sits right on top of the
+ *    keyboard with the 8 buttons used most, ⋯ opens the others.
+ *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
+ *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
+ * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
+const noteEditorLayout = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const phone = window.matchMedia('(max-width: 650px)');
+    const LABEL = {textColor: '文字色', bgColor: '螢光筆'}, MEMORY = {textColor: 'text-color-memory', bgColor: 'bg-color-memory'};
+    let modal, editor, palette, openFor = '', fitFrame = 0;
+    const isOpen = () => modal.classList.contains('active');
+
+    /* ---------- width: same line breaks as the reading page ---------- */
+    function matchReading() {
+        checkTall();
+        if (phone.matches) return;
+        // (the width differs a little between notes: number 9. is narrower than 10.)
+        const own = editingNoteId != null && findRenderedNoteElement(editingNoteId)?.querySelector('.note-text');
+        const text = own?.offsetWidth ? own : [...document.querySelectorAll('#note-list .note-text')].find(el => el.offsetWidth);
+        if (text) modal.style.setProperty('--note-text-width', Math.round(text.getBoundingClientRect().width * 10) / 10 + 'px');
+        modal.style.setProperty('--editor-scrollbar', Math.max(0, editor.offsetWidth - editor.clientWidth - 3) + 'px');
+    }
+
+    /* A long note: the window keeps its full height by itself. (While it is sized by its text, the browser measures the
+       whole text again after every key, about 6 ms for a long note.) Looks the same, only the sizing differs. */
+    let tallTimer = 0;
+    function checkTall() {
+        const tall = !phone.matches && editor.scrollHeight > editor.clientHeight + 1;
+        if (tall !== modal.classList.contains('tall-note')) modal.classList.toggle('tall-note', tall);
+    }
+    const checkTallSoon = () => {clearTimeout(tallTimer); tallTimer = setTimeout(() => {if (isOpen()) checkTall();}, 250);};
+
+    /* ---------- phone: fit the part of the screen that the keyboard leaves free ---------- */
+    function caretRect() {
+        const selection = getSelection(); if (!selection?.rangeCount || !editor.contains(selection.focusNode)) return null;
+        const range = document.createRange(); range.setStart(selection.focusNode, selection.focusOffset);
+        const rect = range.getClientRects()[0] || (selection.focusNode.nodeType === 1 ? selection.focusNode.childNodes[selection.focusOffset] || selection.focusNode : selection.focusNode.parentElement)?.getBoundingClientRect?.();
+        return rect && (rect.height || rect.top) ? rect : null;
+    }
+    function keepCaretVisible() {
+        if (document.activeElement !== editor && !editor.contains(document.activeElement)) return;
+        const rect = caretRect(); if (!rect) return;
+        const box = editor.getBoundingClientRect(), below = rect.bottom + 10 - box.bottom, above = box.top + 6 - rect.top;
+        if (below > 0) editor.scrollTop += below; else if (above > 0) editor.scrollTop -= above;
+    }
+    function fit() {
+        const view = window.visualViewport;
+        if (!phone.matches || !isOpen() || !view || view.scale > 1.02) return;
+        const height = Math.round(view.height), top = Math.round(view.offsetTop), before = modal.style.getPropertyValue('--editor-height');
+        modal.style.setProperty('--editor-height', height + 'px');
+        modal.style.setProperty('--editor-top', top + 'px');
+        modal.classList.toggle('keyboard-up', innerHeight - height > 120 || screen.height - height > 330);
+        if (before !== height + 'px') {placePalette(); requestAnimationFrame(keepCaretVisible);}
+    }
+    const fitSoon = () => {cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fit);};
+    function setMore(open) {
+        modal.classList.toggle('more-tools', open); $('editor-more-tools').setAttribute('aria-expanded', String(open));
+        try {localStorage.setItem('nd-editor-more', open ? '1' : '0');} catch (_) {}
+        requestAnimationFrame(keepCaretVisible); placePalette();
+    }
+
+    /* ---------- palette ---------- */
+    function anchor() {return modal.querySelector('[data-palette-open="' + openFor + '"]')?.closest('.color-control');}
+    function placePalette() {
+        if (!openFor) return;
+        const box = anchor()?.getBoundingClientRect(); if (!box) return;
+        const view = window.visualViewport, top = view?.offsetTop || 0, bottom = top + (view?.height || innerHeight), width = palette.offsetWidth, height = palette.offsetHeight;
+        palette.style.left = Math.max(8, Math.min(box.left, innerWidth - width - 8)) + 'px';
+        palette.style.top = Math.max(top + 6, phone.matches || box.bottom + 6 + height > bottom - 6 ? box.top - height - 8 : box.bottom + 6) + 'px';
+    }
+    function drawPalette() {
+        const now = $(openFor).value.toLowerCase(), fixed = palette.querySelector('.editor-palette-fixed');
+        palette.querySelector('strong').textContent = LABEL[openFor];
+        fixed.replaceChildren(...editorFixedColorRows(openFor).map(colours => {
+            const row = document.createElement('div');
+            row.append(...colours.map(colour => {
+                const swatch = document.createElement('button'), name = editorFixedColorName(openFor, colour) || colour;
+                swatch.type = 'button'; swatch.className = 'editor-palette-swatch' + (colour === now ? ' active' : ''); swatch.dataset.colour = colour;
+                swatch.style.backgroundColor = colour; swatch.title = name; swatch.setAttribute('aria-label', LABEL[openFor] + ' ' + name);
+                return swatch;
+            }));
+            return row;
+        }));
+        for (const id in MEMORY) $(MEMORY[id]).hidden = id !== openFor;
+    }
+    function showPalette(pickerId) {
+        rememberEditorSelection();
+        openFor = pickerId; drawPalette(); palette.hidden = false; placePalette();
+        if (phone.matches) {
+            // The selected words stay in sight above the palette.
+            modal.style.setProperty('--editor-room', palette.offsetHeight + 'px');
+            const selection = getSelection(), rect = selection?.rangeCount && editor.contains(selection.anchorNode) ? selection.getRangeAt(0).getBoundingClientRect() : null;
+            if (rect?.height) {const over = Math.min(rect.bottom + 12 - palette.getBoundingClientRect().top, rect.top - editor.getBoundingClientRect().top - 6); if (over > 0) editor.scrollTop += over;}
+        }
+        for (const button of modal.querySelectorAll('[data-palette-open]')) button.setAttribute('aria-expanded', String(button.dataset.paletteOpen === pickerId));
+    }
+    function hidePalette() {
+        if (!openFor) return;
+        openFor = ''; palette.hidden = true; endEditorColorMemoryManagement(); modal.style.removeProperty('--editor-room');
+        for (const button of modal.querySelectorAll('[data-palette-open]')) button.setAttribute('aria-expanded', 'false');
+    }
+    function setupPalette() {
+        palette.addEventListener('mousedown', event => event.preventDefault());   // the selected text stays selected
+        palette.addEventListener('click', event => {
+            const swatch = event.target.closest('.editor-palette-swatch');
+            if (swatch) applyRememberedEditorColor(openFor, swatch.dataset.colour);
+            if (event.target.closest('#editor-palette-custom')) {const input = $(openFor); try {input.showPicker();} catch (_) {input.click();} return;}
+            if (openFor) {drawPalette(); placePalette();}
+        });
+        for (const id in LABEL) $(id).addEventListener('change', () => {
+            // A colour picked in the system's colour window is used right away when it was opened from here.
+            if (openFor !== id) return;
+            toggleFormatColor(id === 'textColor' ? 'foreColor' : 'backColor', id, {forceApply: true}); drawPalette();
+        });
+        modal.addEventListener('mousedown', event => {if (event.target.closest('[data-palette-open]')) event.preventDefault();});
+        modal.addEventListener('click', event => {
+            const open = event.target.closest('[data-palette-open]')?.dataset.paletteOpen, tap = phone.matches && event.target.closest('[data-palette-tap]')?.dataset.paletteTap;
+            if (open) {if (openFor === open) hidePalette(); else showPalette(open);} else if (tap) showPalette(tap);
+        });
+        window.addEventListener('pointerdown', event => {
+            if (openFor && !palette.contains(event.target) && !event.target.closest?.('.color-control')) hidePalette();
+        }, true);
+        window.addEventListener('keydown', event => {
+            if (!openFor) return;
+            if (event.key === 'Escape' && !Object.values(editorColorMemoryManagement).some(Boolean)) {event.preventDefault(); event.stopImmediatePropagation(); hidePalette();}
+            else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) hidePalette();
+        }, true);
+        window.addEventListener('resize', () => {if (openFor) placePalette();}, {passive: true});
+    }
+
+    function start() {
+        modal = $('noteModal'); editor = $('modal-text'); palette = $('editor-palette');
+        if (!modal || !editor || !palette) return;
+        bindNoteToolbarTooltip(modal.querySelector('.editor-toolbar'));
+        setupPalette();
+        editor.addEventListener('input', checkTallSoon); editor.addEventListener('load', checkTallSoon, true);
+        $('note-hints-toggle')?.addEventListener('click', checkTallSoon);
+        $('editor-more-tools').addEventListener('mousedown', event => event.preventDefault());
+        $('editor-more-tools').addEventListener('click', () => setMore(!modal.classList.contains('more-tools')));
+        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        window.visualViewport?.addEventListener('resize', fitSoon); window.visualViewport?.addEventListener('scroll', fitSoon);
+        window.addEventListener('resize', () => {if (isOpen()) {matchReading(); fitSoon();}}, {passive: true});
+        // Only when the window opens or closes: this code changes other classes of the same element itself.
+        let wasOpen = isOpen();
+        new MutationObserver(() => {
+            const open = isOpen(); if (open === wasOpen) return;
+            wasOpen = open; if (open) {matchReading(); fit();} else hidePalette();
+        }).observe(modal, {attributes: true, attributeFilter: ['class']});
+    }
+    return {start, matchReading, fit, hidePalette, isPhone: () => phone.matches};
+})();
+
+const noteOpenAt = (() => {
+    'use strict';
+    // Parts that are only on one of the two sides (buttons, stars, search excerpts).
+    const SKIP = '.note-table-controls,.inline-image-controls,.inline-drop-marker,.note-search-excerpt,.ai-sticky-star,button,[data-selection-bookmark]';
+    const bare = text => text.replace(/[\s\u200B\uFEFF]/g, '');
+    function textNodes(root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {acceptNode: node => node.parentElement?.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT}), list = [];
+        for (let node; (node = walker.nextNode());) list.push(node);
+        return list;
+    }
+    /* Where in the note's text is this point? → {before, after, y} (text without spaces) or {title: true}. */
+    function find(item, x, y, target) {
+        if (target?.closest?.('.note-title-display')) return {title: true, y};
+        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
+        if (!text || !at || !text.contains(at.startContainer)) return null;
+        let before = '', after = '';
+        for (const node of textNodes(text)) {
+            if (node === at.startContainer) {before += bare(node.data.slice(0, at.startOffset)); after += bare(node.data.slice(at.startOffset));}
+            else if (at.comparePoint(node, 0) < 0) before += bare(node.data); else if (after.length < 60) after += bare(node.data);
+        }
+        const lineEnd = at.startContainer.nodeType === 3 && !bare(at.startContainer.data.slice(at.startOffset));
+        return {before: before.length, near: before.slice(-12), after: after.slice(0, 24), lineEnd, y};
+    }
+    function place(spot) {
+        const editor = document.getElementById('modal-text');
+        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
+        const nodes = textNodes(editor), full = nodes.map(node => bare(node.data)).join('');
+        // Normally the same number of characters stands before it; otherwise the nearest place with the same words.
+        let index = Math.min(spot.before, full.length);
+        const fits = i => full.startsWith(spot.after, i) && full.slice(0, i).endsWith(spot.near);
+        if (!fits(index)) {
+            const words = spot.near + spot.after; let best = -1;
+            for (let i = full.indexOf(words); words && i >= 0; i = full.indexOf(words, i + 1)) {const here = i + spot.near.length; if (best < 0 || Math.abs(here - spot.before) < Math.abs(best - spot.before)) best = here;}
+            if (best >= 0) index = best;
+        }
+        let left = index, found = null, last = null;
+        for (const node of nodes) {
+            const size = bare(node.data).length; if (!size) continue;
+            last = node;
+            if (left < size || left === size && spot.lineEnd) {
+                let offset = 0; while (left > 0) if (bare(node.data[offset++])) left--;
+                found = [node, offset]; break;
+            }
+            left -= size;
+        }
+        if (!found && last) found = [last, last.data.length];
+        if (!found) return;
+        const range = document.createRange(); range.setStart(...found); range.collapse(true);
+        const cell = found[0].parentElement.closest('[data-note-table] :is(th, td)'); if (cell) cell.focus({preventScroll: true});
+        const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        // The line appears at the height where it was clicked. Pictures above may still take their size: correct twice.
+        const settle = () => {
+            if (stopped || !range.startContainer.isConnected) return;
+            const line = range.getClientRects()[0] || range.startContainer.parentElement.getBoundingClientRect(), box = editor.getBoundingClientRect();
+            const wanted = Math.max(box.top + 24, Math.min(spot.y - line.height / 2, box.bottom - line.height - 40));
+            editor.scrollTop += line.top - wanted;
+        };
+        let stopped = false; const stop = () => {stopped = true;};
+        for (const type of ['wheel', 'keydown', 'pointerdown', 'touchstart']) editor.addEventListener(type, stop, {once: true, passive: true});
+        settle(); setTimeout(settle, 120); setTimeout(settle, 450); setTimeout(stop, 500);
+    }
+    return {find, place};
+})();
+noteEditorLayout.start();
 /* Source: 99-manual.js */
 /* 使用說明書: the version in the header, plus features & shortcuts, Q&A and the update
  * history from assets/manual.json (loaded only when opened, so start-up is unaffected).

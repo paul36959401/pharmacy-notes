@@ -955,7 +955,7 @@
             const noteModal=$('noteModal');
             noteModal.addEventListener('input',changed,true);noteModal.addEventListener('change',changed,true);
             // Selection, drag markers and preview decorations are not saved content.
-            const transientClasses=new Set('image-selected inline-image-dragging controls-open note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-editor-image-loading note-editor-image-error'.split(' '));
+            const transientClasses=new Set('image-selected inline-image-dragging controls-open controls-below note-table-dragging cell-selection-mode table-cell-selected table-cell-anchor table-active-cell note-editor-image-loading note-editor-image-error'.split(' '));
             const contentClasses=value=>(value||'').split(/\s+/).filter(name=>name&&!transientClasses.has(name)).sort().join(' ');
             const transientNode=node=>node.nodeType===Node.TEXT_NODE?!node.data.replace(/\u200B/g,''):node.nodeType===Node.ELEMENT_NODE&&node.matches('.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]');
             new MutationObserver(records=>{

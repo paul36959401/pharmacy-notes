@@ -10,7 +10,7 @@ const noteEditorHistory = (() => {
     'use strict';
     const LIMIT = 120, IDLE_MS = 800;
     const TRANSIENT_NODES = '.inline-image-controls,.inline-drop-marker,.inline-annotation-overlay,.annotation-badge,.note-table-controls,.table-drop-marker,[data-selection-bookmark]';
-    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-editor-image-loading', 'note-editor-image-error'];
+    const TRANSIENT_CLASSES = ['image-selected', 'inline-image-dragging', 'controls-open', 'controls-below', 'note-table-dragging', 'cell-selection-mode', 'table-cell-selected', 'table-cell-anchor', 'table-active-cell', 'note-editor-image-loading', 'note-editor-image-error'];
     const byNote = new Map();       // note id → {states, index}
     let editor = null, history = null, noteKey = null, dirty = false, timer = 0, observer = null, restoring = false;
 

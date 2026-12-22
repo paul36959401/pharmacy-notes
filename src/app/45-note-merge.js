@@ -9,6 +9,7 @@ const noteMerge = (() => {
     'use strict';
     const INSIDE = new Set(['DIV', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'BLOCKQUOTE']);
     const LIMIT = 4000000;
+    const TABLE_PART = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT']);   // the same table, however much was added to it
     const same = (a, b) => a.length === b.length && a.every((x, i) => x.key === b[i].key);
     const holder = document.createElement('template');
     function blocks(parent) {
@@ -47,7 +48,7 @@ const noteMerge = (() => {
         const least = Math.min(a.length, b.length); let head = 0, tail = 0;
         while (head < least && a[head] === b[head]) head++;
         while (tail < least - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-        return Math.max((head + tail) / most, INSIDE.has(x.node.nodeName) && x.node.children.length > 1 ? .35 : 0) * .9;
+        return Math.max((head + tail) / most, INSIDE.has(x.node.nodeName) && (x.node.children.length > 1 || TABLE_PART.has(x.node.nodeName) || x.node.nodeName === 'DIV' && x.node.querySelector('table') && y.node.querySelector('table')) ? .35 : 0) * .9;
     }
     /* What one side did to these lines: `line[i]` = its version of base line i (null = removed),
        `added[i]` = its new lines before base line i. */
@@ -67,6 +68,17 @@ const noteMerge = (() => {
         return {line, added};
     }
     const shell = node => {const copy = node.cloneNode(false); holder.innerHTML = ''; holder.content.append(copy); return holder.innerHTML;};
+    /* A joined table must still be a full grid (one side may have merged cells the other one typed in), and it has one
+       set of column widths, for as many columns as there are. */
+    const even = table => {const g = tableGrid(table); return g.at.every(line => line.length === g.cols && Array.from(line).every(Boolean));};
+    function tableFits(table, mine, theirs) {
+        const widths = node => [...node.children].filter(x => x.matches('colgroup.note-cols')), own = widths(mine)[0]?.outerHTML;
+        const all = widths(table), keep = all.find(x => x.outerHTML === own) || all[0];
+        for (const x of all) if (x !== keep) x.remove();
+        if (even(mine) && even(theirs) && !even(table)) return false;
+        if (keep && keep.children.length !== tableGrid(table).cols) keep.remove();
+        return true;
+    }
     /* One line, changed or removed on either side. A line one side removed and the other changed stays. */
     function oneLine(base, mine, theirs, state) {
         const kept = mine?.key === base.key, untouched = theirs?.key === base.key;
@@ -77,6 +89,7 @@ const noteMerge = (() => {
         if (b.nodeType === 1 && INSIDE.has(b.tagName) && shell(b) === shell(a) && shell(b) === shell(c)) {
             const box = b.cloneNode(false);
             for (const part of join(blocks(b), blocks(a), blocks(c), state)) box.append(part.node.cloneNode(true));
+            if (b.tagName === 'TABLE' && !tableFits(box, a, c)) {state.clash++; return [mine];}
             holder.innerHTML = ''; holder.content.append(box.cloneNode(true));
             return [{node: box, key: holder.innerHTML}];
         }

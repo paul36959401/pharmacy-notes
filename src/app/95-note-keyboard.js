@@ -258,7 +258,12 @@ const noteFloatingKeyboard=(()=>{
         mountCommands();applySize();scheduleClamp();
     }
     function setMode(next){if(!modes.includes(next))return;mode=next;render();if(mode==='zhuyin'&&!dictionary)void loadDictionary().then(()=>{if(mode==='zhuyin')renderPhonetic();}).catch(()=>{message('字庫未能載入，請再點注音重試。');});}
-    function viewportBounds(){const v=window.visualViewport;return {x:v?.offsetLeft||0,y:v?.offsetTop||0,w:v?.width||innerWidth,h:v?.height||innerHeight};}
+    function viewportBounds(){
+        const v=window.visualViewport,area={x:v?.offsetLeft||0,y:v?.offsetTop||0,w:v?.width||innerWidth,h:v?.height||innerHeight};
+        // Phone: the toolbar at the bottom (with the button that closes this keyboard) must stay free.
+        if(noteEditorLayout.isPhone()&&modal?.classList.contains('active')){const top=modal.querySelector('.editor-toolbar').getBoundingClientRect().top;if(top>area.y+150)area.h=Math.min(area.h,top-area.y);}
+        return area;
+    }
     function applySize(width=panelWidth){
         panelWidth=Math.max(minWidth,Math.min(Number.isFinite(width)?width:defaultWidth,maxWidth));
         const visibleWidth=Math.max(160,Math.min(panelWidth,viewportBounds().w-16));
@@ -367,7 +372,7 @@ const noteFloatingKeyboard=(()=>{
         phoneticRows.forEach((values,i)=>{const row=document.createElement('div');row.className='nk-key-row nk-letter-row';values.forEach((c,j)=>{const key=button(c,{nkPhonetic:c},'注音 '+c);const hint=document.createElement('small');hint.textContent=phoneticHints[i][j];key.append(hint);row.append(key);});$('nk-phonetic-grid').append(row);});
         const tone=button('一聲',{nkPhonetic:'ˉ'},'注音一聲（ˉ）');tone.className='nk-command';$('nk-phonetic-grid').lastChild.prepend(tone);
         const spaceRow=document.createElement('div');spaceRow.className='nk-key-row nk-space-row';$('nk-phonetic-grid').append(spaceRow);
-        trigger=button('⌨ 鍵盤',{},'開啟／關閉浮動鍵盤（也可按右鍵）');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
+        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按右鍵'},'開啟／關閉浮動鍵盤（也可按右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
         trigger.addEventListener('pointerdown',event=>{if(event.button===0){captureTarget();event.preventDefault();}});trigger.addEventListener('click',()=>{if(shown&&!panel.hidden)hide();else show();});
         const toggleContext=event=>{if(event.shiftKey||!available()||panel.contains(event.target)&&event.target.closest('input,textarea,select'))return;event.preventDefault();if(shown&&!panel.hidden){captureTarget();hide();restoreTarget();}else show(event);};
         modal.addEventListener('contextmenu',toggleContext);panel.addEventListener('contextmenu',toggleContext);

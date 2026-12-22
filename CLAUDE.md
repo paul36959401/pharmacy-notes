@@ -67,6 +67,20 @@
     never got its save in while others saved every few seconds.
   - After touching any of this run the v45 and v46 blocks of `test/e2e.mjs`.
 
+- Editor window (`src/app/99-editor-layout.js`, end of `css/theme.css`): computer = text column as wide as `.note-text` when
+  reading (`--note-text-width`, same font size, so lines wrap the same), one toolbar row, only `#modal-text` scrolls, window
+  starts at a fixed height. Up to 650 px = full screen sized by `visualViewport` (`--editor-top/-height`), toolbar at the
+  bottom above the keyboard: `data-phone="1…8"` = always visible, the rest behind ⋯. Buttons are icons with
+  `data-tool-label` / `data-tool-detail` (tooltip), no `title`. `#editor-palette` = colour palette for mouse and finger.
+- `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
+  editor at the clicked words, at the same height on the screen.
+- Phone reading (≤650 px): star / number / check / tags are one row on top of the card, text uses the full width. The top bar
+  tucks away (`note-top-tucked`) only for finger scrolling, so jumps to a note never see the free space change.
+- Tables (`src/app/31-note-tables.js`): always go through `tableGrid()` (cells can be merged; never use `cellIndex`). Widths =
+  `<colgroup class="note-cols">` in %. Pasted HTML tables become `.note-table-block` (`notePastedTables`); the owner did NOT want
+  Markdown signs (`**`, `|---|`) converted or dark backgrounds of copied text removed: leave those alone.
+  `45-note-merge.js` joins tables row by row and falls back to a clash when the grid would break.
+
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
    (version `vN`, date, short user-facing lines in 繁體中文 — the same "新增了…" text given to the owner).

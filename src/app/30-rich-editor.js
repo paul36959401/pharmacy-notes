@@ -1,5 +1,6 @@
 /* Source: 30-rich-editor.js */
-    async function openEditModal(id) {
+    // `spot` (from noteOpenAt.find) = the words that were double-clicked: the editor opens right there.
+    async function openEditModal(id, spot = null) {
         if (previewModeBlocksEditing()) return;
         const openRequest=++noteOpenRequest;
         let expanded;
@@ -37,9 +38,12 @@
         renderPreviewGrid(); document.getElementById('noteModal').classList.add('active');
         prepareInlineImagesInEditor();
         prepareNoteTablesInEditor();
-        document.getElementById('modal-text').focus();
-        rememberEditorSelection();
+        document.getElementById('modal-text').scrollTop = 0;
+        document.getElementById('modal-text').focus({preventScroll: true});
         prepareArrowNoteLists();
+        noteEditorLayout.matchReading(); noteEditorLayout.fit();
+        if (spot) noteOpenAt.place(spot);
+        rememberEditorSelection();
         notePersistence.begin();
     }
 
@@ -150,7 +154,7 @@
     function tableControlsHtml() {
         return `<div class="note-table-controls" contenteditable="false">
             <button type="button" class="table-drag-handle" draggable="true" title="抓住這裡拖曳整張表格"><i class="fas fa-grip-vertical"></i> <span>拖曳</span></button>
-            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍"><i class="fas fa-border-all"></i> <span>選格</span></button>
+            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍。選好後可以 Ctrl+C 複製、Delete 清空、合併"><i class="fas fa-border-all"></i> <span>選格</span></button>
 
             <button type="button" data-table-action="row-above" title="在目前儲存格上方新增一列"><i class="fas fa-arrow-up"></i><i class="fas fa-plus"></i> <span>列</span></button>
             <button type="button" data-table-action="row-below" title="在目前儲存格下方新增一列"><i class="fas fa-arrow-down"></i><i class="fas fa-plus"></i> <span>列</span></button>
@@ -160,8 +164,10 @@
             <button type="button" data-table-action="col-right" title="在目前儲存格右側新增一欄"><i class="fas fa-arrow-right"></i><i class="fas fa-plus"></i> <span>欄</span></button>
             <button type="button" data-table-action="delete-col" title="刪除目前儲存格所在欄"><i class="fas fa-minus"></i> <span>欄</span></button>
 
+            <button type="button" data-table-action="merge-cells" title="合併選取的格子（文字都會保留）"><i class="fas fa-merge"></i> <span>合併</span></button>
+            <button type="button" data-table-action="split-cell" title="把合併過的格子拆開"><i class="fas fa-split"></i> <span>拆開</span></button>
+
             <button type="button" data-table-action="toggle-header" title="切換第一列是否為標題列"><i class="fas fa-heading"></i> <span>標題列</span></button>
-            <span class="table-selection-help"><i class="fas fa-copy"></i> Ctrl+C／Delete／貼表格</span>
             <button type="button" class="table-delete-button" data-table-action="delete-table" title="刪除整張表格"><i class="fas fa-trash"></i></button>
         </div>`;
     }
@@ -248,7 +254,11 @@
         }
 
         targetRange.collapse(false);
-        targetRange.insertNode(tableBlock);
+        // On an empty line the table takes that line (no blank line left above it).
+        let line = targetRange.startContainer;
+        while (line && line !== editor && line.parentElement !== editor) line = line.parentElement;
+        const emptyLine = line && line !== editor && line.nodeType === 1 && /^(DIV|P)$/.test(line.tagName) && !line.textContent.replace(/[\s\u200B]/g, '') && !line.querySelector('img,[data-note-table],[data-note-math],hr,ul,ol');
+        if (emptyLine) line.replaceWith(tableBlock); else targetRange.insertNode(tableBlock);
 
         const spacer = document.createElement('div');
         spacer.innerHTML = '<br>';
@@ -270,6 +280,7 @@
 
         editor.querySelectorAll('[data-note-table="1"]').forEach(wrapper => {
             wrapper.classList.add('note-table-block');
+            if (!wrapper.classList.contains('controls-open')) wrapper.classList.remove('controls-below');
             wrapper.contentEditable = 'false';
 
             if (!wrapper.querySelector('.note-table-controls')) {
@@ -279,6 +290,9 @@
             // 舊版本曾加入表格小標題；新版進入編輯時會自動移除。
             wrapper.querySelectorAll('[data-table-caption="1"], .note-table-caption')
                 .forEach(caption => caption.remove());
+
+            const table = wrapper.querySelector('table');
+            if (table) noteTableWidths.check(table);
 
             wrapper.querySelectorAll('th, td').forEach(cell => {
                 cell.contentEditable = 'true';
@@ -309,15 +323,6 @@
         tableSelectionState.dragging = false;
     }
 
-    function tableCellCoordinates(cell) {
-        if (!cell) return null;
-        const row = cell.parentElement;
-        return {
-            row: row?.rowIndex ?? -1,
-            col: cell.cellIndex
-        };
-    }
-
     function setTableActiveCell(cell) {
         if (!cell) return;
         const wrapper = cell.closest('[data-note-table="1"]');
@@ -340,28 +345,24 @@
 
         clearTableCellSelection(false);
 
-        const table = wrapper.querySelector('table');
-        const anchor = tableCellCoordinates(anchorCell);
-        const focus = tableCellCoordinates(focusCell);
-        if (!table || !anchor || !focus) return;
-
-        const minRow = Math.min(anchor.row, focus.row);
-        const maxRow = Math.max(anchor.row, focus.row);
-        const minCol = Math.min(anchor.col, focus.col);
-        const maxCol = Math.max(anchor.col, focus.col);
+        const table = wrapper.querySelector('table'), grid = tableGrid(table);
+        const from = grid.pos.get(anchorCell), to = grid.pos.get(focusCell);
+        if (!from || !to) return;
+        // The rectangle grows until no merged cell sticks out of it.
+        const box = {top: Math.min(from.row, to.row), bottom: Math.max(from.row + from.rows, to.row + to.rows), left: Math.min(from.col, to.col), right: Math.max(from.col + from.cols, to.col + to.cols)};
         const cells = [];
-
-        for (let rowIndex = minRow; rowIndex <= maxRow; rowIndex++) {
-            const row = table.rows[rowIndex];
-            if (!row) continue;
-
-            for (let colIndex = minCol; colIndex <= maxCol; colIndex++) {
-                const cell = row.cells[colIndex];
-                if (!cell) continue;
-                cell.classList.add('table-cell-selected');
+        for (let grown = true; grown;) {
+            grown = false; cells.length = 0;
+            for (const [cell, p] of grid.pos) {
+                if (p.row >= box.bottom || p.row + p.rows <= box.top || p.col >= box.right || p.col + p.cols <= box.left) continue;
                 cells.push(cell);
+                if (p.row < box.top || p.col < box.left || p.row + p.rows > box.bottom || p.col + p.cols > box.right) {
+                    box.top = Math.min(box.top, p.row); box.left = Math.min(box.left, p.col); box.bottom = Math.max(box.bottom, p.row + p.rows); box.right = Math.max(box.right, p.col + p.cols);
+                    grown = true;
+                }
             }
         }
+        cells.forEach(cell => cell.classList.add('table-cell-selected'));
 
         anchorCell.classList.add('table-cell-anchor');
         focusCell.classList.add('table-active-cell');
@@ -456,32 +457,6 @@
         return Number.isFinite(size) && size >= 1 && size <= 7 ? size : 3;
     }
 
-    function insertTableRow(wrapper, insertIndex) {
-        const table = wrapper.querySelector('table');
-        const columnCount = Math.max(1, table.rows[0]?.cells.length || 1);
-        const headerMode = Array.from(table.rows[0]?.cells || []).every(cell => cell.tagName === 'TH');
-        const row = table.insertRow(insertIndex);
-        const shouldBeHeader = headerMode && insertIndex === 0;
-
-        for (let index = 0; index < columnCount; index++) {
-            row.appendChild(createEditableCell(shouldBeHeader ? 'th' : 'td'));
-        }
-
-        return row;
-    }
-
-    function insertTableColumn(wrapper, insertIndex) {
-        const table = wrapper.querySelector('table');
-
-        Array.from(table.rows).forEach((row, rowIndex) => {
-            const isHeaderRow = rowIndex === 0 &&
-                Array.from(row.cells).every(cell => cell.tagName === 'TH');
-            const newCell = createEditableCell(isHeaderRow ? 'th' : 'td');
-            const reference = row.cells[insertIndex] || null;
-            row.insertBefore(newCell, reference);
-        });
-    }
-
     function handleNoteTableAction(wrapper, action) {
         const table = wrapper.querySelector('table');
         if (!table?.rows.length) return;
@@ -503,64 +478,41 @@
         }
 
         const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
-        const rowIndex = reference.parentElement.rowIndex;
-        const colIndex = reference.cellIndex;
+        const place = tableGrid(table).pos.get(reference);
+        const rowIndex = place.row, colIndex = place.col;
+        const go = (row, col) => {
+            const grid = tableGrid(table), target = grid.at[Math.min(row, grid.rows - 1)]?.[Math.min(col, grid.cols - 1)] || table.querySelector('th, td');
+            clearTableCellSelection(); setTableActiveCell(target); target?.focus();
+        };
 
-        if (action === 'row-above') {
-            const row = insertTableRow(wrapper, rowIndex);
-            const target = row.cells[Math.min(colIndex, row.cells.length - 1)];
-            clearTableCellSelection();
-            setTableActiveCell(target);
-            target.focus();
-        }
-
-        if (action === 'row-below') {
-            const row = insertTableRow(wrapper, rowIndex + 1);
-            const target = row.cells[Math.min(colIndex, row.cells.length - 1)];
-            clearTableCellSelection();
-            setTableActiveCell(target);
-            target.focus();
-        }
-
+        if (action === 'row-above') {insertTableRow(wrapper, rowIndex); go(rowIndex, colIndex);}
+        if (action === 'row-below') {const at = rowIndex + place.rows; insertTableRow(wrapper, at); go(at, colIndex);}
         if (action === 'delete-row') {
             if (table.rows.length <= 1) return alert('表格至少需要保留一列。');
-
-            table.deleteRow(rowIndex);
-            clearTableCellSelection();
-
-            const nextRow = table.rows[Math.min(rowIndex, table.rows.length - 1)];
-            const target = nextRow.cells[Math.min(colIndex, nextRow.cells.length - 1)];
-            setTableActiveCell(target);
-            target.focus();
+            deleteTableRow(table, rowIndex); go(rowIndex, colIndex);
         }
-
-        if (action === 'col-left') {
-            insertTableColumn(wrapper, colIndex);
-            clearTableCellSelection();
-            const target = table.rows[rowIndex].cells[colIndex];
-            setTableActiveCell(target);
-            target.focus();
-        }
-
-        if (action === 'col-right') {
-            insertTableColumn(wrapper, colIndex + 1);
-            clearTableCellSelection();
-            const target = table.rows[rowIndex].cells[colIndex + 1];
-            setTableActiveCell(target);
-            target.focus();
-        }
-
+        if (action === 'col-left') {insertTableColumn(wrapper, colIndex); go(rowIndex, colIndex);}
+        if (action === 'col-right') {const at = colIndex + place.cols; insertTableColumn(wrapper, at); go(rowIndex, at);}
         if (action === 'delete-col') {
-            const columnCount = table.rows[0]?.cells.length || 0;
-            if (columnCount <= 1) return alert('表格至少需要保留一欄。');
+            if (tableGrid(table).cols <= 1) return alert('表格至少需要保留一欄。');
+            deleteTableColumn(table, colIndex); go(rowIndex, colIndex);
+        }
 
-            Array.from(table.rows).forEach(row => row.deleteCell(colIndex));
-            clearTableCellSelection();
+        if (action === 'merge-cells') {
+            const selected = getSelectedTableCells();
+            if (selected.length < 2) {
+                if (!wrapper.classList.contains('cell-selection-mode')) handleNoteTableAction(wrapper, 'select-mode');
+                showPreviewModeToast(matchMedia('(pointer: coarse)').matches ? '點第一格，再點最後一格，然後再按一次「合併」' : '按住滑鼠拖過要合併的格子，然後再按一次「合併」');
+                return;
+            }
+            const merged = mergeTableCells(selected);
+            if (wrapper.classList.contains('cell-selection-mode')) handleNoteTableAction(wrapper, 'select-mode');
+            clearTableCellSelection(); setTableActiveCell(merged); merged.focus();
+        }
 
-            const targetCol = Math.min(colIndex, table.rows[0].cells.length - 1);
-            const target = table.rows[Math.min(rowIndex, table.rows.length - 1)].cells[targetCol];
-            setTableActiveCell(target);
-            target.focus();
+        if (action === 'split-cell') {
+            if (place.rows * place.cols < 2) {showPreviewModeToast('這一格沒有合併過；先點要拆開的那一格'); return;}
+            splitTableCell(reference); go(rowIndex, colIndex);
         }
 
         if (action === 'toggle-header') {
@@ -569,14 +521,14 @@
 
             Array.from(firstRow.cells).forEach(oldCell => {
                 const replacement = document.createElement(currentlyHeader ? 'td' : 'th');
+                for (const attribute of oldCell.attributes) if (attribute.name !== 'class') replacement.setAttribute(attribute.name, attribute.value);
                 replacement.contentEditable = 'true';
                 replacement.innerHTML = oldCell.innerHTML || '<br>';
                 oldCell.replaceWith(replacement);
             });
 
             clearTableCellSelection();
-            const target = table.rows[0].cells[Math.min(colIndex, table.rows[0].cells.length - 1)];
-            setTableActiveCell(target);
+            setTableActiveCell(tableGrid(table).at[0][Math.min(colIndex, tableGrid(table).cols - 1)]);
         }
 
         if (action === 'delete-table') {
@@ -637,32 +589,30 @@
     function tableSelectionBounds(cells) {
         if (!cells.length) return null;
 
-        const positions = cells.map(tableCellCoordinates);
+        const grid = tableGrid(cells[0].closest('table')), places = cells.map(cell => grid.pos.get(cell)).filter(Boolean);
+        if (!places.length) return null;
         return {
-            minRow: Math.min(...positions.map(item => item.row)),
-            maxRow: Math.max(...positions.map(item => item.row)),
-            minCol: Math.min(...positions.map(item => item.col)),
-            maxCol: Math.max(...positions.map(item => item.col))
+            minRow: Math.min(...places.map(p => p.row)),
+            maxRow: Math.max(...places.map(p => p.row + p.rows - 1)),
+            minCol: Math.min(...places.map(p => p.col)),
+            maxCol: Math.max(...places.map(p => p.col + p.cols - 1))
         };
     }
 
     function selectedTableMatrix(cells) {
-        const wrapper = cells[0]?.closest('[data-note-table="1"]');
-        const table = wrapper?.querySelector('table');
+        const table = cells[0]?.closest('[data-note-table="1"]')?.querySelector('table');
         const bounds = tableSelectionBounds(cells);
         if (!table || !bounds) return [];
 
-        const matrix = [];
-        for (let rowIndex = bounds.minRow; rowIndex <= bounds.maxRow; rowIndex++) {
-            const rowData = [];
-            for (let colIndex = bounds.minCol; colIndex <= bounds.maxCol; colIndex++) {
-                const cell = table.rows[rowIndex]?.cells[colIndex];
-                rowData.push({
-                    text: cell?.innerText || '',
-                    html: cell?.innerHTML || ''
-                });
+        const grid = tableGrid(table), matrix = [];
+        for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
+            const line = [];
+            for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+                // A merged cell counts once, at its first place; the places it covers stay empty.
+                const cell = grid.at[r][c], p = cell && grid.pos.get(cell), own = p && p.row === r && p.col === c;
+                line.push(own ? {text: cell.innerText || '', html: cell.innerHTML || '', rows: p.rows, cols: p.cols} : {text: '', html: '', covered: !!cell});
             }
-            matrix.push(rowData);
+            matrix.push(line);
         }
         return matrix;
     }
@@ -675,7 +625,7 @@
 
     function selectedMatrixAsHtml(matrix) {
         return `<table>${matrix.map(row =>
-            `<tr>${row.map(cell => `<td>${cell.html || ''}</td>`).join('')}</tr>`
+            `<tr>${row.filter(cell => !cell.covered).map(cell => `<td${cell.rows > 1 ? ` rowspan="${cell.rows}"` : ''}${cell.cols > 1 ? ` colspan="${cell.cols}"` : ''}>${cell.html || ''}</td>`).join('')}</tr>`
         ).join('')}</table>`;
     }
 
@@ -699,12 +649,15 @@
         const plainRows=typeof plainText==='string'?plainText.replace(/\r\n?/g,'\n').split('\n').map(line=>line.split('\t')):[];if(plainRows.length===table.rows.length+1&&plainRows.at(-1).length===1&&plainRows.at(-1)[0]==='')plainRows.pop();
         const hasCellText=table.rows.length===plainRows.length&&[...table.rows].every((row,i)=>row.cells.length===plainRows[i].length&&[...row.cells].every((c,j)=>c.colSpan===1&&c.rowSpan===1&&c.textContent.replace(/\s/g,'')===plainRows[i][j].replace(/\s/g,'')));
 
-        const rows = Array.from(table.rows).map((row,i) =>
-            Array.from(row.cells).map((cell,j) => ({
+        const grid = tableGrid(table);
+        const rows = grid.at.map((line,i) => Array.from({length:grid.cols},(_,j) => {
+            const cell=line[j],p=cell&&grid.pos.get(cell);
+            if(!cell||p.row!==i||p.col!==j)return {text:'',html:''};   // covered by a merged cell
+            return {
                 text: hasCellText?plainRows[i][j]:cell.innerText || cell.textContent || '',
                 html: sanitizePastedCellHtml(cell.innerHTML,hasCellText?plainRows[i][j]:null)
-            }))
-        ).filter(row => row.length);
+            };
+        })).filter(row => row.length);
 
         return rows.length ? rows : null;
     }
@@ -772,9 +725,7 @@
             insertTableRow(wrapper, table.rows.length);
         }
 
-        while ((table.rows[0]?.cells.length || 0) < requiredCols) {
-            insertTableColumn(wrapper, table.rows[0].cells.length);
-        }
+        for (let cols = tableGrid(table).cols; cols < requiredCols; cols++) insertTableColumn(wrapper, cols);
     }
 
     function pasteMatrixIntoTable(startCell, matrix) {
@@ -800,16 +751,17 @@
             start.col + colCount
         );
 
+        const grid = tableGrid(table), done = new Set();
         matrix.forEach((row, rowOffset) => {
             row.forEach((value, colOffset) => {
-                const target = table.rows[start.row + rowOffset]?.cells[start.col + colOffset];
-                if (!target) return;
+                const target = grid.at[start.row + rowOffset]?.[start.col + colOffset];
+                if (!target || done.has(target)) return;   // one place of a merged cell takes the text
+                done.add(target);
                 target.innerHTML = value.html || escapeHtml(value.text || '') || '<br>';
             });
         });
 
-        const focus = table.rows[start.row + rowCount - 1]
-            ?.cells[start.col + colCount - 1];
+        const focus = grid.at[start.row + rowCount - 1]?.[start.col + colCount - 1];
 
         selectTableCellRange(wrapper, startCell, focus || startCell);
     }
@@ -858,6 +810,8 @@
             if (!wrapper.contains(event.relatedTarget)) scheduleHide();
         });
 
+        let touched = false;
+        wrapper.addEventListener('pointerdown', event => {touched = event.pointerType === 'touch';}, true);
         wrapper.addEventListener('mousedown', event => {
             const cell = event.target.closest('th, td');
             if (!cell || !wrapper.contains(cell)) return;
@@ -871,7 +825,9 @@
                     tableSelectionState.wrapper === wrapper &&
                     tableSelectionState.anchorCell?.isConnected
                     ? tableSelectionState.anchorCell
-                    : cell;
+                    : touched && tableSelectionState.wrapper === wrapper && tableSelectionState.anchorCell?.isConnected && getSelectedTableCells().length === 1
+                        ? tableSelectionState.anchorCell   // 手指：點第一格，再點最後一格
+                        : cell;
 
                 tableSelectionState.dragging = true;
                 selectTableCellRange(wrapper, anchor, cell);
@@ -938,6 +894,7 @@
     function setupNoteTableEditor() {
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
+        noteTableWidths.start(); notePastedTables.start();
         // 點到表格外面：收起表格工具列。
         document.addEventListener('pointerdown', event => {
             document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
@@ -2094,16 +2051,24 @@
             // 公式（Claude、網頁上的 KaTeX／MathML，或 $$…$$）貼上後保留成可排版的公式。
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
-            if (mathHtml) {
-                document.execCommand('insertHTML', false, noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found));
+            // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
+            const clean = !html ? '' : mathHtml ? noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const tables = html ? notePastedTables.prepare(clean) : null;
+            if (tables?.only) {
+                const range = savedEditorRange?.cloneRange();
+                if (range && !range.collapsed) {range.deleteContents(); savedEditorRange = range;}
+                insertTableAtEditorRange(tables.blocks[0], savedEditorRange);
+                prepareNoteTablesInEditor();
+            } else if (tables) {
+                document.execCommand('insertHTML', false, tables.html);
+                notePastedTables.finish(editor, tables.blocks);
+                prepareNoteTablesInEditor();
+            } else if (mathHtml) {
+                document.execCommand('insertHTML', false, clean);
             } else if (mathText) {
                 document.execCommand('insertHTML', false, noteMath.finishPaste(noteClipboardContent.text(mathText.text), mathText.found));
             } else if (html) {
-                document.execCommand(
-                    'insertHTML',
-                    false,
-                    sanitizePastedCellHtml(html,clipboardData.getData('text/plain'))
-                );
+                document.execCommand('insertHTML', false, clean);
             } else {
                 document.execCommand(
                     'insertHTML',
@@ -2146,6 +2111,7 @@
             wrapper.removeAttribute('data-table-bound');
             wrapper.classList.remove(
                 'controls-open',
+                'controls-below',
                 'note-table-dragging',
                 'cell-selection-mode'
             );
@@ -2164,6 +2130,7 @@
 
             wrapper.querySelectorAll('table, tbody, tr, th, td').forEach(element => {
                 element.removeAttribute('contenteditable');
+                for (const name of ['class', 'style']) if (element.getAttribute(name) === '') element.removeAttribute(name);
             });
         });
         // 清掉為了讓游標可停在圖片後方而加入的零寬字元。

@@ -44,27 +44,49 @@
             }
         });
 
-        list.addEventListener('dblclick', event => {
-            if (isPreviewMode) return;
+        // Double click (or two quick taps) on a note = edit it, right at the words that were clicked.
+        const editAt = (target, x, y) => {
+            if (isPreviewMode) return false;
 
             if (
-                event.target.closest(
+                target.closest(
                     '.inline-note-image, .note-image-frame, img, ' +
                     '.note-category-chip, .note-category-add, ' +
                     '.star-icon, .note-star-button, .note-memo-button, .btn-delete, .note-internal-link, ' +
                     'a, button'
                 )
             ) {
-                return;
+                return false;
             }
 
-            const noteItem = event.target.closest('.note-item[data-id]');
-            if (!noteItem) return;
-
+            const noteItem = target.closest('.note-item[data-id]');
+            if (!noteItem) return false;
+            openEditModal(noteItem.dataset.id, noteOpenAt.find(noteItem, x, y, target));
+            return true;
+        };
+        let tap = null, tappedAt = 0;   // phones: not every browser reports a double tap as a double click
+        list.addEventListener('dblclick', event => {
+            if (performance.now() - tappedAt < 900) {event.preventDefault(); event.stopPropagation(); return;}
+            if (!editAt(event.target, event.clientX, event.clientY)) return;
             event.preventDefault();
             event.stopPropagation();
-            openEditModal(noteItem.dataset.id);
         });
+        list.addEventListener('touchstart', event => {
+            const t = event.touches[0];
+            if (event.touches.length !== 1) {tap = null; return;}
+            tap = {x: t.clientX, y: t.clientY, at: performance.now(), before: tap?.done && performance.now() - tap.at < 420 && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) < 28};
+        }, {passive: true});
+        list.addEventListener('touchend', event => {
+            const t = event.changedTouches[0], now = performance.now();
+            if (!tap || event.touches.length || now - tap.at > 260 || Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 12) {tap = null; return;}
+            if (tap.before) {
+                tap = null; tappedAt = now;
+                if (editAt(event.target, t.clientX, t.clientY)) {event.preventDefault(); getSelection()?.removeAllRanges();} else tappedAt = 0;
+                return;
+            }
+            tap.done = true; tap.at = now;
+        }, {passive: false});
+        list.addEventListener('touchcancel', () => {tap = null;}, {passive: true});
 
         list.addEventListener(
             'error',

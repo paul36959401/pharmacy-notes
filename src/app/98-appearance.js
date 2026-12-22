@@ -60,6 +60,26 @@ const noteAppearance = (() => {
             });
         }, {passive: true});
     }
+    /* Phone: the search box and toolbar at the top slide away while the finger scrolls down and come back on the
+       way up. Only for finger scrolling: jumps to a note measure the free space and must not see it change. */
+    function setupTopBar() {
+        let lastY = window.scrollY, turn = window.scrollY, touchedAt = 0;
+        const show = () => document.body.classList.remove('note-top-tucked');
+        const touch = () => {touchedAt = performance.now();};
+        for (const type of ['touchstart', 'touchmove', 'touchend']) window.addEventListener(type, touch, {passive: true, capture: true});
+        window.addEventListener('scroll', () => {
+            const y = window.scrollY, down = y > lastY;
+            if (innerWidth > 650 || y < 90) {show(); lastY = turn = y; return;}
+            if (performance.now() - touchedAt > 1600) {lastY = turn = y; return;}
+            touchedAt = Math.max(touchedAt, performance.now() - 1200);   // the glide after the finger is lifted
+            if (down ? turn > lastY : turn < lastY) turn = lastY;        // changed direction here
+            if (down && y - turn > 28) document.body.classList.add('note-top-tucked');
+            else if (!down && turn - y > 18) show();
+            lastY = y;
+        }, {passive: true});
+        document.getElementById('search-input')?.addEventListener('focus', show);
+    }
+    const showTopBar = () => document.body.classList.remove('note-top-tucked');
     function initialize() {
         apply();
         media?.addEventListener?.('change', () => apply());
@@ -67,6 +87,7 @@ const noteAppearance = (() => {
         applyReading();
         setupReading();
         setupDock();
+        setupTopBar();
     }
-    return {initialize, apply};
+    return {initialize, apply, showTopBar};
 })();

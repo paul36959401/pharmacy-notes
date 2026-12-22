@@ -832,3 +832,151 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 #note-cloud-news .cloud-news-close:hover {color: #475569;}
 body.note-reader-docked #note-cloud-news {bottom: calc(var(--note-reader-dock-height, 110px) + 20px + env(safe-area-inset-bottom));}
 @media print {#note-cloud-news {display: none;}}
+
+/* ==================== v47 ==================== */
+/* ---------- 編輯視窗（電腦）：和閱讀一樣寬、工具列一排固定在上面，只有文字會捲動 ---------- */
+#noteModal {align-items: flex-start; --note-text-width: 745px; --editor-scrollbar: 0px;}
+#noteModal .modal-content {
+  display: flex; flex-direction: column; box-sizing: border-box; width: 96%; max-width: 900px;
+  margin-top: 2.5vh; max-height: 95vh; overflow: hidden auto;
+}
+#noteModal .modal-content > * {flex: 0 0 auto;}
+#noteModal .modal-content > #modal-text {
+  flex: 0 1 auto; min-height: min(320px, 42vh); overflow-y: auto; overscroll-behavior: contain;
+  font-size: 1.05rem;   /* 和閱讀時同樣大小 */
+  padding-left: max(12px, calc((100% - var(--note-text-width)) / 2 - 1.5px));
+  padding-right: max(12px, calc((100% - var(--note-text-width)) / 2 - 1.5px - var(--editor-scrollbar)));
+}
+#noteModal.tall-note .modal-content {height: 95vh;}
+#noteModal.tall-note .modal-content > #modal-text {flex: 1 1 0;}
+#modal-text mark {background: #fef08a; color: #172119; border-radius: 2px;}
+#noteModal .editor-toolbar {padding: 6px 8px;}
+#noteModal .toolbar-row-main {align-items: center; gap: 4px 2px;}
+#noteModal .toolbar-row-main > button {box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 5px; border-radius: 7px; border-color: #d5dfda; font-size: 14px; line-height: 1;}
+#noteModal .toolbar-row-main > button:hover:not(:disabled) {background: #eaf5ef; border-color: #b9d6c7; color: #14532d;}
+#noteModal .toolbar-row-main > button.active {background: #dbeafe; border-color: #60a5fa;}
+#noteModal .toolbar-row-main .toolbar-divider, #noteModal .editor-history-divider {align-self: center; width: 1px; height: 20px; margin: 0 2px; background: #d5dfda;}
+#noteModal .arrow-tool, #noteModal .editor-math-icon {font-size: 16px; font-weight: 600;}
+#noteModal #note-keyboard-toggle i {font-size: 17px;}
+#noteModal .color-memory-group {align-self: center;}
+#noteModal .color-control {box-sizing: border-box; height: 32px; gap: 0; padding: 0 2px 0 5px; border-color: #d5dfda; border-radius: 7px;}
+#noteModal .color-control input[type="color"] {width: 20px; height: 22px;}
+#noteModal .color-control button {height: 28px; padding: 0 7px; border: 0; border-radius: 6px; font-size: 15px;}
+#noteModal .color-control .color-palette-open {padding: 0 3px; color: #64748b; font-size: 12px;}
+#noteModal .color-control .color-palette-open[aria-expanded="true"] {background: #dcefe1; color: #14532d;}
+#editor-more-tools {display: none !important;}
+#note-toolbar-tooltip {z-index: 3500;}
+#bg-color-icon {filter: drop-shadow(0 0 .6px #64748b);}
+
+/* 色盤（滑鼠點 ▾、手機點文字色／螢光筆） */
+#editor-palette {
+  position: fixed; z-index: 30; box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px); padding: 10px 12px;
+  border: 1px solid #d5dfda; border-radius: 12px; background: #fff; box-shadow: 0 10px 28px rgba(15, 23, 42, .18);
+}
+#editor-palette[hidden], #editor-palette .color-memory-row[hidden] {display: none;}
+.editor-palette-head {display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 8px; color: #334155; font-size: 13px;}
+.editor-palette-head button {padding: 3px 10px; border: 1px solid #d5dfda; border-radius: 999px; background: #fff; color: #2f6f4c; font: inherit; font-size: 12px; cursor: pointer;}
+.editor-palette-fixed {display: grid; gap: 7px;}
+.editor-palette-fixed > div {display: flex; gap: 7px;}
+#editor-palette :is(.editor-palette-swatch, .color-memory-swatch) {
+  flex: 0 0 auto; width: 24px; height: 24px; min-width: 24px; margin: 0; padding: 0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #cbd5e1; cursor: pointer;
+}
+#editor-palette :is(.editor-palette-swatch, .color-memory-swatch):hover {box-shadow: 0 0 0 2px #94a3b8;}
+#editor-palette :is(.editor-palette-swatch, .color-memory-swatch).active {box-shadow: 0 0 0 2px #2563eb;}
+.editor-palette-mine {margin-top: 9px; padding-top: 7px; border-top: 1px dashed #dfe7e3;}
+.editor-palette-mine small {display: block; margin-bottom: 6px; color: #7a8a80; font-size: 11px;}
+.editor-palette-mine .color-memory-row {flex-wrap: wrap; gap: 7px; max-width: 216px; padding: 0;}
+.editor-palette-mine .color-memory-manage {padding: 3px 8px; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; color: #64748b; font: 11px/1.3 system-ui, sans-serif; cursor: pointer;}
+.editor-palette-mine .color-memory-manage[aria-pressed="true"] {border-color: #fecdd3; background: #fff1f2; color: #be123c;}
+.editor-palette-mine .color-memory-manage:disabled {opacity: .45; cursor: default;}
+#editor-palette .color-memory-removing .color-memory-swatch {position: relative;}
+
+/* ---------- 表格：拖欄寬、合併格子 ---------- */
+.note-table-block table:has(> .note-cols) {table-layout: fixed;}
+.note-table-block table:has(> .note-cols) :is(th, td) {min-width: 0; overflow-wrap: anywhere;}
+.note-col-edge #modal-text .note-table-block :is(th, td), .note-col-edge, .note-col-edge * {cursor: col-resize !important;}
+#note-table-offer {position: fixed; z-index: 25; padding: 5px 12px; border: 1px solid #a5b4fc; border-radius: 999px; background: #fff; color: #4338ca; box-shadow: 0 4px 12px rgba(30, 41, 59, .14); font: 600 13px/1.4 system-ui, sans-serif; cursor: pointer;}
+
+/* ---------- 手機 ---------- */
+@media (max-width: 650px) {
+  /* 看筆記：星號、編號、勾勾、分類排成最上面一排，文字用滿卡片寬度 */
+  body #note-list .note-item {display: block; padding: 8px 12px 14px !important;}
+  #note-list .note-number-container {display: flex; flex-flow: row wrap; align-items: center; gap: 2px 6px; width: auto; min-width: 0; max-width: none; margin: 0 38px 4px -6px; padding: 0;}
+  #note-list .note-star-number-row {display: flex; flex-direction: row; align-items: center; gap: 0; margin: 0; width: auto;}
+  #note-list .note-star-button {display: grid; place-items: center; width: 40px; height: 40px; margin: 0; padding: 0;}
+  #note-list .note-number {min-width: 0; margin: 0;}
+  #note-list .note-memo-button {width: 40px; height: 40px; margin: 0;}
+  body #note-list .note-category-stack {display: flex; flex-flow: row wrap; align-items: center !important; width: auto !important; max-width: none; margin: 0 !important; gap: 5px !important;}
+  body #note-list .note-category-chip {width: auto !important; min-width: 40px; max-width: 9em; padding: 5px 9px !important; font-size: 12px !important; -webkit-line-clamp: 1;}
+  body #note-list .note-category-add {display: grid; place-items: center; width: 40px !important; min-width: 40px; height: 28px !important;}
+  #note-list .note-content-area {width: 100%; min-width: 0; margin: 0; padding: 0;}
+  #note-list .note-actions {top: 8px !important; right: 6px;}
+  #note-list .note-actions .btn-delete {width: 40px !important; height: 40px !important;}
+  #note-list .note-item {touch-action: manipulation;}   /* 連點兩下＝編輯，不是放大畫面（兩指還是可以放大） */
+
+  /* 上方搜尋和按鈕：手指往下滑時收起，往上滑再出現（只移動，不改版面高度，所以文字不會跳） */
+  .top-bar {transition: transform .2s ease;}
+  body.note-top-tucked .top-bar {transform: translateY(calc(-100% - 8px)); pointer-events: none;}
+
+  /* 底部按鈕加大 */
+  #note-reader-dock .dock-icon, #note-reader-dock .note-page-dock > button {flex-basis: 42px; width: 42px; height: 40px;}
+  #note-reader-dock .dock-icon svg {width: 21px; height: 21px;}
+  #note-reader-dock .note-page-dock > button svg {width: 21px; height: 21px;}
+  #note-dock-book, #note-reader-dock #note-page-size {height: 38px;}
+  #note-reader-dock.dock-searching .dock-icon {flex-basis: 28px; width: 28px;}   /* 搜尋時多三顆按鈕，要維持兩排 */
+  #note-reader-dock.dock-searching .dock-icon svg {width: 19px; height: 19px;}
+
+  /* 編輯：整個畫面；工具列貼在鍵盤上方 */
+  #noteModal {background: #fff;}
+  #noteModal .modal-content {
+    position: absolute; left: 0; top: var(--editor-top, 0px); width: 100%; max-width: none; height: var(--editor-height, 100dvh); max-height: none; margin: 0;
+    padding: 0; border-radius: 0; box-shadow: none; overflow: hidden;
+  }
+  #noteModal .note-title-editor {order: 1; margin: 0; padding: 7px 84px 3px 10px;}
+  #noteModal #note-title-input {box-sizing: border-box; width: 100%; height: 38px; font-size: 16px;}
+  #noteModal .modal-actions {position: absolute; top: 7px; right: 10px; margin: 0; padding: 0;}
+  #noteModal .modal-actions .btn-save {height: 38px; padding: 0 15px; border-radius: 10px; background: #e3f3ea; color: #1f6b46; font-size: 16px;}
+  #noteModal .note-editor-status {order: 2; padding: 0 12px;}
+  #noteModal #note-hints-toggle {display: none;}
+  #noteModal #note-autosave-hint {margin: 0; overflow: hidden; color: #8a978f; font-size: 11px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap;}
+  #noteModal .modal-content > #modal-text {order: 3; flex: 1 1 0; min-height: 0; margin: 0; padding: 8px 13px calc(40px + var(--editor-room, 0px)); border: 0; border-top: 1px solid #e8eeea; border-radius: 0;}
+  #noteModal .legacy-gallery-manager {order: 4; max-height: 32%; overflow-y: auto; margin: 0; border-radius: 0;}
+  #noteModal .editor-toolbar {order: 5; margin: 0; padding: 6px 8px; border-width: 1px 0 0; border-radius: 0; background: #f7faf8;}
+  #noteModal:not(.keyboard-up) .editor-toolbar {padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));}
+  #noteModal .toolbar-row-main {display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px 5px; overflow: visible; padding: 0;}
+  #noteModal .toolbar-row-main > * {order: 20;}
+  #noteModal .toolbar-row-main > :is(.toolbar-divider, .editor-history-divider), #noteModal #inline-image-file-input {display: none;}
+  #noteModal:not(.more-tools) .toolbar-row-main > :not([data-phone]) {display: none;}
+  #noteModal .toolbar-row-main > button {width: 100%; min-width: 0; height: 42px; padding: 0; border-radius: 10px; font-size: 17px; touch-action: manipulation;}
+  #noteModal .toolbar-row-main > [data-phone="1"] {order: 1;} #noteModal .toolbar-row-main > [data-phone="2"] {order: 2;}
+  #noteModal .toolbar-row-main > [data-phone="3"] {order: 3;} #noteModal .toolbar-row-main > [data-phone="4"] {order: 4;}
+  #noteModal .toolbar-row-main > [data-phone="5"] {order: 5;} #noteModal .toolbar-row-main > [data-phone="6"] {order: 6;}
+  #noteModal .toolbar-row-main > [data-phone="7"] {order: 7;} #noteModal .toolbar-row-main > [data-phone="8"] {order: 8;}
+  #editor-more-tools {display: flex !important;}
+  #noteModal.more-tools #editor-more-tools {background: #dcefe1; border-color: #a7d3b9; color: #14532d;}
+  #noteModal .arrow-tool, #noteModal .editor-math-icon {font-size: 19px;}
+  #noteModal .color-memory-group {align-self: stretch;}
+  #noteModal .color-control {width: 100%; height: 42px; padding: 0; border-radius: 10px;}
+  #noteModal .color-control input[type="color"] {position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;}
+  #noteModal .color-control .color-palette-open {display: none;}
+  #noteModal .color-control button {flex: 1; height: 100%; padding: 0; font-size: 18px; touch-action: manipulation;}
+  #editor-palette {padding: 12px;}
+  #editor-palette .editor-palette-fixed, #editor-palette .editor-palette-fixed > div, #editor-palette .color-memory-row {gap: 10px;}
+  #editor-palette .editor-palette-mine .color-memory-row {max-width: 312px;}
+  #editor-palette :is(.editor-palette-swatch, .color-memory-swatch) {width: 34px; height: 34px; min-width: 34px;}
+  .editor-palette-head button {padding: 7px 14px; font-size: 13px;}
+
+  /* 表格：用滿寬度、字小一點、藥名不從中間斷開；太寬時左右滑，第一欄固定不動 */
+  #note-list .note-table-block, #modal-text .note-table-block {margin: 8px 0;}
+  .note-table-block table, .note-table-block table:has(> .note-cols) {table-layout: auto; min-width: 100%; font-size: .94em;}
+  .note-table-block th, .note-table-block td, .note-table-block table:has(> .note-cols) :is(th, td) {min-width: 3.4em; padding: 7px 7px; word-break: normal; overflow-wrap: break-word;}
+  #note-list .note-table-scroll {border-radius: 6px; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;}
+  #note-list .note-table-block table:not(:has([rowspan], [colspan])) tr > :first-child {
+    position: sticky; left: -1px; z-index: 1; max-width: 38vw; background-color: #fff; box-shadow: inset -1px 0 0 #cbd5e1, 3px 0 5px -2px rgba(30, 41, 59, .22);
+  }
+  #note-list .note-table-block table:not(:has([rowspan], [colspan])) tr > th:first-child {background-color: #eef2ff;}
+  #note-list .note-table-block table:not(:has([rowspan], [colspan])) tbody tr:nth-child(even) > td:first-child {background-color: #f8fafc;}
+  #modal-text .note-table-block .note-table-controls button {min-width: 38px; height: 36px; font-size: 15px;}
+  #modal-text .note-table-block .table-selection-help {display: none;}
+}
+@media print {.top-bar {transform: none !important;}}

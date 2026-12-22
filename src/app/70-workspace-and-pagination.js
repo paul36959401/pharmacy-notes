@@ -137,6 +137,7 @@ const noteBrowse=(()=>{
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
     function scrollToStart(){
+        noteAppearance.showTopBar();
         cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(()=>{
             scrollFrame=0;
             const list=el('note-list'),inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;

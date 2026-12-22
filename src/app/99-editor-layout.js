@@ -1,0 +1,221 @@
+/* Source: 99-editor-layout.js */
+/* The editor window (v47).
+ *  - Computer: as wide as the reading card, text wraps at the same places as when reading; one toolbar row that
+ *    stays put while the text scrolls; the window starts at the same height every time, so the buttons never move.
+ *  - Phone (up to 650 px): the whole screen above the on-screen keyboard; the toolbar sits right on top of the
+ *    keyboard with the 8 buttons used most, ⋯ opens the others.
+ *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
+ *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
+ * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
+const noteEditorLayout = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const phone = window.matchMedia('(max-width: 650px)');
+    const LABEL = {textColor: '文字色', bgColor: '螢光筆'}, MEMORY = {textColor: 'text-color-memory', bgColor: 'bg-color-memory'};
+    let modal, editor, palette, openFor = '', fitFrame = 0;
+    const isOpen = () => modal.classList.contains('active');
+
+    /* ---------- width: same line breaks as the reading page ---------- */
+    function matchReading() {
+        checkTall();
+        if (phone.matches) return;
+        // (the width differs a little between notes: number 9. is narrower than 10.)
+        const own = editingNoteId != null && findRenderedNoteElement(editingNoteId)?.querySelector('.note-text');
+        const text = own?.offsetWidth ? own : [...document.querySelectorAll('#note-list .note-text')].find(el => el.offsetWidth);
+        if (text) modal.style.setProperty('--note-text-width', Math.round(text.getBoundingClientRect().width * 10) / 10 + 'px');
+        modal.style.setProperty('--editor-scrollbar', Math.max(0, editor.offsetWidth - editor.clientWidth - 3) + 'px');
+    }
+
+    /* A long note: the window keeps its full height by itself. (While it is sized by its text, the browser measures the
+       whole text again after every key, about 6 ms for a long note.) Looks the same, only the sizing differs. */
+    let tallTimer = 0;
+    function checkTall() {
+        const tall = !phone.matches && editor.scrollHeight > editor.clientHeight + 1;
+        if (tall !== modal.classList.contains('tall-note')) modal.classList.toggle('tall-note', tall);
+    }
+    const checkTallSoon = () => {clearTimeout(tallTimer); tallTimer = setTimeout(() => {if (isOpen()) checkTall();}, 250);};
+
+    /* ---------- phone: fit the part of the screen that the keyboard leaves free ---------- */
+    function caretRect() {
+        const selection = getSelection(); if (!selection?.rangeCount || !editor.contains(selection.focusNode)) return null;
+        const range = document.createRange(); range.setStart(selection.focusNode, selection.focusOffset);
+        const rect = range.getClientRects()[0] || (selection.focusNode.nodeType === 1 ? selection.focusNode.childNodes[selection.focusOffset] || selection.focusNode : selection.focusNode.parentElement)?.getBoundingClientRect?.();
+        return rect && (rect.height || rect.top) ? rect : null;
+    }
+    function keepCaretVisible() {
+        if (document.activeElement !== editor && !editor.contains(document.activeElement)) return;
+        const rect = caretRect(); if (!rect) return;
+        const box = editor.getBoundingClientRect(), below = rect.bottom + 10 - box.bottom, above = box.top + 6 - rect.top;
+        if (below > 0) editor.scrollTop += below; else if (above > 0) editor.scrollTop -= above;
+    }
+    function fit() {
+        const view = window.visualViewport;
+        if (!phone.matches || !isOpen() || !view || view.scale > 1.02) return;
+        const height = Math.round(view.height), top = Math.round(view.offsetTop), before = modal.style.getPropertyValue('--editor-height');
+        modal.style.setProperty('--editor-height', height + 'px');
+        modal.style.setProperty('--editor-top', top + 'px');
+        modal.classList.toggle('keyboard-up', innerHeight - height > 120 || screen.height - height > 330);
+        if (before !== height + 'px') {placePalette(); requestAnimationFrame(keepCaretVisible);}
+    }
+    const fitSoon = () => {cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fit);};
+    function setMore(open) {
+        modal.classList.toggle('more-tools', open); $('editor-more-tools').setAttribute('aria-expanded', String(open));
+        try {localStorage.setItem('nd-editor-more', open ? '1' : '0');} catch (_) {}
+        requestAnimationFrame(keepCaretVisible); placePalette();
+    }
+
+    /* ---------- palette ---------- */
+    function anchor() {return modal.querySelector('[data-palette-open="' + openFor + '"]')?.closest('.color-control');}
+    function placePalette() {
+        if (!openFor) return;
+        const box = anchor()?.getBoundingClientRect(); if (!box) return;
+        const view = window.visualViewport, top = view?.offsetTop || 0, bottom = top + (view?.height || innerHeight), width = palette.offsetWidth, height = palette.offsetHeight;
+        palette.style.left = Math.max(8, Math.min(box.left, innerWidth - width - 8)) + 'px';
+        palette.style.top = Math.max(top + 6, phone.matches || box.bottom + 6 + height > bottom - 6 ? box.top - height - 8 : box.bottom + 6) + 'px';
+    }
+    function drawPalette() {
+        const now = $(openFor).value.toLowerCase(), fixed = palette.querySelector('.editor-palette-fixed');
+        palette.querySelector('strong').textContent = LABEL[openFor];
+        fixed.replaceChildren(...editorFixedColorRows(openFor).map(colours => {
+            const row = document.createElement('div');
+            row.append(...colours.map(colour => {
+                const swatch = document.createElement('button'), name = editorFixedColorName(openFor, colour) || colour;
+                swatch.type = 'button'; swatch.className = 'editor-palette-swatch' + (colour === now ? ' active' : ''); swatch.dataset.colour = colour;
+                swatch.style.backgroundColor = colour; swatch.title = name; swatch.setAttribute('aria-label', LABEL[openFor] + ' ' + name);
+                return swatch;
+            }));
+            return row;
+        }));
+        for (const id in MEMORY) $(MEMORY[id]).hidden = id !== openFor;
+    }
+    function showPalette(pickerId) {
+        rememberEditorSelection();
+        openFor = pickerId; drawPalette(); palette.hidden = false; placePalette();
+        if (phone.matches) {
+            // The selected words stay in sight above the palette.
+            modal.style.setProperty('--editor-room', palette.offsetHeight + 'px');
+            const selection = getSelection(), rect = selection?.rangeCount && editor.contains(selection.anchorNode) ? selection.getRangeAt(0).getBoundingClientRect() : null;
+            if (rect?.height) {const over = Math.min(rect.bottom + 12 - palette.getBoundingClientRect().top, rect.top - editor.getBoundingClientRect().top - 6); if (over > 0) editor.scrollTop += over;}
+        }
+        for (const button of modal.querySelectorAll('[data-palette-open]')) button.setAttribute('aria-expanded', String(button.dataset.paletteOpen === pickerId));
+    }
+    function hidePalette() {
+        if (!openFor) return;
+        openFor = ''; palette.hidden = true; endEditorColorMemoryManagement(); modal.style.removeProperty('--editor-room');
+        for (const button of modal.querySelectorAll('[data-palette-open]')) button.setAttribute('aria-expanded', 'false');
+    }
+    function setupPalette() {
+        palette.addEventListener('mousedown', event => event.preventDefault());   // the selected text stays selected
+        palette.addEventListener('click', event => {
+            const swatch = event.target.closest('.editor-palette-swatch');
+            if (swatch) applyRememberedEditorColor(openFor, swatch.dataset.colour);
+            if (event.target.closest('#editor-palette-custom')) {const input = $(openFor); try {input.showPicker();} catch (_) {input.click();} return;}
+            if (openFor) {drawPalette(); placePalette();}
+        });
+        for (const id in LABEL) $(id).addEventListener('change', () => {
+            // A colour picked in the system's colour window is used right away when it was opened from here.
+            if (openFor !== id) return;
+            toggleFormatColor(id === 'textColor' ? 'foreColor' : 'backColor', id, {forceApply: true}); drawPalette();
+        });
+        modal.addEventListener('mousedown', event => {if (event.target.closest('[data-palette-open]')) event.preventDefault();});
+        modal.addEventListener('click', event => {
+            const open = event.target.closest('[data-palette-open]')?.dataset.paletteOpen, tap = phone.matches && event.target.closest('[data-palette-tap]')?.dataset.paletteTap;
+            if (open) {if (openFor === open) hidePalette(); else showPalette(open);} else if (tap) showPalette(tap);
+        });
+        window.addEventListener('pointerdown', event => {
+            if (openFor && !palette.contains(event.target) && !event.target.closest?.('.color-control')) hidePalette();
+        }, true);
+        window.addEventListener('keydown', event => {
+            if (!openFor) return;
+            if (event.key === 'Escape' && !Object.values(editorColorMemoryManagement).some(Boolean)) {event.preventDefault(); event.stopImmediatePropagation(); hidePalette();}
+            else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) hidePalette();
+        }, true);
+        window.addEventListener('resize', () => {if (openFor) placePalette();}, {passive: true});
+    }
+
+    function start() {
+        modal = $('noteModal'); editor = $('modal-text'); palette = $('editor-palette');
+        if (!modal || !editor || !palette) return;
+        bindNoteToolbarTooltip(modal.querySelector('.editor-toolbar'));
+        setupPalette();
+        editor.addEventListener('input', checkTallSoon); editor.addEventListener('load', checkTallSoon, true);
+        $('note-hints-toggle')?.addEventListener('click', checkTallSoon);
+        $('editor-more-tools').addEventListener('mousedown', event => event.preventDefault());
+        $('editor-more-tools').addEventListener('click', () => setMore(!modal.classList.contains('more-tools')));
+        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        window.visualViewport?.addEventListener('resize', fitSoon); window.visualViewport?.addEventListener('scroll', fitSoon);
+        window.addEventListener('resize', () => {if (isOpen()) {matchReading(); fitSoon();}}, {passive: true});
+        // Only when the window opens or closes: this code changes other classes of the same element itself.
+        let wasOpen = isOpen();
+        new MutationObserver(() => {
+            const open = isOpen(); if (open === wasOpen) return;
+            wasOpen = open; if (open) {matchReading(); fit();} else hidePalette();
+        }).observe(modal, {attributes: true, attributeFilter: ['class']});
+    }
+    return {start, matchReading, fit, hidePalette, isPhone: () => phone.matches};
+})();
+
+const noteOpenAt = (() => {
+    'use strict';
+    // Parts that are only on one of the two sides (buttons, stars, search excerpts).
+    const SKIP = '.note-table-controls,.inline-image-controls,.inline-drop-marker,.note-search-excerpt,.ai-sticky-star,button,[data-selection-bookmark]';
+    const bare = text => text.replace(/[\s\u200B\uFEFF]/g, '');
+    function textNodes(root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {acceptNode: node => node.parentElement?.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT}), list = [];
+        for (let node; (node = walker.nextNode());) list.push(node);
+        return list;
+    }
+    /* Where in the note's text is this point? → {before, after, y} (text without spaces) or {title: true}. */
+    function find(item, x, y, target) {
+        if (target?.closest?.('.note-title-display')) return {title: true, y};
+        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
+        if (!text || !at || !text.contains(at.startContainer)) return null;
+        let before = '', after = '';
+        for (const node of textNodes(text)) {
+            if (node === at.startContainer) {before += bare(node.data.slice(0, at.startOffset)); after += bare(node.data.slice(at.startOffset));}
+            else if (at.comparePoint(node, 0) < 0) before += bare(node.data); else if (after.length < 60) after += bare(node.data);
+        }
+        const lineEnd = at.startContainer.nodeType === 3 && !bare(at.startContainer.data.slice(at.startOffset));
+        return {before: before.length, near: before.slice(-12), after: after.slice(0, 24), lineEnd, y};
+    }
+    function place(spot) {
+        const editor = document.getElementById('modal-text');
+        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
+        const nodes = textNodes(editor), full = nodes.map(node => bare(node.data)).join('');
+        // Normally the same number of characters stands before it; otherwise the nearest place with the same words.
+        let index = Math.min(spot.before, full.length);
+        const fits = i => full.startsWith(spot.after, i) && full.slice(0, i).endsWith(spot.near);
+        if (!fits(index)) {
+            const words = spot.near + spot.after; let best = -1;
+            for (let i = full.indexOf(words); words && i >= 0; i = full.indexOf(words, i + 1)) {const here = i + spot.near.length; if (best < 0 || Math.abs(here - spot.before) < Math.abs(best - spot.before)) best = here;}
+            if (best >= 0) index = best;
+        }
+        let left = index, found = null, last = null;
+        for (const node of nodes) {
+            const size = bare(node.data).length; if (!size) continue;
+            last = node;
+            if (left < size || left === size && spot.lineEnd) {
+                let offset = 0; while (left > 0) if (bare(node.data[offset++])) left--;
+                found = [node, offset]; break;
+            }
+            left -= size;
+        }
+        if (!found && last) found = [last, last.data.length];
+        if (!found) return;
+        const range = document.createRange(); range.setStart(...found); range.collapse(true);
+        const cell = found[0].parentElement.closest('[data-note-table] :is(th, td)'); if (cell) cell.focus({preventScroll: true});
+        const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        // The line appears at the height where it was clicked. Pictures above may still take their size: correct twice.
+        const settle = () => {
+            if (stopped || !range.startContainer.isConnected) return;
+            const line = range.getClientRects()[0] || range.startContainer.parentElement.getBoundingClientRect(), box = editor.getBoundingClientRect();
+            const wanted = Math.max(box.top + 24, Math.min(spot.y - line.height / 2, box.bottom - line.height - 40));
+            editor.scrollTop += line.top - wanted;
+        };
+        let stopped = false; const stop = () => {stopped = true;};
+        for (const type of ['wheel', 'keydown', 'pointerdown', 'touchstart']) editor.addEventListener(type, stop, {once: true, passive: true});
+        settle(); setTimeout(settle, 120); setTimeout(settle, 450); setTimeout(stop, 500);
+    }
+    return {find, place};
+})();
+noteEditorLayout.start();
