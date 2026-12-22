@@ -45,15 +45,21 @@ const noteAppearance = (() => {
             select.onchange = () => {try {localStorage.setItem(READING[name][0], select.value);} catch (_) {} applyReading();};
         }
     }
+    /* Only a finger that moves over the note hides the bar. Turning a page also scrolls (to the start of the note), and
+       then the page buttons must stay where they are, ready for the next tap. */
     function setupDock() {
-        let lastY = window.scrollY, ticking = false;
+        let lastY = window.scrollY, ticking = false, movedAt = -1e6;
+        const moved = event => {if (!event.target?.closest?.('#note-reader-dock')) movedAt = performance.now();};
+        for (const type of ['touchmove', 'wheel']) window.addEventListener(type, moved, {passive: true, capture: true});
+        window.addEventListener('pointerdown', event => {if (event.target?.closest?.('#note-reader-dock')) movedAt = -1e6;}, {passive: true, capture: true});
         window.addEventListener('scroll', () => {
             if (ticking) return; ticking = true;
             requestAnimationFrame(() => {
                 ticking = false;
-                const y = window.scrollY, phone = window.innerWidth <= 650;
+                const y = window.scrollY, phone = window.innerWidth <= 650, byHand = performance.now() - movedAt < 1600;
+                if (byHand) movedAt = Math.max(movedAt, performance.now() - 1200);   // the glide after the finger is lifted
                 const nearBottom = window.innerHeight + y >= document.documentElement.scrollHeight - 80;
-                if (!phone || y < 120 || nearBottom) document.body.classList.remove('note-dock-tucked');
+                if (!phone || y < 120 || nearBottom || !byHand) document.body.classList.remove('note-dock-tucked');
                 else if (y > lastY + 6) document.body.classList.add('note-dock-tucked');
                 else if (y < lastY - 6) document.body.classList.remove('note-dock-tucked');
                 lastY = y;

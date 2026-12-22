@@ -168,11 +168,18 @@ html.ask-page[data-theme="dark"] img {filter: invert(1) hue-rotate(180deg);}
 #ask-result-actions:not(:empty) {margin-top: 12px; justify-content: stretch;}
 #ask-result-actions .ask-button {flex: 1; min-height: 48px; font-size: 1rem;}
 #ask-line-list {margin: 0; padding-left: 1.3em;}
-.ask-page body[data-receiving] .ask-links, .ask-page body[data-from-google] :is(#ask-paste, #ask-setup) {display: none;}   /* only the result */
+.ask-page body[data-receiving] .ask-links, .ask-page body[data-from-google] :is(#ask-paste, #ask-setup, #photo-setup) {display: none;}   /* only the result */
 .ask-page summary {font-weight: 700; cursor: pointer;}
 .ask-page details ol {padding-left: 1.4em;}
 .ask-page details li {margin-bottom: 8px;}
 .ask-page .ask-form-actions .ask-button {min-height: 46px;}
 .ask-muted {color: #71827a; font-size: .88rem;}
+#photo-setup h2 {margin: 18px 0 8px; color: #1f4d42;}
+#photo-setup > p {margin: 8px 0;}
+#photo-setup a {color: #0f766e; font-weight: 700;}
+.photo-blocks {display: grid; gap: 6px; max-width: 340px; margin: 0 0 14px; padding: 12px; border-radius: 14px; background: #eef2f0; font-size: .92rem; line-height: 1.7;}
+.photo-blocks > div {padding: 7px 12px; border-radius: 10px; background: #fff;}
+.photo-blocks .photo-in {margin-left: 22px;}
+.photo-blocks i {padding: 0 6px; border-radius: 6px; background: #dcebfb; color: #1d5fa8; font-style: normal; white-space: nowrap;}
 .ask-links {text-align: center;}
 .ask-links a {color: #0f766e; font-weight: 700;}

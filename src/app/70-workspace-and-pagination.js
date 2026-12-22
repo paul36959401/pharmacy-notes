@@ -75,6 +75,7 @@ function initializeDriveWorkspace(){
         await notePersistence.flush();
         if(notePersistence.hasPendingCloud()){message.textContent='這個科目仍有待同步內容，請先完成同步再切換。';select.value=boot.book;select.disabled=false;return;}
         // A normal web page can switch subjects directly (no Apps Script frame any more).
+        noteBrowse.keepSizeForNextSubject();
         location.href=next==='__shopping'?new URL('shopping.html',boot.appUrl).href:boot.appUrl+'?book='+encodeURIComponent(next);
     };
     document.getElementById('drive-quota').onclick=async()=>{
@@ -91,8 +92,9 @@ function initializeDriveWorkspace(){
 const noteBrowse=(()=>{
     const allowed=new Set([-1,0,1,3,5,10,20]);   // -1 = 捲動載入 (load more while scrolling)
     const STEP=20;let infinite=false,loaded=STEP,loadObserver=null;
-    let size=5,page=0,items=[],lastContext=null,pendingId=null,restored=false,initialized=false,saved={},storageKey='',printState=null,hold=null,scrollFrame=0,composing=false,scrollHold=null;
-    const consumedClicks=new WeakMap();
+    let size=1,page=0,items=[],lastContext=null,pendingId=null,restored=false,initialized=false,saved={},storageKey='',printState=null,hold=null,scrollFrame=0,composing=false,scrollHold=null;
+    const consumedClicks=new WeakMap(),KEPT_SIZE='nd-page-size-next';
+    function keepSizeForNextSubject(){try{sessionStorage.setItem(KEPT_SIZE,JSON.stringify({size:infinite?-1:size,at:Date.now()}));}catch(_){}}
     const el=id=>document.getElementById(id);
     const normalContext=()=>JSON.stringify(['',false,null,null]);
     function context(){return JSON.stringify([el('search-input').value.trim().toLowerCase(),!!isStarFilterActive,activeCategoryFilterId||null,randomDrawState.active?randomDrawState.selectedIds:null]);}
@@ -266,7 +268,14 @@ const noteBrowse=(()=>{
         if(initialized)return;initialized=true;
         let hash=2166136261;for(const c of (noteDriveBoot.workspace||noteDriveBoot.appUrl||SCRIPT_URL))hash=Math.imul(hash^c.charCodeAt(0),16777619);
         storageKey='pharmacy-note-reading-v1-'+noteDriveBoot.book+'-'+(hash>>>0).toString(36);
-        try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};if(allowed.has(saved.size)){infinite=saved.size===-1;size=infinite?0:saved.size;}}catch(_){saved={};}
+        // Every opening starts with one note per page, on every device (the owner's choice); another number lasts until the
+        // site is opened again, also over a change of subject. `saved` still remembers which note was open.
+        try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};}catch(_){saved={};}
+        try{
+            const kept=JSON.parse(sessionStorage.getItem(KEPT_SIZE)||'null');sessionStorage.removeItem(KEPT_SIZE);
+            if(kept&&allowed.has(kept.size)&&Date.now()-kept.at<60000){infinite=kept.size===-1;size=infinite?0:kept.size;}
+        }catch(_){}
+        if(saved.size!==size&&Number.isSafeInteger(saved.page))saved.page=size?Math.floor(saved.page*Math.max(0,Number(saved.size)||0)/size):0;
         setupLoadMore();
         const search=el('search-input');search.enterKeyHint='search';
         search.addEventListener('keydown',event=>{
@@ -337,7 +346,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+24:18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */

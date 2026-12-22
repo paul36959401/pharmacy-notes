@@ -54,6 +54,7 @@ const browser = await chromium.launch();
 const problems = [];
 async function open(label, {fresh = true, serviceWorkers = 'block'} = {}) {
     const context = await browser.newContext({viewport: {width: 1100, height: 900}, serviceWorkers});
+    await context.addInitScript(() => {try {sessionStorage.setItem('nd-page-size-next', JSON.stringify({size: 5, at: Date.now()}));} catch (_) {}});   // the site opens with 1 note per page; these tests look at 5
     await drive.install(context);
     const page = await context.newPage();
     page.on('console', m => {if (m.type() === 'error') problems.push(label + ' console: ' + m.text());});

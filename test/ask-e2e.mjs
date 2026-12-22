@@ -3,13 +3,14 @@
 import {readFile} from 'node:fs/promises';
 import {extname, join, normalize} from 'node:path';
 import {createRequire} from 'node:module';
+import {createPhotoInbox} from './photo-inbox-mock.mjs';
 import {createMockDrive} from './mock-drive.mjs';
 const require = createRequire(import.meta.url);
 const {chromium} = require('/opt/npm-tools/node_modules/playwright');
 const sharp = require('/opt/npm-tools/node_modules/sharp');
 const SITE = new URL('..', import.meta.url).pathname, ORIGIN = 'https://paul36959401.github.io', BASE = ORIGIN + '/pharmacy-notes/';
 const SHOTS = process.env.SHOTS || '';
-const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.zip': 'application/zip'};
+const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.zip': 'application/zip', '.wasm': 'application/wasm', '.gs': 'text/plain; charset=utf-8'};
 const results = [];
 const check = (name, ok, detail = '') => {results.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || !detail ? '' : ' — ' + detail));};
 
@@ -223,6 +224,52 @@ try {
     check('phone: the ⋯ menu is inside the screen', await small.evaluate(() => {const r = document.querySelector('.ask-menu').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;}));
     await small.touchscreen.tap(60, 60); check('tap outside closes the menu', !(await small.locator('.ask-menu').count()));
     await small.locator('#ask-helper').tap(); await shot(small, 'phone-help');
+
+    /* 6. pictures straight from the iPhone's photo album: the real tools/photo-inbox.gs puts them into the (pretend) Drive */
+    const inbox = await createPhotoInbox(drive), heic = await readFile(join(SITE, 'test/iphone-photo.heic')), screenshot = await noise(620, 460), small1 = await photo(500, 300, 'one');
+    const photoFiles = () => [...drive.files.values()].filter(f => /^photo-/.test(f.name) && !f.trashed), send = (n, buffer) => inbox.post({image: buffer.toString('base64').replace(/(.{76})/g, '$1\r\n'), n: String(n)});
+    check('小程式: opening its address says that it works', /^✅ 小程式可以用了/.test(inbox.get()));
+    const replies = [send(1, screenshot), send(2, heic), send(3, small1), send(1, small1)];
+    check('小程式: every picture is confirmed', JSON.stringify(replies) === JSON.stringify(['第 1 張放好了 ✓', '第 2 張放好了 ✓', '第 3 張放好了 ✓', '第 1 張放好了 ✓']), JSON.stringify(replies));
+    const stored = photoFiles(), groupOf = f => f.name.split('-')[1];
+    check('小程式: originals unchanged, right types, shared together = one group', stored.length === 4 && stored[0].content.equals(screenshot) && stored[1].content.equals(heic) && stored.map(f => f.mimeType).join() === 'image/png,image/heic,image/jpeg,image/jpeg'
+        && new Set(stored.slice(0, 3).map(groupOf)).size === 1 && groupOf(stored[3]) !== groupOf(stored[0]) && stored.every(f => drive.files.get(f.parents[0]).name === '題目暫存區'), stored.map(f => f.name + ' ' + f.mimeType).join());
+    const refused = [inbox.post({image: Buffer.from('<html>this is no picture at all, only a long text to be refused</html>').toString('base64'), n: '1'}), inbox.post({n: '2'}), inbox.raw('not json'), inbox.post({image: '題'.repeat(80), n: '1'})];
+    check('小程式: anything that is not a picture is refused with a reason', refused.every(t => /^❌ .*(不是圖片|沒有收到圖片)/.test(t)) && photoFiles().length === 4, JSON.stringify(refused));
+    check('小程式: field names typed differently on the phone do not matter', inbox.post({Image: small1.toString('base64'), N: '1'}) === '第 1 張放好了 ✓' && photoFiles().length === 5);
+    for (const f of photoFiles().slice(4)) f.trashed = true;
+
+    await page.goto(BASE + '?book=pharmacology'); await signIn(page); await page.waitForTimeout(500); await page.click('#dock-ask');
+    const album = page.locator('#ask-list > ul .ask-item', {hasText: '3 張圖片'}), single = page.locator('#ask-list > ul .ask-item', {hasText: '1 張圖片'});
+    await album.waitFor({timeout: 30000}); await single.waitFor({timeout: 30000});
+    check('window: pictures shared together are one question, others are their own', await album.count() === 1 && await single.count() === 1 && /從相簿丟進來/.test(await album.textContent()) && inboxFiles().every(f => !/photos/.test(f.content.toString())));
+    await album.locator('.ask-head').click(); await page.waitForTimeout(400); await shot(page, 'pc-photos');
+    const shown = await album.locator('.ask-pictures img').evaluateAll(list => Promise.all(list.map(async i => {await i.decode(); return [i.naturalWidth, i.naturalHeight, i.src.slice(5, 15)].join();})));
+    check('window: all three pictures are shown, also the iPhone photo (HEIC)', shown.length === 3 && /^620,460/.test(shown[0]) && /^1600,1200,image\/jpeg/.test(shown[1]) && /^500,300/.test(shown[2]), JSON.stringify(shown));
+    check('window: action row of a picture-only question', await album.locator('.ask-main').textContent() === '變成新筆記' && !(await album.locator('.ask-answer-label').count()));
+    await album.locator('.ask-pictures button').nth(1).click(); await page.waitForSelector('#imageViewer.active #image-viewer-img:not([hidden])', {timeout: 20000}); await page.keyboard.press('Escape');
+    check('window: a press shows the photo big', !(await page.locator('#imageViewer.active').count()) && await page.locator('#askModal.active').count() === 1);
+    // a picture of the same group that arrives later
+    const late = drive.add({name: stored[0].name.replace('-01.png', '-04.jpg'), mimeType: 'image/jpeg', parents: stored[0].parents, content: small1});
+    await page.keyboard.press('Escape'); await page.click('#dock-ask'); await page.locator('#ask-list > ul .ask-item', {hasText: '4 張圖片'}).waitFor({timeout: 20000});
+    check('window: a picture that arrives later joins its group', true);
+    const four = page.locator('#ask-list > ul .ask-item', {hasText: '4 張圖片'}); if (!(await four.locator('.ask-body').count())) await four.locator('.ask-head').click();
+    await four.locator('[data-ask="new"]').click(); await page.waitForSelector('#noteModal.active', {timeout: 30000});
+    const placed = await page.evaluate(async () => Promise.all([...document.querySelectorAll('#modal-text img')].map(async i => {await i.decode(); const c = document.createElement('canvas'), x = c.getContext('2d', {colorSpace: 'display-p3'}); c.width = i.naturalWidth; c.height = i.naturalHeight; x.drawImage(i, 0, 0);
+        return {size: i.naturalWidth + 'x' + i.naturalHeight, type: i.src.slice(5, 15), src: i.src, red: [...x.getImageData(200, 100, 1, 1, {colorSpace: 'display-p3'}).data].slice(0, 3)};})));
+    check('new note: all pictures in the order they were chosen, originals (not the small copies)', placed.map(p => p.size).join() === '620x460,1600x1200,500x300,500x300' && placed[0].src === 'data:image/png;base64,' + screenshot.toString('base64'), placed.map(p => p.size + p.type).join());
+    check('new note: the iPhone photo is a JPEG every browser can show, colours kept', placed[1].type.startsWith('image/jpeg') && [234, 51, 35].every((v, i) => Math.abs(v - placed[1].red[i]) < 8), JSON.stringify(placed[1].red));
+    await shot(page, 'pc-photos-note'); await page.click('#noteModal .btn-save');
+    await page.waitForFunction(() => document.querySelector('#askModal.active .ask-done-toggle'), null, {timeout: 30000});
+    await page.waitForFunction(() => !JSON.parse(localStorage.getItem('nd-ask-marks') || '{}') || !Object.keys(JSON.parse(localStorage.getItem('nd-ask-marks') || '{}')).length, null, {timeout: 20000});
+    check('after saving: every picture of the group is marked, the originals stay in Drive', [...stored.slice(0, 3), late].every(f => f.appProperties?.ndDone === '1' && !f.trashed) && !stored[3].appProperties?.ndDone);
+    await single.locator('.ask-head').click(); await page.locator('.ask-open [data-ask="menu"]').click(); await page.click('.ask-menu [data-ask="delete"]'); await single.waitFor({state: 'detached', timeout: 20000});
+    check('delete: the picture goes to the Drive bin', stored[3].trashed && !stored[0].trashed);
+    await page.goto(BASE + 'ask.html?setup=photos'); await pc.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    check('setup page: the steps for the photo album are open', await page.locator('#photo-setup[open]').count() === 1); await page.waitForTimeout(300); await page.click('#photo-copy'); await page.waitForFunction(() => /已複製/.test(document.getElementById('photo-copied').textContent));
+    check('setup page: one press copies the whole 小程式', (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r/g, '') === await readFile(join(SITE, 'tools/photo-inbox.gs'), 'utf8')); if (SHOTS) await page.screenshot({path: SHOTS + '/pc-photo-setup.png', fullPage: true});
+    await small.goto(BASE + 'ask.html?setup=photos'); await small.waitForTimeout(300); if (SHOTS) await small.screenshot({path: SHOTS + '/phone-photo-setup.png', fullPage: true});
+    check('setup page on the phone: nothing sticks out sideways', await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 } catch (error) {check('test ran to the end', false, String(error.stack || error).slice(0, 900));}
 if (problems.length) {check('no script errors', false, problems.join(' | '));} else check('no script errors', true);
 await browser.close();

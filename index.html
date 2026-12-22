@@ -12,12 +12,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v52">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v52">
-<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v52">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v52">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v52">
-<script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
+<link rel="stylesheet" href="css/notes-font.css?v=2026-12-22-pages-v53">
+<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v53">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v53">
+<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v53">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v53">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v53">
+<script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}
+/* the parts of the notes font that the last visit started with: read now, so the first note does not change its letters while drawing */
+try{var u=(localStorage.getItem('nd-font-first')||'').split(','),i=0;document.fonts.forEach(function(f){if(u.indexOf(String(i++))>=0)f.load().catch(function(){});});}catch(e){}</script>
 </head>
 <body>
 <div id="site-gate" class="site-gate" role="dialog" aria-modal="true" aria-labelledby="site-gate-title">
@@ -81,7 +84,7 @@
   <form id="note-page-jump"><input id="note-page-input" type="text" inputmode="numeric" enterkeyhint="go" pattern="[0-9０-９]*" maxlength="9" autocomplete="off" title="輸入頁碼，按 Enter 或離開欄位即可前往" aria-label="頁碼，按 Enter 或離開欄位前往"><span id="note-page-total"></span><button class="toolbar-sr-only" type="submit">前往這一頁</button></form>
   <button id="note-page-next" type="button" data-note-page-hold="1" title="下一頁（D；長按連翻）" aria-label="下一頁"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   <button id="note-page-last" type="button" title="最後一頁" aria-label="最後一頁"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9-14 7 7-7 7"/></svg></button>
-  <label class="note-reader-size"><span class="toolbar-sr-only">每頁筆記數</span><select id="note-page-size" aria-label="每頁筆記數"><option value="1">1 則/頁</option><option value="3">3 則/頁</option><option value="5" selected>5 則/頁</option><option value="10">10 則/頁</option><option value="20">20 則/頁</option><option value="0">全部</option><option value="-1">捲動載入</option></select></label>
+  <label class="note-reader-size"><span class="toolbar-sr-only">每頁筆記數</span><select id="note-page-size" aria-label="每頁筆記數"><option value="1" selected>1 則/頁</option><option value="3">3 則/頁</option><option value="5">5 則/頁</option><option value="10">10 則/頁</option><option value="20">20 則/頁</option><option value="0">全部</option><option value="-1">捲動載入</option></select></label>
   <span id="note-page-summary" role="status" aria-live="polite"></span>
   <p id="note-reader-message" role="status" hidden></p>
 </nav>
@@ -448,6 +451,8 @@
                 <li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。<b>電腦</b>：點書籤列的「存到筆記」。</li>
                 <li>按畫面上綠色的「存到筆記」。題目、圖片和回答就會出現在這裡。</li>
             </ol>
+            <h4>只有圖片：從 iPhone 相簿直接丟進來</h4>
+            <p>在相簿選圖片 → 分享 → 「丟進暫存區」，不用打開這個網站。第一次要照<a href="ask.html?setup=photos" target="_blank">這裡的步驟</a>設定一次（先電腦、再手機）。</p>
             <h4>電腦也可以用小幫手</h4>
             <p>已經裝了小幫手（擴充功能）的電腦，更新後在 Google AI 那一頁按 🛍 就直接存好，不會另外開分頁。<a href="shopping.html?helper=1" target="_blank">安裝和更新步驟</a></p>
             <h4>都沒有設定的時候</h4>
@@ -498,10 +503,10 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-22-pages-v52"></script>
-<script src="js/auth.js?v=2026-12-22-pages-v52"></script>
-<script src="js/drive-server.js?v=2026-12-22-pages-v52"></script>
-<script src="js/ask-box.js?v=2026-12-22-pages-v52"></script>
-<script src="js/boot.js?v=2026-12-22-pages-v52"></script>
+<script src="js/config.js?v=2026-12-22-pages-v53"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v53"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v53"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v53"></script>
+<script src="js/boot.js?v=2026-12-22-pages-v53"></script>
 </body>
 </html>

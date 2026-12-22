@@ -1007,3 +1007,25 @@ body.note-reader-docked #note-cloud-news {bottom: calc(var(--note-reader-dock-he
 @media (max-width: 650px) {
   #fold-tools button {min-height: 34px; padding: 4px 10px;}
 }
+
+/* ==================== v53 ==================== */
+/* ---------- 筆記的字體：思源黑體（css/notes-font.css），比系統字體粗一點、好讀；粗體再明顯加粗 ----------
+   只用在筆記內容（看和編輯都一樣），按鈕和選單不變。從別的地方貼進來的字也用同一種字體，看起來才整齊。 */
+:root {--note-font: NotesTC, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI Symbol", sans-serif;}
+:is(.note-text, .note-title-display, #modal-text, #note-title-input, #askModal :is(.ask-question, .ask-answer)) {font-family: var(--note-font);}
+:is(.note-text, #modal-text, #askModal :is(.ask-question, .ask-answer)) {font-weight: 500;}
+:is(.note-text, #modal-text, #askModal .ask-answer) :is(b, strong) {font-weight: 800;}
+:is(.note-text, #modal-text) :is([style*="font-family"], font[face]):not(code, pre, kbd, [data-note-math]) {font-family: inherit !important;}
+:is(.note-text, #modal-text) :is([style*="font-weight: normal"], [style*="font-weight:normal"], [style*="font-weight: 400"], [style*="font-weight:400"], [style*="font-weight: 300"], [style*="font-weight:300"]) {font-weight: 500 !important;}
+:is(.note-text, #modal-text) :is([style*="font-weight: bold"], [style*="font-weight:bold"], [style*="font-weight: 600"], [style*="font-weight:600"], [style*="font-weight: 700"], [style*="font-weight:700"]) {font-weight: 800 !important;}
+/* ---------- 手機底部：翻頁那一排在上面，整塊離 iPhone 最下面的橫線遠一點（以前常常滑到橫線，畫面就跑掉） ---------- */
+@media (max-width: 650px) {
+  :root {--dock-gap: max(30px, calc(env(safe-area-inset-bottom, 0px) + 8px));}
+  #note-reader-dock {bottom: var(--dock-gap); touch-action: manipulation; -webkit-user-select: none; user-select: none;}
+  #note-reader-dock > .note-page-dock {order: -1;}
+  #note-reader-dock :is(button, select, label) {touch-action: manipulation;}   /* 連按翻頁＝翻頁，不會變成放大畫面 */
+  #note-reader-dock input {-webkit-user-select: text; user-select: text;}
+  body.note-dock-tucked #note-reader-dock {transform: translateX(-50%) translateY(calc(100% + var(--dock-gap) + 16px));}
+  body.note-reader-docked {padding-bottom: calc(var(--note-reader-dock-height, 110px) + var(--dock-gap) + 20px);}
+  body.note-reader-docked :is(.preview-mode-toast, #note-cloud-news) {bottom: calc(var(--note-reader-dock-height, 110px) + var(--dock-gap) + 10px);}
+}

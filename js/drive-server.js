@@ -659,6 +659,25 @@ const noteDriveServer = (() => {
        site, so devices never overwrite each other. Marks that change later are outside the text, in appProperties:
        ndTurns = how many questions, ndDone = how many there were when it was dealt with (ndDone >= ndTurns = done). */
     const ASK_FOLDER_NAME = '題目暫存區';
+    /* Pictures without a question: sent from the iPhone's photo album (tools/photo-inbox.gs, photo-<group>-<number>.<ext>)
+       or put into the folder by hand. One group = one question. The pictures themselves are the item: nothing is written
+       until it is dealt with, so two devices looking at the same time cannot make two of it. */
+    const ASK_PICTURE = /^image\/(png|jpeg|gif|webp|bmp|avif|hei[cf])$/;
+    function photoGroups(files) {
+        const groups = new Map();
+        for (const f of files) {
+            if (!ASK_PICTURE.test(f.mimeType || '') || /^ask-/.test(f.name)) continue;
+            const m = /^photo-([0-9a-z]{8,})-(\d+)\./.exec(f.name), key = m ? m[1] : f.id;
+            groups.set(key, [...(groups.get(key) || []), {f, n: m ? Number(m[2]) : 0}]);
+        }
+        return [...groups.values()].map(group => {
+            group.sort((a, b) => a.n - b.n || Date.parse(a.f.createdTime) - Date.parse(b.f.createdTime));
+            const first = group[0].f, photos = group.map(p => p.f.id);
+            // A picture that arrives after the others were dealt with makes the group open again: nothing is hidden unseen.
+            return {fileId: first.id, id: first.id, createdAt: Date.parse(first.createdTime) || 0, sum: 'photos-' + photos.length + '-' + photos.at(-1), turns: 1,
+                done: group.every(p => Number(p.f.appProperties?.ndDone) > 0) ? 1 : 0, photos};
+        });
+    }
     let askFolders = null;
     async function askFolderIds(create) {
         if (askFolders?.length) return askFolders;
@@ -674,9 +693,9 @@ const noteDriveServer = (() => {
         async list() {
             await ready();
             const folders = await askFolderIds(false);
-            const files = (await Promise.all(folders.map(id => list("'" + id + "' in parents and trashed=false", 'id,name,createdTime,modifiedTime,appProperties', 'createdTime desc')))).flat();
-            return files.filter(f => /^ask-(?!img-).+\.json$/.test(f.name)).map(f => ({fileId: f.id, id: f.name.slice(4, -5), createdAt: Date.parse(f.createdTime) || 0,
-                sum: f.appProperties?.ndSum || '', turns: Number(f.appProperties?.ndTurns) || 1, done: Number(f.appProperties?.ndDone) || 0}));
+            const files = (await Promise.all(folders.map(id => list("'" + id + "' in parents and trashed=false", 'id,name,mimeType,createdTime,modifiedTime,appProperties', 'createdTime desc')))).flat();
+            return photoGroups(files).concat(files.filter(f => /^ask-(?!img-).+\.json$/.test(f.name)).map(f => ({fileId: f.id, id: f.name.slice(4, -5), createdAt: Date.parse(f.createdTime) || 0,
+                sum: f.appProperties?.ndSum || '', turns: Number(f.appProperties?.ndTurns) || 1, done: Number(f.appProperties?.ndDone) || 0})));
         },
         async read(fileId) {await ready(); return JSON.parse(await mediaText(fileId));},
         async picture(fileId) {await ready(); return mediaBlob(fileId);},
@@ -700,9 +719,9 @@ const noteDriveServer = (() => {
             }
             return {fileId: (await createFile({name: 'ask-' + item.id + '.json', parents, mimeType: 'application/json', appProperties: marks}, JSON.stringify(item), 'application/json', 'id')).id, state: 'added'};
         },
-        async mark(fileId, done) {
+        async mark(fileIds, done) {
             await ready(); guardWrite();
-            await api('/files/' + encodeURIComponent(fileId) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: {ndDone: String(done)}})});
+            for (const fileId of [fileIds].flat()) await api('/files/' + encodeURIComponent(fileId) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: {ndDone: String(done)}})});
         },
         async trash(fileIds) {await ready(); for (const id of fileIds) await trashFile(id).catch(error => {if (error.status !== 404) throw error;});}
     };

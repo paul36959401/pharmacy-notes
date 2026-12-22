@@ -1,6 +1,8 @@
 /* Source: 99-ask-inbox.js */
 /* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
  * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
+ * Pictures alone come from the iPhone's photo album (捷徑「丟進暫存區」→ tools/photo-inbox.gs → the Drive folder); pictures
+ * that were shared together are one question (`file.photos`).
  * One Drive file per item (js/drive-server.js → ask), so devices never overwrite each other; shared code in js/ask-box.js.
  * 放成摺疊筆記／加到現有的筆記 fill the normal editor: question and pictures as they are, the AI's answer inside a 摺疊區
  * 「AI 回答（待確認）」, so it stays apart from the owner's own words. He looks, adds what he wants and saves. */
@@ -18,12 +20,27 @@ const noteAskInbox = (() => {
     const marks = readJson(MARKS, {});
 
     /* ---------- the list ---------- */
+    /* Only pictures: the item is put together here (small copies are kept on this device, the originals stay in Drive). */
+    async function photoItem(file) {
+        const images = [];
+        for (const id of file.photos) {
+            const blob = await noteDriveServer.ask.picture(id);
+            try {const p = await box.picture(await box.showable(blob)); images.push({src: p.src, w: p.w, h: p.h, ...(p.blob ? {file: id} : {})});}
+            catch (error) {if (/讀取失敗/.test(error.message)) throw error; images.push({src: unreadable(), w: 480, h: 160, file: id, broken: true});}
+        }
+        return {v: 1, id: file.id, from: 'photos', url: '', title: images.length + ' 張圖片', savedAt: file.createdAt, turns: [{q: '', images, a: ''}]};
+    }
+    function unreadable() {
+        const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'); canvas.width = 480; canvas.height = 160;
+        ctx.fillStyle = '#f1f5f3'; ctx.fillRect(0, 0, 480, 160); ctx.fillStyle = '#71827a'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('這張圖片打不開', 240, 88);
+        return canvas.toDataURL('image/png');
+    }
     async function load(file) {
         const known = items.get(file.fileId);
         if (known && known.sum === file.sum && known.turns.length === file.turns) return known;
         let item = await box.store.get('items', file.fileId).catch(() => null);
         if (!item || item.sum !== file.sum || item.turns.length !== file.turns) {
-            item = await noteDriveServer.ask.read(file.fileId);
+            item = file.photos ? await photoItem(file) : await noteDriveServer.ask.read(file.fileId);
             if (!Array.isArray(item?.turns)) throw new Error('這一題的內容讀不出來。');
             item.sum = file.sum;
             void box.store.put('items', file.fileId, item).catch(() => {});
@@ -59,7 +76,7 @@ const noteAskInbox = (() => {
     }
     /* Load what the open window shows (newest first, a few at a time). */
     async function fill() {
-        const list = files.filter(f => !items.has(f.fileId) && (!isDone(f) || showDone));
+        const list = files.filter(f => items.get(f.fileId)?.sum !== f.sum && (!isDone(f) || showDone));
         let n = 0, failed = 0;
         await Promise.all(Array.from({length: 4}, async () => {
             while (n < list.length && isOpen()) {const file = list[n++]; try {await load(file); paintItem(file.fileId);} catch (_) {failed++;}}
@@ -85,7 +102,8 @@ const noteAskInbox = (() => {
             '<span class="ask-head-text"><span class="ask-title">' + escapeHtml(item.title || '（沒有文字的題目）') + '</span><span class="ask-meta">' + escapeHtml(meta) + '</span></span>' +
             '<svg class="ask-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     }
-    const metaOf = (item, extra = '') => [dayOf(item.savedAt || Date.now()), item.turns.length > 1 ? item.turns.length + ' 個問答' : '', answered(item) ? '' : '還沒有回答', extra].filter(Boolean).join('・');
+    const timeOf = ms => new Date(ms).toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false});
+    const metaOf = (item, extra = '') => item.from === 'photos' ? dayOf(item.savedAt) + ' ' + timeOf(item.savedAt) + '・從相簿丟進來' : [dayOf(item.savedAt || Date.now()), item.turns.length > 1 ? item.turns.length + ' 個問答' : '', answered(item) ? '' : '還沒有回答', extra].filter(Boolean).join('・');
     function bodyHtml(file, item) {
         const many = item.turns.length > 1, books = noteDriveBoot?.books || [];
         let html = item.rough ? '<p class="ask-rough">這一題存的時候，Google 頁面的樣子和平常不一樣，所以先存下整頁的文字。請對照原本的頁面看有沒有少；告訴 Claude，可以把讀取方式修好。</p>' : '';
@@ -123,7 +141,7 @@ const noteAskInbox = (() => {
         if (picking) startPicker();
         status();
     }
-    const emptyHtml = () => !loadedAt && !files.length && box.canSend() ? '<p class="ask-empty">讀取中…</p>' : '<div class="ask-empty"><p><b>還沒有題目。</b></p><p>先在 Google「AI 模式」問，回答出來後從那一頁存過來：</p><ul><li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。</li><li><b>電腦</b>：點書籤列的「存到筆記」，或按 🛍 小幫手。</li></ul><p>第一次使用，請按右下角的「怎麼設定」。</p></div>';
+    const emptyHtml = () => !loadedAt && !files.length && box.canSend() ? '<p class="ask-empty">讀取中…</p>' : '<div class="ask-empty"><p><b>還沒有題目。</b></p><p>先在 Google「AI 模式」問，回答出來後從那一頁存過來：</p><ul><li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。</li><li><b>電腦</b>：點書籤列的「存到筆記」，或按 🛍 小幫手。</li></ul><p>只有圖片：在 iPhone 的相簿選圖片 → 分享 → 「丟進暫存區」。</p><p>第一次使用，請按右下角的「怎麼設定」。</p></div>';
     function paintItem(fileId) {
         const node = $('ask-list')?.querySelector('[data-ask-id="' + CSS.escape(fileId) + '"]'), file = files.find(f => f.fileId === fileId);
         if (!node || !file) return;
@@ -188,8 +206,9 @@ const noteAskInbox = (() => {
         for (const turn of turns) {
             const list = [];
             for (const p of turn.images || []) {
+                if (p.broken) {showPreviewModeToast('有一張圖片打不開，沒有放進筆記。'); continue;}
                 if (!p.file) {list.push(p.src); continue;}
-                try {const blob = await noteDriveServer.ask.picture(p.file); list.push(await readImageFile(new File([blob], 'picture', {type: /^image\//.test(blob.type) ? blob.type : 'image/jpeg'})));} catch (_) {list.push(p.src);}
+                try {const blob = await box.showable(await noteDriveServer.ask.picture(p.file)); list.push(await readImageFile(new File([blob], 'picture', {type: /^image\//.test(blob.type) ? blob.type : 'image/jpeg'})));} catch (_) {list.push(p.src);}
             }
             out.push(list);
         }
@@ -256,7 +275,7 @@ const noteAskInbox = (() => {
     async function sendMarks() {
         if (!box.canSend()) return;
         for (const [fileId, done] of Object.entries(marks)) {
-            try {await noteDriveServer.ask.mark(fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
+            try {await noteDriveServer.ask.mark(files.find(f => f.fileId === fileId)?.photos || fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
             if (marks[fileId] === done) {delete marks[fileId]; writeJson(MARKS, marks);}
         }
     }
@@ -265,7 +284,7 @@ const noteAskInbox = (() => {
         try {
             for (const file of list) {
                 const item = await load(file).catch(() => null);
-                await noteDriveServer.ask.trash([file.fileId, ...(item ? picturesOf(item).map(p => p.file).filter(Boolean) : [])]);
+                await noteDriveServer.ask.trash(file.photos || [file.fileId, ...(item ? picturesOf(item).map(p => p.file).filter(Boolean) : [])]);
                 files = files.filter(f => f.fileId !== file.fileId); items.delete(file.fileId); void box.store.remove('items', file.fileId).catch(() => {});
             }
             if (!files.some(f => f.fileId === opened)) opened = '';
@@ -379,7 +398,7 @@ const noteAskInbox = (() => {
         }
         if (picture) {
             const [i, n] = picture.dataset.askPicture.split(',').map(Number), p = items.get(file.fileId)?.turns[i]?.images[n]; if (!p) return;
-            openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await noteDriveServer.ask.picture(p.file));} catch (_) {return p.src;}} : p.src); return;
+            openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await box.showable(await noteDriveServer.ask.picture(p.file)));} catch (_) {return p.src;}} : p.src); return;
         }
         if (action === 'menu') {openMenu(file, node, event.target.closest('[data-ask]')); return;}
         if (target) {await toNote(file, {noteId: target.dataset.askNote, turnNumbers: pickedTurns}); return;}

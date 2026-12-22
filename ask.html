@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="存題目">
 <title>題目暫存區｜藥學筆記雲端</title>
-<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v52">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v53">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';}catch(e){}</script>
 </head>
 <body>
@@ -38,12 +38,49 @@
     <p><b>之後每次</b>：在 Google AI 問完 → 點上面的<b>網址列</b> → 打「<b>存到</b>」→ 點清單裡的「存到筆記」→ 按畫面上的綠色按鈕。</p>
     <p class="ask-muted">網站以後改版，書籤不用重做。</p>
   </details>
+  <details id="photo-setup" class="ask-card">
+    <summary>iPhone 相簿：做「丟進暫存區」（只要一次）</summary>
+    <p>做好以後：在相簿選圖片 → <b>分享</b> → 點「<b>丟進暫存區</b>」。不用打開筆記網站，也不用先登入。</p>
+    <h2>一、在電腦上：放小程式</h2>
+    <ol>
+      <li>按這裡：<button type="button" id="photo-copy" class="ask-button ask-main">複製小程式</button><span id="photo-copied" role="status"></span></li>
+      <li>打開 <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">Google Apps Script 的新專案</a>（要用<b>存放筆記的那個 Google 帳號</b>）。</li>
+      <li>點一下寫程式的地方 → <b>Ctrl+A</b> 全選 → <b>Ctrl+V</b> 貼上 → <b>Ctrl+S</b> 儲存。</li>
+      <li>右上角「<b>部署</b>」→「<b>新增部署作業</b>」→ 左邊齒輪 ⚙ 選「<b>網頁應用程式</b>」。</li>
+      <li>「執行身分」選<b>我</b>；「誰可以存取」選<b>所有人</b> →「部署」。</li>
+      <li>按「<b>授予存取權</b>」→ 選你的帳號。看到「Google 尚未驗證這個應用程式」時：按「<b>進階</b>」→「<b>前往…（不安全）</b>」→「允許」。這是你自己的小程式，所以 Google 沒有驗證過。</li>
+      <li>複製「<b>網頁應用程式</b>」下面的網址（結尾是 <b>/exec</b>），貼到瀏覽器打開。看到「<b>✅ 小程式可以用了</b>」就成功。</li>
+      <li>把這個網址用 LINE 傳給自己。它就像鑰匙，<b>不要給別人</b>。</li>
+    </ol>
+    <h2>二、在 iPhone 上：做捷徑</h2>
+    <p>做好會長這樣：</p>
+    <div class="photo-blocks" role="img" aria-label="捷徑的內容，由上到下：接收影像；重複每一個；Base64 編碼重複項目；取得 URL 內容；結束重複；顯示通知重複結果">
+      <div><b>接收</b> <i>影像</i> 從 <i>分享表單</i></div>
+      <div><b>重複</b> <i>捷徑輸入</i> 裡的每一個項目</div>
+      <div class="photo-in">用 Base64 <b>編碼</b> <i>重複項目</i></div>
+      <div class="photo-in"><b>取得</b> <i>你的網址</i> 的內容<br>方法 <i>POST</i>・要求內文 <i>JSON</i><br>image ＝ <i>Base64 已編碼</i><br>n ＝ <i>重複索引</i></div>
+      <div><b>結束重複</b></div>
+      <div><b>顯示通知</b> <i>重複結果</i></div>
+    </div>
+    <ol>
+      <li>打開「<b>捷徑</b>」App → 右上角「<b>＋</b>」。點最上面的名稱 → 重新命名成「<b>丟進暫存區</b>」。</li>
+      <li>點 <b>ⓘ</b> → 打開「<b>在分享表單中顯示</b>」→ 完成。最上面會多一格「接收…」：點它的藍字，<b>只留「影像」</b>打勾。</li>
+      <li>搜尋動作「<b>重複</b>」→ 加入「<b>重複每一個</b>」。藍字要是「捷徑輸入」。</li>
+      <li>搜尋「<b>Base64</b>」→ 加入「<b>Base64 編碼</b>」。按住它，<b>拖到「重複」和「結束重複」的中間</b>；藍字要是「<b>重複項目</b>」（不是的話，點它 → 選取變數 → 重複項目）。</li>
+      <li>搜尋「<b>URL</b>」→ 加入「<b>取得 URL 內容</b>」，拖到 Base64 的下面，也在「結束重複」的<b>上面</b>。網址那格貼上剛剛傳給自己的網址。</li>
+      <li>點這一格的「<b>顯示更多</b>」（或小箭頭）：方法選 <b>POST</b>，要求內文選 <b>JSON</b>。然後加兩個「<b>文字</b>」欄位：<br>・鍵打 <b>image</b>，值選變數「<b>Base64 已編碼</b>」<br>・鍵打 <b>n</b>，值選變數「<b>重複索引</b>」</li>
+      <li>搜尋「<b>通知</b>」→ 加入「<b>顯示通知</b>」，放在<b>最下面</b>（「結束重複」的下面）。裡面的字刪掉，選變數「<b>重複結果</b>」。按「完成」。</li>
+      <li>試一次：相簿選兩張圖片 → 分享 → 往下滑 → 點「丟進暫存區」。第一次會問能不能連到 script.google.com，選「<b>永遠允許</b>」。</li>
+    </ol>
+    <p>看到通知「<b>第 1 張放好了 ✓</b>」就成功了。想讓它排在前面：分享選單最下面「編輯動作…」→ 按「丟進暫存區」的 <b>＋</b>。</p>
+    <p class="ask-muted">一起選的圖片會放在同一題。原圖直接存進你的 Google 雲端硬碟，不會壓縮。不同版本的 iPhone，按鈕名稱可能差一兩個字。</p>
+  </details>
   <p class="ask-links"><a href="./?inbox=1">打開筆記網站的題目暫存區 →</a></p>
 </main>
-<script src="js/config.js?v=2026-12-22-pages-v52"></script>
-<script src="js/auth.js?v=2026-12-22-pages-v52"></script>
-<script src="js/drive-server.js?v=2026-12-22-pages-v52"></script>
-<script src="js/ask-box.js?v=2026-12-22-pages-v52"></script>
-<script src="js/ask-page.js?v=2026-12-22-pages-v52"></script>
+<script src="js/config.js?v=2026-12-22-pages-v53"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v53"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v53"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v53"></script>
+<script src="js/ask-page.js?v=2026-12-22-pages-v53"></script>
 </body>
 </html>

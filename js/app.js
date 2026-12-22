@@ -8848,6 +8848,7 @@ function initializeDriveWorkspace(){
         await notePersistence.flush();
         if(notePersistence.hasPendingCloud()){message.textContent='這個科目仍有待同步內容，請先完成同步再切換。';select.value=boot.book;select.disabled=false;return;}
         // A normal web page can switch subjects directly (no Apps Script frame any more).
+        noteBrowse.keepSizeForNextSubject();
         location.href=next==='__shopping'?new URL('shopping.html',boot.appUrl).href:boot.appUrl+'?book='+encodeURIComponent(next);
     };
     document.getElementById('drive-quota').onclick=async()=>{
@@ -8864,8 +8865,9 @@ function initializeDriveWorkspace(){
 const noteBrowse=(()=>{
     const allowed=new Set([-1,0,1,3,5,10,20]);   // -1 = 捲動載入 (load more while scrolling)
     const STEP=20;let infinite=false,loaded=STEP,loadObserver=null;
-    let size=5,page=0,items=[],lastContext=null,pendingId=null,restored=false,initialized=false,saved={},storageKey='',printState=null,hold=null,scrollFrame=0,composing=false,scrollHold=null;
-    const consumedClicks=new WeakMap();
+    let size=1,page=0,items=[],lastContext=null,pendingId=null,restored=false,initialized=false,saved={},storageKey='',printState=null,hold=null,scrollFrame=0,composing=false,scrollHold=null;
+    const consumedClicks=new WeakMap(),KEPT_SIZE='nd-page-size-next';
+    function keepSizeForNextSubject(){try{sessionStorage.setItem(KEPT_SIZE,JSON.stringify({size:infinite?-1:size,at:Date.now()}));}catch(_){}}
     const el=id=>document.getElementById(id);
     const normalContext=()=>JSON.stringify(['',false,null,null]);
     function context(){return JSON.stringify([el('search-input').value.trim().toLowerCase(),!!isStarFilterActive,activeCategoryFilterId||null,randomDrawState.active?randomDrawState.selectedIds:null]);}
@@ -9039,7 +9041,14 @@ const noteBrowse=(()=>{
         if(initialized)return;initialized=true;
         let hash=2166136261;for(const c of (noteDriveBoot.workspace||noteDriveBoot.appUrl||SCRIPT_URL))hash=Math.imul(hash^c.charCodeAt(0),16777619);
         storageKey='pharmacy-note-reading-v1-'+noteDriveBoot.book+'-'+(hash>>>0).toString(36);
-        try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};if(allowed.has(saved.size)){infinite=saved.size===-1;size=infinite?0:saved.size;}}catch(_){saved={};}
+        // Every opening starts with one note per page, on every device (the owner's choice); another number lasts until the
+        // site is opened again, also over a change of subject. `saved` still remembers which note was open.
+        try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};}catch(_){saved={};}
+        try{
+            const kept=JSON.parse(sessionStorage.getItem(KEPT_SIZE)||'null');sessionStorage.removeItem(KEPT_SIZE);
+            if(kept&&allowed.has(kept.size)&&Date.now()-kept.at<60000){infinite=kept.size===-1;size=infinite?0:kept.size;}
+        }catch(_){}
+        if(saved.size!==size&&Number.isSafeInteger(saved.page))saved.page=size?Math.floor(saved.page*Math.max(0,Number(saved.size)||0)/size):0;
         setupLoadMore();
         const search=el('search-input');search.enterKeyHint='search';
         search.addEventListener('keydown',event=>{
@@ -9110,7 +9119,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+24:18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */
@@ -11848,6 +11857,38 @@ const noteLinkedImages = (() => {
     }
     return {initialize, run, pending, count};
 })();
+
+/* Source: 97-note-font.js */
+/* The font of the notes (css/notes-font.css) comes in about 100 small files, one per group of characters. The browser only
+ * fetches what is on screen, which would show other letters for a moment whenever a note needs a new group. So once the site
+ * has settled the rest is read quietly, a few at a time (4 MB, the first time from the internet, later from this device), and
+ * the groups the first screen needed are remembered: the head of index.html asks for them right away next time. */
+const noteFont = (() => {
+    'use strict';
+    const FIRST = 'nd-font-first', pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const faces = () => [...(document.fonts || [])].map((face, n) => ({face, n})).filter(f => /^["']?NotesTC["']?$/.test(f.face.family));
+    const idle = () => new Promise(resolve => window.requestIdleCallback ? requestIdleCallback(resolve, {timeout: 3000}) : setTimeout(resolve, 50));
+    async function readAhead() {
+        await document.fonts.ready;
+        const all = faces(), first = all.filter(f => f.face.status === 'loaded').map(f => f.n).slice(0, 45);
+        try {if (first.length) localStorage.setItem(FIRST, first.join());} catch (_) {}
+        if (navigator.connection?.saveData || navigator.onLine === false) return;
+        // The files with the highest numbers hold the most used characters.
+        const rest = all.filter(f => f.face.status === 'unloaded').reverse();
+        while (rest.length) {
+            await idle(); await noteTypingIdle();
+            if (document.hidden) {await pause(2000); continue;}
+            await Promise.all(rest.splice(0, 3).map(f => f.face.load().catch(() => {})));
+            await pause(120);
+        }
+    }
+    function start() {
+        if (!document.fonts) return;
+        const wait = setInterval(() => {if (!window.noteDriveStartupComplete) return; clearInterval(wait); setTimeout(() => void readAhead(), 5000);}, 500);
+    }
+    return {start};
+})();
+noteFont.start();
 /* Source: 98-appearance.js */
 /* Appearance: light / dark / follow the device, and the phone bottom bar that tucks
  * away while reading. The chosen theme is applied before the page draws (index.html). */
@@ -11895,15 +11936,21 @@ const noteAppearance = (() => {
             select.onchange = () => {try {localStorage.setItem(READING[name][0], select.value);} catch (_) {} applyReading();};
         }
     }
+    /* Only a finger that moves over the note hides the bar. Turning a page also scrolls (to the start of the note), and
+       then the page buttons must stay where they are, ready for the next tap. */
     function setupDock() {
-        let lastY = window.scrollY, ticking = false;
+        let lastY = window.scrollY, ticking = false, movedAt = -1e6;
+        const moved = event => {if (!event.target?.closest?.('#note-reader-dock')) movedAt = performance.now();};
+        for (const type of ['touchmove', 'wheel']) window.addEventListener(type, moved, {passive: true, capture: true});
+        window.addEventListener('pointerdown', event => {if (event.target?.closest?.('#note-reader-dock')) movedAt = -1e6;}, {passive: true, capture: true});
         window.addEventListener('scroll', () => {
             if (ticking) return; ticking = true;
             requestAnimationFrame(() => {
                 ticking = false;
-                const y = window.scrollY, phone = window.innerWidth <= 650;
+                const y = window.scrollY, phone = window.innerWidth <= 650, byHand = performance.now() - movedAt < 1600;
+                if (byHand) movedAt = Math.max(movedAt, performance.now() - 1200);   // the glide after the finger is lifted
                 const nearBottom = window.innerHeight + y >= document.documentElement.scrollHeight - 80;
-                if (!phone || y < 120 || nearBottom) document.body.classList.remove('note-dock-tucked');
+                if (!phone || y < 120 || nearBottom || !byHand) document.body.classList.remove('note-dock-tucked');
                 else if (y > lastY + 6) document.body.classList.add('note-dock-tucked');
                 else if (y < lastY - 6) document.body.classList.remove('note-dock-tucked');
                 lastY = y;
@@ -11944,6 +11991,8 @@ const noteAppearance = (() => {
 /* Source: 99-ask-inbox.js */
 /* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
  * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
+ * Pictures alone come from the iPhone's photo album (捷徑「丟進暫存區」→ tools/photo-inbox.gs → the Drive folder); pictures
+ * that were shared together are one question (`file.photos`).
  * One Drive file per item (js/drive-server.js → ask), so devices never overwrite each other; shared code in js/ask-box.js.
  * 放成摺疊筆記／加到現有的筆記 fill the normal editor: question and pictures as they are, the AI's answer inside a 摺疊區
  * 「AI 回答（待確認）」, so it stays apart from the owner's own words. He looks, adds what he wants and saves. */
@@ -11961,12 +12010,27 @@ const noteAskInbox = (() => {
     const marks = readJson(MARKS, {});
 
     /* ---------- the list ---------- */
+    /* Only pictures: the item is put together here (small copies are kept on this device, the originals stay in Drive). */
+    async function photoItem(file) {
+        const images = [];
+        for (const id of file.photos) {
+            const blob = await noteDriveServer.ask.picture(id);
+            try {const p = await box.picture(await box.showable(blob)); images.push({src: p.src, w: p.w, h: p.h, ...(p.blob ? {file: id} : {})});}
+            catch (error) {if (/讀取失敗/.test(error.message)) throw error; images.push({src: unreadable(), w: 480, h: 160, file: id, broken: true});}
+        }
+        return {v: 1, id: file.id, from: 'photos', url: '', title: images.length + ' 張圖片', savedAt: file.createdAt, turns: [{q: '', images, a: ''}]};
+    }
+    function unreadable() {
+        const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'); canvas.width = 480; canvas.height = 160;
+        ctx.fillStyle = '#f1f5f3'; ctx.fillRect(0, 0, 480, 160); ctx.fillStyle = '#71827a'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('這張圖片打不開', 240, 88);
+        return canvas.toDataURL('image/png');
+    }
     async function load(file) {
         const known = items.get(file.fileId);
         if (known && known.sum === file.sum && known.turns.length === file.turns) return known;
         let item = await box.store.get('items', file.fileId).catch(() => null);
         if (!item || item.sum !== file.sum || item.turns.length !== file.turns) {
-            item = await noteDriveServer.ask.read(file.fileId);
+            item = file.photos ? await photoItem(file) : await noteDriveServer.ask.read(file.fileId);
             if (!Array.isArray(item?.turns)) throw new Error('這一題的內容讀不出來。');
             item.sum = file.sum;
             void box.store.put('items', file.fileId, item).catch(() => {});
@@ -12002,7 +12066,7 @@ const noteAskInbox = (() => {
     }
     /* Load what the open window shows (newest first, a few at a time). */
     async function fill() {
-        const list = files.filter(f => !items.has(f.fileId) && (!isDone(f) || showDone));
+        const list = files.filter(f => items.get(f.fileId)?.sum !== f.sum && (!isDone(f) || showDone));
         let n = 0, failed = 0;
         await Promise.all(Array.from({length: 4}, async () => {
             while (n < list.length && isOpen()) {const file = list[n++]; try {await load(file); paintItem(file.fileId);} catch (_) {failed++;}}
@@ -12028,7 +12092,8 @@ const noteAskInbox = (() => {
             '<span class="ask-head-text"><span class="ask-title">' + escapeHtml(item.title || '（沒有文字的題目）') + '</span><span class="ask-meta">' + escapeHtml(meta) + '</span></span>' +
             '<svg class="ask-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     }
-    const metaOf = (item, extra = '') => [dayOf(item.savedAt || Date.now()), item.turns.length > 1 ? item.turns.length + ' 個問答' : '', answered(item) ? '' : '還沒有回答', extra].filter(Boolean).join('・');
+    const timeOf = ms => new Date(ms).toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false});
+    const metaOf = (item, extra = '') => item.from === 'photos' ? dayOf(item.savedAt) + ' ' + timeOf(item.savedAt) + '・從相簿丟進來' : [dayOf(item.savedAt || Date.now()), item.turns.length > 1 ? item.turns.length + ' 個問答' : '', answered(item) ? '' : '還沒有回答', extra].filter(Boolean).join('・');
     function bodyHtml(file, item) {
         const many = item.turns.length > 1, books = noteDriveBoot?.books || [];
         let html = item.rough ? '<p class="ask-rough">這一題存的時候，Google 頁面的樣子和平常不一樣，所以先存下整頁的文字。請對照原本的頁面看有沒有少；告訴 Claude，可以把讀取方式修好。</p>' : '';
@@ -12066,7 +12131,7 @@ const noteAskInbox = (() => {
         if (picking) startPicker();
         status();
     }
-    const emptyHtml = () => !loadedAt && !files.length && box.canSend() ? '<p class="ask-empty">讀取中…</p>' : '<div class="ask-empty"><p><b>還沒有題目。</b></p><p>先在 Google「AI 模式」問，回答出來後從那一頁存過來：</p><ul><li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。</li><li><b>電腦</b>：點書籤列的「存到筆記」，或按 🛍 小幫手。</li></ul><p>第一次使用，請按右下角的「怎麼設定」。</p></div>';
+    const emptyHtml = () => !loadedAt && !files.length && box.canSend() ? '<p class="ask-empty">讀取中…</p>' : '<div class="ask-empty"><p><b>還沒有題目。</b></p><p>先在 Google「AI 模式」問，回答出來後從那一頁存過來：</p><ul><li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。</li><li><b>電腦</b>：點書籤列的「存到筆記」，或按 🛍 小幫手。</li></ul><p>只有圖片：在 iPhone 的相簿選圖片 → 分享 → 「丟進暫存區」。</p><p>第一次使用，請按右下角的「怎麼設定」。</p></div>';
     function paintItem(fileId) {
         const node = $('ask-list')?.querySelector('[data-ask-id="' + CSS.escape(fileId) + '"]'), file = files.find(f => f.fileId === fileId);
         if (!node || !file) return;
@@ -12131,8 +12196,9 @@ const noteAskInbox = (() => {
         for (const turn of turns) {
             const list = [];
             for (const p of turn.images || []) {
+                if (p.broken) {showPreviewModeToast('有一張圖片打不開，沒有放進筆記。'); continue;}
                 if (!p.file) {list.push(p.src); continue;}
-                try {const blob = await noteDriveServer.ask.picture(p.file); list.push(await readImageFile(new File([blob], 'picture', {type: /^image\//.test(blob.type) ? blob.type : 'image/jpeg'})));} catch (_) {list.push(p.src);}
+                try {const blob = await box.showable(await noteDriveServer.ask.picture(p.file)); list.push(await readImageFile(new File([blob], 'picture', {type: /^image\//.test(blob.type) ? blob.type : 'image/jpeg'})));} catch (_) {list.push(p.src);}
             }
             out.push(list);
         }
@@ -12199,7 +12265,7 @@ const noteAskInbox = (() => {
     async function sendMarks() {
         if (!box.canSend()) return;
         for (const [fileId, done] of Object.entries(marks)) {
-            try {await noteDriveServer.ask.mark(fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
+            try {await noteDriveServer.ask.mark(files.find(f => f.fileId === fileId)?.photos || fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
             if (marks[fileId] === done) {delete marks[fileId]; writeJson(MARKS, marks);}
         }
     }
@@ -12208,7 +12274,7 @@ const noteAskInbox = (() => {
         try {
             for (const file of list) {
                 const item = await load(file).catch(() => null);
-                await noteDriveServer.ask.trash([file.fileId, ...(item ? picturesOf(item).map(p => p.file).filter(Boolean) : [])]);
+                await noteDriveServer.ask.trash(file.photos || [file.fileId, ...(item ? picturesOf(item).map(p => p.file).filter(Boolean) : [])]);
                 files = files.filter(f => f.fileId !== file.fileId); items.delete(file.fileId); void box.store.remove('items', file.fileId).catch(() => {});
             }
             if (!files.some(f => f.fileId === opened)) opened = '';
@@ -12322,7 +12388,7 @@ const noteAskInbox = (() => {
         }
         if (picture) {
             const [i, n] = picture.dataset.askPicture.split(',').map(Number), p = items.get(file.fileId)?.turns[i]?.images[n]; if (!p) return;
-            openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await noteDriveServer.ask.picture(p.file));} catch (_) {return p.src;}} : p.src); return;
+            openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await box.showable(await noteDriveServer.ask.picture(p.file)));} catch (_) {return p.src;}} : p.src); return;
         }
         if (action === 'menu') {openMenu(file, node, event.target.closest('[data-ask]')); return;}
         if (target) {await toNote(file, {noteId: target.dataset.askNote, turnNumbers: pickedTurns}); return;}

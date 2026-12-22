@@ -95,7 +95,17 @@
         try {await navigator.clipboard.writeText(code); $('ask-copied').textContent = ' 已複製 ✓';}
         catch (_) {prompt('請把下面的字全部複製：', code);}
     };
-    if (params.has('setup')) {$('ask-setup').open = true; $('ask-paste').before($('ask-setup'));}   // the steps first
+    /* 小程式 for the iPhone's photo album: read as soon as the steps are opened, so that one tap copies it. */
+    let photoCode = null;
+    const readPhotoCode = () => photoCode ||= fetch('tools/photo-inbox.gs?v=' + encodeURIComponent(config.release)).then(r => {if (!r.ok) throw new Error('HTTP ' + r.status); return r.text();}).catch(error => {photoCode = null; throw error;});
+    $('photo-setup').addEventListener('toggle', () => {if ($('photo-setup').open) readPhotoCode().catch(() => {});});
+    $('photo-copy').onclick = async () => {
+        let code = '';
+        try {code = await readPhotoCode();} catch (_) {$('photo-copied').textContent = ' 讀取失敗，請檢查網路後再按一次'; return;}
+        try {await navigator.clipboard.writeText(code); $('photo-copied').textContent = ' 已複製 ✓';}
+        catch (_) {prompt('請把下面的字全部複製：', code);}
+    };
+    if (params.has('setup')) {const steps = $(params.get('setup') === 'photos' ? 'photo-setup' : 'ask-setup'); steps.open = true; $('ask-paste').before(steps);}   // the steps first
     box.form($('ask-form-host'), {onSaved: entry => send(entry.item.title).then(() => $('ask-result').scrollIntoView({block: 'start', behavior: 'smooth'}))});
     window.addEventListener('online', () => void send());
     if (location.hash.startsWith('#data=')) {void unpack(location.hash.slice(6)); void line();}

@@ -3,6 +3,8 @@
  * An item = {v, id, from: 'google-ai' | 'paste', url, title, savedAt, turns: [{q, images: [{src, w, h, file?}], a}]}
  *   q = the question (plain text), a = the AI's answer (clean HTML), src = the picture itself or a smaller copy of it,
  *   file = Drive id of the original when src is the smaller copy.
+ * Pictures dropped in from the iPhone's photo album have no such file: the window builds the same shape from the pictures
+ * themselves (photoItem in 99-ask-inbox.js, from: 'photos').
  */
 window.NoteAskBox = (() => {
     'use strict';
@@ -94,6 +96,35 @@ window.NoteAskBox = (() => {
             return {src, w, h, blob};
         } finally {URL.revokeObjectURL(url);}
     }
+
+    /* iPhone photos are HEIC; only Apple's browsers can show that. → the same blob, or a full-size JPEG of it. */
+    async function isHeic(blob) {
+        if (/^image\/hei[cf]/i.test(blob.type)) return true;
+        const head = new TextDecoder('latin1').decode(await blob.slice(0, 12).arrayBuffer());
+        return /^....ftyp(hei[cxms]|hev[cxms]|mif1|msf1)$/s.test(head);
+    }
+    async function drawnHere(blob) {
+        const url = URL.createObjectURL(blob);
+        try {
+            const image = new Image(); image.src = url; await image.decode();
+            const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+            const ctx = canvas.getContext('2d'); if (!ctx) return null;
+            ctx.drawImage(image, 0, 0);
+            const made = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .95)); canvas.width = canvas.height = 1;
+            return made?.type === 'image/jpeg' && made.size > 2000 ? made : null;
+        } catch (_) {return null;} finally {URL.revokeObjectURL(url);}
+    }
+    let heicWorker = null, heicJobs = new Map(), heicNumber = 0;
+    function decodedByLibrary(blob) {
+        if (!heicWorker) {
+            heicWorker = new Worker(new URL('js/heic-worker.js?v=' + encodeURIComponent(window.NOTE_SITE_CONFIG?.release || ''), document.baseURI));
+            const stop = message => {const jobs = heicJobs; heicJobs = new Map(); heicWorker?.terminate(); heicWorker = null; for (const job of jobs.values()) job.reject(new Error(message));};
+            heicWorker.onerror = () => stop('圖片轉換程式讀取失敗，請檢查網路後再試一次。');
+            heicWorker.onmessage = ({data}) => {const job = heicJobs.get(data.id); heicJobs.delete(data.id); if (data.error) job?.reject(new Error(data.error)); else job?.resolve(data.blob);};
+        }
+        return blob.arrayBuffer().then(buffer => new Promise((resolve, reject) => {const id = ++heicNumber; heicJobs.set(id, {resolve, reject}); heicWorker.postMessage({id, buffer}, [buffer]);}));
+    }
+    const showable = async blob => await isHeic(blob) ? await drawnHere(blob) || await decodedByLibrary(blob) : blob;
 
     /* ---------- the waiting line: kept on this device until Drive has it ---------- */
     /* turns: [{q, pictures: [blob or {src, w, h}], a}] */
@@ -212,5 +243,5 @@ window.NoteAskBox = (() => {
     /* The bookmark「存到筆記」(Chrome on the iPhone and on the computer): runs the reader (extension/ask.js) on the Google page.
        It loads the reader from this site each time, so the bookmark never has to be made again. Plain ASCII, no spaces. */
     const bookmark = () => 'javascript:(()=>{fetch("' + new URL('extension/ask.js', document.baseURI).href + '?"+Date.now()).then(r=>r.text()).then(t=>{(0,eval)(t);__ndAskGrab.run()}).catch(e=>alert(e))})()';
-    return {store, clean, keyOf, textOf, add, waiting, send, canSend, form, bookmark, plainAnswer};
+    return {store, clean, keyOf, textOf, picture, showable, add, waiting, send, canSend, form, bookmark, plainAnswer};
 })();

@@ -52,6 +52,7 @@ const browser = await chromium.launch();
 const problems = [];
 async function open(label, {fresh = true, serviceWorkers = 'block'} = {}) {
     const context = await browser.newContext({viewport: {width: 1100, height: 900}, serviceWorkers});
+    await context.addInitScript(() => {try {sessionStorage.setItem('nd-page-size-next', JSON.stringify({size: 5, at: Date.now()}));} catch (_) {}});   // the site opens with 1 note per page; these tests look at 5
     await drive.install(context);
     const page = await context.newPage();
     page.on('console', m => {if (m.type() === 'error') problems.push(label + ' console: ' + m.text());});
@@ -491,6 +492,7 @@ try {
     // Phones: swipe left/right to change page.
     {
         const phone = await browser.newContext({viewport: {width: 390, height: 800}, hasTouch: true, isMobile: true, serviceWorkers: 'block'});
+        await phone.addInitScript(() => {try {sessionStorage.setItem('nd-page-size-next', JSON.stringify({size: 5, at: Date.now()}));} catch (_) {}});   // the site opens with 1 note per page; these tests look at 5
         await drive.install(phone);
         const p = await phone.newPage();
         p.on('dialog', d => d.accept());
@@ -730,6 +732,7 @@ try {
         const phoneImg = await png(360, 220, '#2563eb', 'phone');
         const safariImg = await png(300, 200, '#16a34a', 'safari');
         const phone = await browser.newContext({viewport: {width: 390, height: 800}, serviceWorkers: 'block'});
+        await phone.addInitScript(() => {try {sessionStorage.setItem('nd-page-size-next', JSON.stringify({size: 5, at: Date.now()}));} catch (_) {}});   // the site opens with 1 note per page; these tests look at 5
         await phone.addInitScript(() => {
             const original = HTMLCanvasElement.prototype.toBlob;
             HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
@@ -1366,6 +1369,7 @@ try {
         const phoneId = await make(page, '手機47', long); await page.waitForTimeout(3000);
         await page.waitForFunction(() => /同步完成/.test(document.getElementById('status-text')?.textContent || ''), null, {timeout: 60000}).catch(() => {});
         const phone = await page.context().browser().newContext({viewport: {width: 390, height: 760}, hasTouch: true, isMobile: true, serviceWorkers: 'block'}); await drive.install(phone); const P = await phone.newPage(); P.on('dialog', d => d.accept());
+        await phone.addInitScript(() => {try {sessionStorage.setItem('nd-page-size-next', JSON.stringify({size: 5, at: Date.now()}));} catch (_) {}});   // the site opens with 1 note per page; these tests look at 5
         await P.goto(page.url()); await P.evaluate(() => localStorage.setItem('nd-allow-write', '1')); await P.reload(); await signInAndWait(P); await P.waitForFunction(() => notesData.some(n => n.title === '手機47'), null, {timeout: 60000}); await P.waitForTimeout(1500);
         await P.evaluate(id => locateNote(id), phoneId); await P.waitForTimeout(2000);
         const touch = await phone.newCDPSession(P), finger = async (from, to) => {await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 200, y: from}]}); for (let i = 1; i <= 10; i++) {await touch.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 200, y: from + (to - from) * i / 10}]}); await P.waitForTimeout(20);} await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await P.waitForTimeout(600);};

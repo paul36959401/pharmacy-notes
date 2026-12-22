@@ -24,6 +24,13 @@
   - Drive folder `藥學筆記雲端工作台/題目暫存區`: one `ask-<id>.json` per conversation (+ `ask-img-…` for big originals). Marks in
     appProperties: `ndKey` (same conversation = same key; `askKey` in save.js and `keyOf` in ask-box.js must stay the same),
     `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
+  - Pictures straight from the iPhone's photo album (v53): 捷徑「丟進暫存區」 → `tools/photo-inbox.gs` (the owner's own Apps Script web
+    app; its address is the key, so never put it in this public repo) → files `photo-<group>-<number>.<ext>` in the same Drive
+    folder. Shared together = one group = one question (owner's choice). `photoGroups` (drive-server.js) makes list entries with
+    `photos: [ids]`; nothing is written until `mark` (ndDone on every picture) or delete. Any other picture put into that folder
+    by hand shows up as its own question. HEIC → full-size JPEG in `showable()` (ask-box.js; `js/heic-worker.js` + `assets/heif`,
+    libheif, LGPL-3.0, loaded only for such a photo). Steps: `ask.html?setup=photos`. When `photo-inbox.gs` changes, the owner has
+    to paste it again and deploy a new version of the SAME deployment (管理部署作業 → 編輯 → 新版本), so the address stays.
   - Nothing goes into a note by itself: 放成摺疊筆記 fills the normal editor (question + pictures, the answer inside a 摺疊區
     「AI 回答（待確認）」, so AI text stays apart from his own); `note-editor-closed` (60-persistence.js) then marks it done. The
     便條紙 made by v48–v50 (`html` field) are still shown by `99-structure.js`.
@@ -46,7 +53,7 @@
   loaded only when a formula is on screen (src/app/99-math.js). Never write formulas as plain √[…] text.
 
 - Bottom bar (`#note-reader-dock`, built in `src/app/85-search-navigation.js`): subject menu + quick icons + search stops
-  + page buttons in one row (phone: page buttons on a second row). `layoutDock()` marks the first group on each line
+  + page buttons in one row (phone: page buttons on a row of their own, on top). `layoutDock()` marks the first group on each line
   (`data-line-start`) so the thin separators are only drawn between groups on the same line. The owner uses the site
   in half of a 27-inch screen and uses 第一頁／最後一頁 often: keep those buttons, keep it one row there.
 - 備忘錄 (`src/app/99-memo.js`): the green check under each note's star + a free text box, all subjects together, in the
@@ -109,6 +116,16 @@
   `data-tool-label` / `data-tool-detail` (tooltip), no `title`. `#editor-palette` = colour palette for mouse and finger.
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
+- Font of the notes (v53; `--note-font` at the end of `css/theme.css`, only note text, titles and the editor, not buttons): Noto Sans TC
+  variable from this site (`assets/fonts/notes`, `css/notes-font.css`, OFL), text 500, bold 800: the owner found the system font too
+  thin. About 100 slices by unicode-range + `greek.woff2` (Source Sans 3) for Greek and small numbers; all faces must have the same
+  `font-weight` range or the browser ignores the odd one. `97-note-font.js` reads the rest quietly after start and remembers the
+  slices of the first screen (`nd-font-first`, asked for in the head of index.html), so letters do not change shape while he looks.
+- Every opening starts with 1 note per page on every device (the owner's choice); a change lasts for that visit (`keepSizeForNextSubject`
+  carries it over a change of subject). Older tests set 5 with an init script. Test for this, the font and the phone bar:
+  `node test/harness.mjs test/reading.js` (all must PASS).
+- Phone bottom bar: page buttons on the TOP row and `--dock-gap` (30 px or more) under the bar, because he kept hitting the iPhone's
+  home line. It hides only while a finger scrolls the note (`setupDock`), never when a page is turned.
 - Phone reading (≤650 px): star / number / check / tags are one row on top of the card, text uses the full width. The top bar
   tucks away (`note-top-tucked`) only for finger scrolling, so jumps to a note never see the free space change.
 - Tables (`src/app/31-note-tables.js`): always go through `tableGrid()` (cells can be merged; never use `cellIndex`). Widths =
