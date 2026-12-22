@@ -1313,6 +1313,42 @@ try {
         check(missing === 1 && JSON.parse(pointer().content.toString()).head.pages.every(p => !drive.files.get(p.fileId).trashed), 'daily check: a page missing from Drive is stored again');
         await other.context.close();
     }
+    // v46: another device's note is announced within seconds, by name; the sync panel shows both counts.
+    {
+        await page.waitForTimeout(1500);
+        const other = await open('v46-phone'), B = other.page;
+        await B.evaluate(() => localStorage.setItem('nd-allow-write', '1')); await B.reload(); await signInAndWait(B);
+        const isSynced = p => p.waitForFunction(() => /同步完成/.test(document.getElementById('status-text')?.textContent || ''), null, {timeout: 60000}).then(() => true, () => false);
+        await isSynced(B); await isSynced(page); await page.evaluate(() => document.querySelector('#note-cloud-news:not([hidden]) .cloud-news-main')?.click()); await page.waitForTimeout(2500);
+        const add = (p, title) => p.evaluate(async title => {openAddModal(); await new Promise(r => setTimeout(r, 250)); document.getElementById('note-title-input').value = title; document.getElementById('modal-text').innerHTML = '<p>' + title + '</p>'; document.getElementById('noteModal').dispatchEvent(new Event('input', {bubbles: true})); await new Promise(r => setTimeout(r, 300)); closeModal();}, title);
+        const seen = async (title, ms) => {const t = Date.now(); const ok = await page.waitForFunction(t => {const el = document.getElementById('note-cloud-news'); return el && !el.hidden && el.textContent.includes(t);}, title, {timeout: ms}).then(() => true, () => false); return ok ? Date.now() - t : 0;};
+        const panel = () => page.evaluate(() => {notePersistence.refreshStatus(); return {text: document.getElementById('sync-detail-plain').textContent, button: !document.getElementById('sync-news').hidden, notes: notesData.length};});
+        await add(B, '手機新增一'); const first = await seen('「手機新增一」', 20000), before = await panel();
+        await page.evaluate(() => document.querySelector('.cloud-news-close').click());        // × : quiet about this note …
+        await B.evaluate(async () => {await openEditModal(notesData.find(n => n.title === '手機新增一').id); await new Promise(r => setTimeout(r, 250)); document.getElementById('modal-text').insertAdjacentHTML('beforeend', '<p>再補一行</p>'); document.getElementById('noteModal').dispatchEvent(new Event('input', {bubbles: true})); await new Promise(r => setTimeout(r, 300)); closeModal();});
+        await isSynced(B); const again = await seen('手機新增一', 12000);
+        await page.evaluate(() => document.getElementById('sync-news').click()); await page.waitForTimeout(2500); await isSynced(page); const after = await panel();
+        check(first > 0 && first < 12000 && before.text.includes('這台 ' + before.notes + ' 則・雲端 ' + (before.notes + 1) + ' 則') && before.button && !again && after.notes === before.notes + 1 && !after.button
+            && after.text.includes('這台 ' + after.notes + ' 則・雲端 ' + after.notes + ' 則') && await page.evaluate(() => /再補一行/.test(notesData.find(n => n.title === '手機新增一').text)),
+            'a note from another device is announced by name after ' + first + ' ms; × keeps quiet about it; the sync panel shows both counts and updates: ' + JSON.stringify({before, after}));
+        const calls = []; const watch = r => {if (/googleapis\.com/.test(r.url()) && r.method() !== 'OPTIONS') calls.push(decodeURIComponent(r.url()));};
+        await page.waitForTimeout(8000); page.on('request', watch); await page.waitForTimeout(12000); page.off('request', watch);
+        const small = calls.filter(u => /fields=trashed,sha256Checksum,appProperties$/.test(u)).length;   // (the once-a-day page check may fall into these seconds too)
+        check(small >= 1 && small <= 6 && calls.filter(u => /alt=media/.test(u)).length <= 1, 'while nothing changes, only a tiny checksum request every few seconds: ' + small + ' in 12 s');
+        // A slow device that keeps losing the race raises its hand (ndTurn): the others let it save first …
+        const pointer = () => [...drive.files.values()].find(f => f.name === 'nd-pointer-pharmacology.json');
+        const hand = v => {const p = pointer(); p.appProperties = {...p.appProperties}; if (v) p.appProperties.ndTurn = v; else delete p.appProperties.ndTurn;};
+        const inCloud = () => {const head = JSON.parse(pointer().content.toString()).head; return head.count;};
+        const status = () => page.evaluate(() => document.getElementById('status-text').textContent);
+        const n0 = inCloud(); hand('slowone1.aaaaaa'); await add(page, '讓路一'); await page.waitForTimeout(6000);
+        await page.evaluate(() => noteDriveCloud.askTurn()); const kept = pointer().appProperties.ndTurn === 'slowone1.aaaaaa';   // (never replaces a hand that is up)
+        const held = inCloud() === n0, said = await status(); hand(''); const t1 = Date.now(); await page.waitForFunction(() => /同步完成/.test(document.getElementById('status-text').textContent), null, {timeout: 30000}); const went = Date.now() - t1;
+        // … but not forever: a hand of a device that was closed is taken down after 40 s and the note is saved.
+        hand('closed01.bbbbbb'); const t2 = Date.now(); await add(page, '讓路二'); await page.waitForTimeout(4000); await page.waitForFunction(() => /同步完成/.test(document.getElementById('status-text').textContent), null, {timeout: 60000}); const max = Date.now() - t2; await page.waitForTimeout(1500);
+        check(held && kept && /等另一台裝置先存/.test(said) && went < 8000 && max > 30000 && max < 55000 && inCloud() === n0 + 2 && !pointer().appProperties.ndTurn,
+            'a slower device may save first; an abandoned request is dropped: ' + JSON.stringify({held, kept, said, went, max, left: pointer().appProperties.ndTurn || ''}));
+        await other.context.close();
+    }
     await context.close();
 } catch (error) {
     console.error('TEST ERROR', error); process.exitCode = 1;

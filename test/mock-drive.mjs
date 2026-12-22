@@ -85,7 +85,7 @@ export function createMockDrive() {
             const f = files.get(m[1]);
             if (!f) return error(404, 'File not found');
             if (method === 'DELETE') {files.delete(f.id); return {status: 204, headers: {}, body: ''};}
-            if (method === 'PATCH') {const change = JSON.parse(body.toString('utf8') || '{}'); if ('trashed' in change) f.trashed = !!change.trashed; f.modifiedTime = now(); stats.writes++; return json(200, {id: f.id});}
+            if (method === 'PATCH') {const change = JSON.parse(body.toString('utf8') || '{}'); if ('trashed' in change) f.trashed = !!change.trashed; if (change.appProperties) {f.appProperties = {...f.appProperties, ...change.appProperties}; for (const k of Object.keys(f.appProperties)) if (f.appProperties[k] === null) delete f.appProperties[k];} f.modifiedTime = now(); stats.writes++; return json(200, {id: f.id});}
             if (m[2]) return {status: 200, headers: {'content-type': 'text/plain'}, body: 'OCR 文字：' + f.name};
             if (s.get('alt') === 'media' && f.name.startsWith('nd-catalog-')) stats.catalogDownloads = (stats.catalogDownloads || 0) + 1;
             if (s.get('alt') === 'media') return {status: 200, headers: {'content-type': f.mimeType}, body: f.content};

@@ -15,5 +15,5 @@ cp -r .gitignore CLAUDE.md README.md index.html shopping.html manifest.webmanife
 rm -f /home/claude/pharmacy-notes/test/.seed.json
 cd /home/claude/pharmacy-notes && git add -A && git commit -q -m "$1
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" && git -c push.negotiate=true push 2>&1 | tail -1
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" && git -c push.negotiate=true push 2>&1 | tail -1
 echo "released $day-$new"

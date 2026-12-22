@@ -56,9 +56,16 @@
     common ancestor; `mergeStrays()` (6 s after a save) does the same for devices that are already closed.
   - Same note changed on both sides: `45-note-merge.js` joins line by line; same line = ours stays, the other whole note goes
     to 筆記版本 (`source: 'sync-conflict'`, kept 60 days). If the note is open in the editor, `joinOutsideChange` joins on save.
-  - `checkCloud()` every 20 s while visible: only announces (`61-cloud-news.js`, 「有 N 則新筆記」); the owner chose that the
+  - `checkCloud()` every 6 s while visible (3 s for 5 minutes after another device saved, 30 s after 10 idle minutes): `peek`
+    asks only for the pointer's checksum. It only announces (`61-cloud-news.js`, 「有 N 則新筆記」); the owner chose that the
     screen changes only after a click. Never redraw the list by itself for remote changes.
-  - After touching any of this run the v45 block of `test/e2e.mjs`.
+  - The cloud icon's panel shows 「這台 N 則・雲端 N 則」 (`countLine`), the owner's check that nothing is missing.
+  - Taking turns (`js/drive-server.js` "Taking turns", loop in `synchronize`): a device that loses the race to save after trying for > 6 s (so not the fast
+    ones, which would keep the slow one from asking) puts
+    `ndTurn` in the pointer file's appProperties (content and checksum unchanged); the others get code `TURN` and hold their
+    save (「等另一台裝置先存」) until it is gone, 40 s at most; whoever waited in vain removes it. Without this a slow phone
+    never got its save in while others saved every few seconds.
+  - After touching any of this run the v45 and v46 blocks of `test/e2e.mjs`.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`

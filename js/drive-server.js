@@ -386,12 +386,17 @@ const noteDriveServer = (() => {
         const file = await createFile({name: 'nd-pointer-' + book.id + '.json', parents: [root], mimeType: 'application/json'}, '{}', 'application/json', 'id');
         return rememberPointer(book, file.id);
     }
+    const pointerSums = new Map();   // book id -> checksum of the pointer content that headCache was made from
     async function readPointer(book) {
         for (let attempt = 0; ; attempt++) {
             const id = await pointerFile(book, false);
             if (!id) return null;
-            try {return JSON.parse(await mediaText(id));}
-            catch (error) {
+            try {
+                const text = await mediaText(id), value = JSON.parse(text);
+                pointerSums.set(book.id, await sha256(enc.encode(text)));
+                return value;
+            } catch (error) {
+                pointerSums.delete(book.id);
                 if (error instanceof SyntaxError) return null;
                 if (error.status !== 404 || attempt) throw error;
                 forgetPointer(book);   // the remembered pointer file is gone: look it up again
@@ -427,16 +432,73 @@ const noteDriveServer = (() => {
     }
     async function movePointer(book, head, file) {
         const pointerId = await pointerFile(book, true);
-        await replaceContent(pointerId, JSON.stringify({format: APP, book: book.id, revision: head.revision, headId: file.id, headCreatedAt: file.createdTime || null,
-            updatedAt: head.updatedAt, release: window.NOTE_SITE_CONFIG?.release || '', head}), 'application/json');
+        const text = JSON.stringify({format: APP, book: book.id, revision: head.revision, headId: file.id, headCreatedAt: file.createdTime || null,
+            updatedAt: head.updatedAt, release: window.NOTE_SITE_CONFIG?.release || '', head});
+        await replaceContent(pointerId, text, 'application/json');
+        savedByRelease = window.NOTE_SITE_CONFIG?.release || '';
+        pointerSums.set(book.id, await sha256(enc.encode(text)));
         headCache.set(book.id, {head, fileId: file.id, createdTime: file.createdTime || null});
     }
     const headFile = async (book, head) => createFile({name: book.id + '-' + head.revision + '.json', parents: [await bucket(await sha256(enc.encode(book.id + head.revision)), true)], mimeType: 'application/json'},
         JSON.stringify(head), 'application/json', 'id,createdTime');
-    /* One request: which version does the cloud have now? */
+    /* Which version does the cloud have now? Asked every few seconds, so normally only the pointer file's
+       checksum travels (a few hundred bytes). Its content is read when the checksum is not the one of the
+       content we already have, so an outdated answer can never be taken for "nothing new". */
+    async function glance(book) {
+        const id = knownPointer(book); let head = null, wait = 0;
+        if (id && pointerSums.has(book.id)) {
+            let now = null;
+            try {now = await api('/files/' + encodeURIComponent(id) + '?fields=trashed,sha256Checksum,appProperties');} catch (error) {if (error.status !== 404) throw error;}
+            wait = othersTurn(book, now);
+            if (!now || now.trashed) forgetPointer(book);
+            else if (now.sha256Checksum && now.sha256Checksum === pointerSums.get(book.id)) head = headCache.get(book.id)?.head;
+        }
+        return {head: head || await currentHead(book), wait};
+    }
     async function peek(book) {
-        const head = await currentHead(book);
-        return {success: true, revision: head.revision, lineage: lineageOf(head), count: head.count || 0, release: savedByRelease};
+        const {head, wait} = await glance(book);
+        return {success: true, revision: head.revision, lineage: lineageOf(head), count: head.count || 0, release: savedByRelease, othersTurn: wait};
+    }
+    /* Taking turns: a device on a slow network can lose the race to save again and again while others save
+       every few seconds. When it loses after trying for over 6 s it raises its hand (`ndTurn` on the pointer file; that does not
+       touch the content), and the others hold their next save until it is through, TURN_MS at most. Every
+       device counts from the moment it first saw the hand, so clocks need not agree. */
+    const TURN_MS = 40000, me = uuid().slice(0, 8), turnSeen = new Map();
+    let myTurn = '', askedAt = 0;
+    function othersTurn(book, file) {
+        const value = file?.appProperties?.ndTurn || '';
+        if (!value || value.startsWith(me + '.')) {turnSeen.delete(book.id); return 0;}
+        if (turnSeen.get(book.id)?.value !== value) turnSeen.set(book.id, {value, since: Date.now()});
+        return Math.max(0, TURN_MS - (Date.now() - turnSeen.get(book.id).since));
+    }
+    const setTurn = (id, value) => api('/files/' + encodeURIComponent(id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: {ndTurn: value}})});
+    async function askTurn(book) {
+        guardWrite();
+        const id = knownPointer(book);
+        if (!id) return {success: true};
+        // One at a time: a hand that is already up is never replaced; this device asks again when it is down.
+        const now = await api('/files/' + encodeURIComponent(id) + '?fields=appProperties'), up = now.appProperties?.ndTurn;
+        if (othersTurn(book, now) > 0 || (up && up === myTurn && Date.now() - askedAt < 30000)) return {success: true};
+        myTurn = me + '.' + uuid().slice(0, 6); askedAt = Date.now();
+        await setTurn(id, myTurn);
+        return {success: true};
+    }
+    async function dropTurn(id, value) {
+        const now = await api('/files/' + encodeURIComponent(id) + '?fields=appProperties');
+        if (now.appProperties?.ndTurn === value) await setTurn(id, null);
+    }
+    async function endTurn(book) {
+        const id = knownPointer(book), mine = myTurn; if (!id || !mine) return {success: true};
+        myTurn = ''; askedAt = 0;
+        await dropTurn(id, mine);
+        return {success: true};
+    }
+    /* A device that was closed with its hand up would make everybody wait again after each reopening: whoever
+       waited in vain takes the hand down. (Still there? Then it simply raises it again.) */
+    function dropOldTurn(book) {
+        const id = knownPointer(book), seen = turnSeen.get(book.id);
+        if (!id || !seen || Date.now() - seen.since < TURN_MS) return;
+        turnSeen.delete(book.id); dropTurn(id, seen.value).catch(() => {});
     }
     /* Does Drive still have this page, with the same content? */
     async function pageOnDrive(d) {
@@ -528,7 +590,8 @@ const noteDriveServer = (() => {
             // Sending the text pages changes nothing by itself (they are new files), so it runs while the cloud version is checked.
             const sending = limit(packet.pages, p => p.inline ? storeSmall(p.inline, 'catalog') : checkFile(p.file, 'catalog'), 4);
             sending.catch(() => {});
-            const previous = await currentHead(book);
+            const {head: previous, wait} = await glance(book);
+            if (wait && !packet.ignoreTurn) return {success: false, code: 'TURN', error: '另一台裝置正在存檔，等它先存。', retryable: true};
             if (packet.baseRevision !== previous.revision) return conflict;
             const stored = await sending, revision = uuid();
             const head = {format: APP, revision, previous: previous.revision, lineage: [...new Set([previous.revision, ...absorbed, ...lineageOf(previous)].filter(Boolean))].slice(0, LINEAGE),
@@ -542,6 +605,7 @@ const noteDriveServer = (() => {
             if (now === previous.revision && Date.now() - checkedAt > 900) now = (await currentHead(book)).revision;
             if (now !== previous.revision) {trashFile(file.id).catch(() => {}); return conflict;}
             await movePointer(book, head, file);
+            dropOldTurn(book);
             const before = new Set(previous.pages.map(d => d.key));
             justStored.set(book.id, {revision, previous: previous.revision, files: stored.filter(d => !before.has(d.key))});
             if (!strayFrom.has(book.id) && file.createdTime) strayFrom.set(book.id, file.createdTime);
@@ -844,6 +908,8 @@ const noteDriveServer = (() => {
             switch (packet.action) {
                 case 'read': return await read(book, packet);
                 case 'peek': return await peek(book);
+                case 'askTurn': return await askTurn(book);
+                case 'endTurn': return await endTurn(book);
                 case 'version': return await version(book, packet.revision, packet.fileId || null);
                 case 'strays': return await strayVersions(book);
                 case 'checkPages': return await checkPages(book);

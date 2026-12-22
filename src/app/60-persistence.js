@@ -151,6 +151,15 @@
             if(expected===actual||sameShape(expected,actual)||JSON.stringify(expected)===JSON.stringify(actual))return true;
             return Object.keys(expected).every(key=>stable(expected[key])===stable(actual[key]));
         }
+        /* 「這台 812 則・雲端 812 則」: lets the owner see at a glance that nothing is missing. */
+        const waitingNews=()=>remoteNews?remoteNews.added.length+remoteNews.changed.size:0;
+        function countLine(at){
+            const time=Math.max(Date.parse(lastCloudAt)||0,lastCheckOk),lines=[];
+            if(cloudCount!=null)lines.push('這台 '+notesData.length+' 則・雲端 '+cloudCount+' 則');
+            const waiting=waitingNews();if(waiting)lines.push('雲端有 '+waiting+' 則新的或改過的，按「更新畫面」就會出現');
+            if(time)lines.push('最後確認：'+at(time));
+            return lines.join('\n');
+        }
         function status() {
             const protectedLocal=(tailSafe || durableStamp>=stamp)&&!capturePending;
             const imageDraft=typeof noteImageEditor!=='undefined'&&noteImageEditor.isOpen();
@@ -161,7 +170,7 @@
             else if (localError) {text='本機備份未完成';kind='error';}
             else if (cloudError) {text=stamp>0?(protectedLocal?'已存本機 · 雲端待重試':'雲端待重試 · 本機儲存中'):'雲端讀取失敗 · 待重試';kind='error';}
             else if (imageDraft) {text='圖片編輯中 · 尚未套用到雲端';kind='syncing';}
-            else if (dirty || running || editorPending || capturePending) {const phase=cloudStage==='合併另一邊的修改'?'合併另一邊的修改…':cloudStage==='整理圖片資料'?'整理圖片…':cloudStage==='上傳筆記'?'上傳雲端中…':cloudStage==='確認雲端已保存內容'?'確認雲端內容…':'同步中…';text=protectedLocal?'已存本機 · '+phase:'正在儲存…';kind='syncing';}
+            else if (dirty || running || editorPending || capturePending) {const phase=cloudStage==='合併另一邊的修改'?'合併另一邊的修改…':cloudStage==='等另一台裝置先存'?'等另一台裝置先存…':cloudStage==='整理圖片資料'?'整理圖片…':cloudStage==='上傳筆記'?'上傳雲端中…':cloudStage==='確認雲端已保存內容'?'確認雲端內容…':'同步中…';text=protectedLocal?'已存本機 · '+phase:'正在儲存…';kind='syncing';}
             else if (matched) {text='雲端同步完成 · 已確認內容一致';kind='success';}
             else {text='已存本機 · 等待雲端內容確認';kind='syncing';}
             const key=kind+text;
@@ -173,17 +182,18 @@
             }
             const headline=$('sync-detail-headline'),plain=$('sync-detail-plain');
             if (headline) {
-                const at=t=>t?new Date(t).toLocaleTimeString('zh-TW',{hour:'numeric',minute:'2-digit'}):'';
+                const at=t=>t?new Date(t).toLocaleTimeString('zh-TW',{hour:'numeric',minute:'2-digit',second:'2-digit'}):'';
                 const [h,p]=loading?['正在讀取雲端…','先顯示這台裝置上的筆記，雲端讀完會自動更新。']
                     :kind==='error'&&/合併/.test(String(cloudError))?['⟳ 正在合併其他裝置的修改…','內容已經存在這台裝置，合併完成後會自動存到雲端。']
                     :kind==='error'?['⚠ 雲端暫時存不進去',(protectedLocal?'內容已經安全存在這台裝置，':'')+'網路恢復後會自動重試，也可以按「立即重試」。']
                     :imageDraft?['圖片編輯中','按圖片工作室的「套用」後，就會自動存到雲端。']
-                    :matched?['✓ 全部已存到雲端',lastCloudAt?'最後確認：'+at(lastCloudAt):'']
+                    :matched?['✓ 全部已存到雲端',countLine(at)]
                     :['⟳ 正在存到雲端…',protectedLocal?'已經先存在這台裝置，不會遺失。':'正在保存，請稍候。'];
                 if (headline.textContent!==h) headline.textContent=h;
                 if (plain.textContent!==p) plain.textContent=p;
                 headline.dataset.kind=kind;
                 const retry=$('sync-retry'); if (retry) retry.hidden=matched||loading;
+                const show=$('sync-news'); if (show) show.hidden=!matched||!waitingNews();
             }
             const detail=$('sync-detail-message');
             const detailText=viewError || localError || cloudError || (imageDraft?'圖片修改目前是本機草稿，套用到筆記後才會上傳雲端。':cloudStage?cloudStage+'…':loading?'正在檢查筆記文字更新，圖片會按需要讀取。':matched?'已重新讀取雲端內容並確認與目前筆記一致。':'目前內容尚未確認全部存到雲端；本機草稿會保留。');
@@ -199,11 +209,12 @@
         function installUi() {
             if ($('sync-details')) return;
             $('sync-status').tabIndex=0;
-            document.body.insertAdjacentHTML('beforeend','<div id="sync-details" hidden><strong id="sync-detail-headline" class="sync-headline">自動儲存狀態</strong><p id="sync-detail-plain" class="sync-plain"></p><details class="sync-more"><summary>詳細資訊</summary><p id="sync-detail-message"></p><p id="sync-detail-size"></p><small id="sync-detail-times"></small></details><div class="sync-detail-actions"><button type="button" id="sync-retry">立即重試</button><button type="button" id="sync-backup">下載完整備份</button><button type="button" id="sync-text-backup">下載純文字備份</button><button type="button" id="sync-detail-close">關閉</button></div></div>');
+            document.body.insertAdjacentHTML('beforeend','<div id="sync-details" hidden><strong id="sync-detail-headline" class="sync-headline">自動儲存狀態</strong><p id="sync-detail-plain" class="sync-plain"></p><details class="sync-more"><summary>詳細資訊</summary><p id="sync-detail-message"></p><p id="sync-detail-size"></p><small id="sync-detail-times"></small></details><div class="sync-detail-actions"><button type="button" id="sync-news" hidden>更新畫面</button><button type="button" id="sync-retry">立即重試</button><button type="button" id="sync-backup">下載完整備份</button><button type="button" id="sync-text-backup">下載純文字備份</button><button type="button" id="sync-detail-close">關閉</button></div></div>');
             const toggle=()=>{$('sync-details').hidden=!$('sync-details').hidden;status();positionToolbarSyncDetails();};
             $('sync-status').addEventListener('click',toggle);$('sync-status').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});
             $('sync-detail-close').onclick=()=>$('sync-details').hidden=true;
             $('sync-retry').onclick=()=>{capture();checkpoint();clearTimeout(retryTimer);retryCount=0;void synchronize(true);};
+            $('sync-news').onclick=()=>void showCloudVersion();
             $('sync-backup').onclick=downloadBackup;
             $('sync-text-backup').onclick=downloadTextBackup;
         }
@@ -602,11 +613,12 @@
             const spacing=delay==null&&editSession?Math.max(0,lastSyncAt+6000-Date.now()):0;
             clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(spacing,0,Math.min(quiet,max-(Date.now()-firstDirtyAt))));
         }
+        const YIELD_MS=40000,SLOW_TRY_MS=6000;let yieldingSince=0,turnAsked=false;   // letting a slower device save first
         async function fetchBackend(method='GET',payload=null,packed=null,verify=false) {
             if (method==='GET') {
                 return (await chunkCloud.read({verify})).packed;
             }
-            if(chunkCloud.isSupported()) return chunkCloud.write(packed || payload.map(packNote));
+            if(chunkCloud.isSupported()) return chunkCloud.write(packed || payload.map(packNote),{ignoreTurn:!!yieldingSince&&Date.now()-yieldingSince>=YIELD_MS});
             return chunkCloud.legacyWrite(payload);
         }
         function merge(local,old,remote) {
@@ -702,7 +714,7 @@
             const first=loading,result=await chunkCloud.read(),remote=result.packed;
             if(result.unchanged&&!dirty&&!upgrade&&baseHead?.revision===result.revision&&same(workspace,base)){
                 // The cloud still has exactly what this device shows: nothing to load or redraw.
-                ready=true;loading=false;cloudVerified=true;ackSeq=seq;lastCloudAt=new Date().toISOString();return;
+                ready=true;loading=false;cloudVerified=true;ackSeq=seq;lastCloudAt=new Date().toISOString();cloudCount=countNotes(base);return;
             }
             // Was the last save of this device skipped by a save made at the same moment elsewhere?
             // Then merge from the version both have in common, so nothing of either is lost.
@@ -723,7 +735,8 @@
             if(skipped)chunkCloud.absorb(skipped);
             cloudVerified=!dirty;if(cloudVerified){ackSeq=seq;lastCloudAt=new Date().toISOString();}
             refreshUi();touch();
-            remoteNews=null;noteCloudNews.applied(news);
+            remoteNews=null;cloudCount=countNotes(base);noteCloudNews.applied(news);
+            if(news&&(news.added.length||news.changed.size))otherActiveAt=Date.now();
         }
         async function push(){
             const started=performance.now();lastSyncAt=Date.now();
@@ -756,8 +769,9 @@
             const settled=n=>{const c=confirmedMap.get(n.id);return c&&!same(n,c)?c:n;};
             workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
             base=sent.map(settled);baseHead=savedHead;ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
-            cloudVerified=!dirty;lastSaveMs=performance.now()-started;
+            cloudVerified=!dirty;cloudCount=countNotes(base);lastSaveMs=performance.now()-started;
             await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
+            yieldingSince=0;if(turnAsked){turnAsked=false;void chunkCloud.endTurn().catch(()=>{});}
             scheduleStrayCheck();
         }
         async function synchronize(forceRead=false) {
@@ -766,40 +780,53 @@
             let finishSync;syncFinished=new Promise(resolve=>{finishSync=resolve;});
             running=true;status();
             try{
+                let tryingSince=Date.now();
                 for(let conflicts=0;;conflicts++){
                     try{
                         if(!ready||forceRead||(dirty&&remoteNews))await pull();
                         if(dirty)await push();
                         break;
                     }catch(e){
+                        if(e.code==='TURN'){
+                            // A slower device asked to go first. Everything is safe on this device meanwhile.
+                            if(!yieldingSince)yieldingSince=Date.now();
+                            cloudStage='等另一台裝置先存';status();
+                            do await wait(1200+Math.random()*600);while(Date.now()-yieldingSince<YIELD_MS&&await chunkCloud.othersTurn());
+                            if(turnAsked)await chunkCloud.askTurn().catch(()=>{});else tryingSince=Date.now();   // next in line
+                            ready=false;conflicts--;continue;
+                        }
                         // Another device saved first: read its version, merge and save again right away.
-                        if(e.code!=='CONFLICT'||conflicts>=7)throw e;
+                        if(e.code!=='CONFLICT'||conflicts>=15)throw e;
+                        if(Date.now()-tryingSince>SLOW_TRY_MS){turnAsked=true;await chunkCloud.askTurn().catch(()=>{});}
                         ready=false;cloudVerified=false;cloudStage='合併另一邊的修改';status();
-                        await wait(120+Math.random()*350*(conflicts+1));
+                        await wait(120+Math.random()*350*Math.min(5,conflicts+1));
                     }
                 }
                 cloudError='';retryCount=0;if(!openedSyncMs)openedSyncMs=performance.now();
-            }catch(e){loading=false;cloudVerified=false;cloudError=(cloudStage?cloudStage+'失敗：':'')+e.message;ready=false;if(e.retryable!==false){const delay=Math.min(120000,5000*2**Math.min(retryCount++,5));retryTimer=setTimeout(()=>void synchronize(),delay);}}
+            }catch(e){loading=false;cloudVerified=false;cloudError=(cloudStage?cloudStage+'失敗：':'')+e.message;ready=false;if(e.retryable!==false){const delay=e.code==='CONFLICT'?4000:Math.min(120000,5000*2**Math.min(retryCount++,5));retryTimer=setTimeout(()=>void synchronize(),delay);}}
             finally{running=false;cloudStage='';status();if(dirty&&!cloudError){clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(1500,editSession?lastSyncAt+6000-Date.now():0));}finishSync();}
         }
 
         /* ---------- other devices ---------- */
-        /* While the page is visible, one small request about every 20 seconds (and on coming back to the tab)
-           asks which version the cloud has. A newer one is only announced (61-cloud-news.js); the screen
+        /* While the page is visible, one very small request every 6 seconds (every 3 while another device is
+           saving, and at once on coming back to the tab) asks which version the cloud has. A newer one is only announced (61-cloud-news.js); the screen
            changes when the owner clicks, or when this device saves and has to merge anyway. */
-        const CHECK_MS=20000,CHECK_IDLE_MS=60000,IDLE_AFTER=5*60000;
+        const CHECK_MS=6000,CHECK_FAST_MS=3000,CHECK_IDLE_MS=30000,IDLE_AFTER=10*60000,FAST_FOR=5*60000,NEWS_EVERY=8000;
+        let otherActiveAt=0,newsAt=0,cloudCount=null;
         let remoteNews=null,checkingCloud=null,lastCheckAt=0,lastCheckOk=0,lastActivityAt=Date.now(),strayTimer=null;
         const releaseNumber=text=>Number((/v(\d+)$/.exec(text||'')||[])[1]||0);
         const signedIn=()=>navigator.onLine!==false&&noteAuth.hasToken();   // never opens a Google window by itself
         const isSystemNote=n=>n.id===CATEGORY_SYSTEM_ID||n.id===HISTORY_SYSTEM_ID||n.id===DRAW_LOG_SYSTEM_ID||isRecoveryCarrier(n);
+        const countNotes=list=>list.reduce((n,note)=>n+(isSystemNote(note)?0:1),0);
+        const nameOf=n=>({id:n.id,title:n.title||notePlainText(n.text||'').trim().slice(0,30)||'圖片筆記'});
         function compareWithCloud(revision,list){
-            const mine=new Map(base.map(n=>[n.id,n])),added=[],changed=new Set(),there=new Set();
+            const mine=new Map(base.map(n=>[n.id,n])),added=[],changed=new Set(),updated=[],there=new Set();
             for(const n of list){
                 there.add(n.id);if(isSystemNote(n))continue;
-                const old=mine.get(n.id);if(!old)added.push(n);else if(!sameNote(old,n))changed.add(n.id);
+                const old=mine.get(n.id);if(!old)added.push(n);else if(!sameNote(old,n)){changed.add(n.id);updated.push(n);}
             }
             const removed=base.filter(n=>!there.has(n.id)&&!isSystemNote(n)).length;
-            return {revision,added:added.map(n=>({id:n.id,title:n.title||notePlainText(n.text||'').trim().slice(0,30)||'圖片筆記'})),changed,removed};
+            return {revision,added:added.map(nameOf),changed,updated:updated.map(nameOf),removed};
         }
         function checkCloud(){
             if(checkingCloud)return checkingCloud;
@@ -811,12 +838,16 @@
                 if(releaseNumber(cloud.release)>releaseNumber(noteDriveBoot.release))noteCloudNews.outdated(async()=>{await flush();location.reload();});
                 if(running||!ready)return;
                 if(cloud.skipped){await synchronize(true);return;}   // merge my skipped save back in at once
-                if(!cloud.changed){remoteNews=null;noteCloudNews.hide();return;}
-                if(remoteNews?.revision===cloud.revision)return;
+                if(!cloud.changed){remoteNews=null;noteCloudNews.hide();cloudCount=countNotes(base);status();return;}
+                if(remoteNews?.revision===cloud.revision){status();return;}
+                otherActiveAt=Date.now();
+                // Already announced and the other device keeps writing: look at its text again only now and then.
+                if(remoteNews&&noteCloudNews.isShown()&&Date.now()-newsAt<NEWS_EVERY)return;
                 const remote=await chunkCloud.previewRemote();
                 if(running||!ready||!remote)return;
                 await noteTypingIdle();if(running||!ready)return;
-                remoteNews=compareWithCloud(remote.revision,remote.records);noteCloudNews.show(remoteNews,showCloudVersion);
+                remoteNews=compareWithCloud(remote.revision,remote.records);newsAt=Date.now();cloudCount=countNotes(remote.records);
+                noteCloudNews.show(remoteNews,showCloudVersion);status();
             })().catch(()=>{}).finally(()=>{checkingCloud=null;});
             return checkingCloud;
         }
@@ -825,7 +856,10 @@
             for(const type of ['pointerdown','keydown','wheel','touchstart'])window.addEventListener(type,()=>{lastActivityAt=Date.now();},{passive:true,capture:true});
             document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkCloud();});
             window.addEventListener('focus',()=>void checkCloud());
-            setInterval(()=>{const every=Date.now()-lastActivityAt>IDLE_AFTER?CHECK_IDLE_MS:CHECK_MS;if(Date.now()-lastCheckAt>=every-500)void checkCloud();},5000);
+            setInterval(()=>{
+                const now=Date.now(),every=now-otherActiveAt<FAST_FOR?CHECK_FAST_MS:now-lastActivityAt>IDLE_AFTER?CHECK_IDLE_MS:CHECK_MS;
+                if(now-lastCheckAt>=every-300)void checkCloud();
+            },1000);
             scheduleStrayCheck(12000);setTimeout(()=>void dailyPageCheck(),45000);
         }
         /* A few seconds after saving: did another device save at the very same moment, so that one of the two

@@ -455,7 +455,7 @@ html[data-reading-line="wider"] #note-list .note-text {line-height: 2.3;}
 #sync-details .sync-headline {display: block; font-size: 15px; color: #0f766e;}
 #sync-details .sync-headline[data-kind="error"] {color: #b91c1c;}
 #sync-details .sync-headline[data-kind="syncing"] {color: #1d4ed8;}
-#sync-details .sync-plain {margin: 4px 0 6px; color: #334155;}
+#sync-details .sync-plain {margin: 4px 0 6px; color: #334155; white-space: pre-line; line-height: 1.6;}
 #sync-details .sync-more summary {color: #64748b; cursor: pointer; font-size: 12px;}
 #sync-retry[hidden] {display: none;}
 
@@ -825,7 +825,7 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 #note-cloud-news button {margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;}
 #note-cloud-news .cloud-news-main {display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 38px; padding: 4px 4px 4px 16px;}
 #note-cloud-news .cloud-news-main:disabled {cursor: default; padding-right: 6px;}
-#note-cloud-news .cloud-news-text {min-width: 0;}
+#note-cloud-news .cloud-news-text {min-width: 0; overflow-wrap: anywhere;}
 #note-cloud-news .cloud-news-action {flex: none; padding: 2px 11px; border-radius: 999px; background: #dcefe4; color: #1f5c40; font-weight: 700;}
 #note-cloud-news .cloud-news-action:empty {display: none;}
 #note-cloud-news .cloud-news-close {flex: none; width: 34px; height: 38px; padding: 0 6px 0 0; color: #94a3b8; font-size: 1.1rem; line-height: 1;}
