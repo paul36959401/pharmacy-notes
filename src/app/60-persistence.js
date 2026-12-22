@@ -19,6 +19,8 @@
         let chunkProgress = null;
         let cloudVerified = false, lastContentAt = '', upgradePending = false;
         let syncFinished = Promise.resolve();
+        // The cloud version that `base` is the content of: {revision, lineage}.
+        let baseHead = null, lastSyncAt = 0, openedSyncMs = 0, lastSaveMs = 0;
         const chunkCloud = createNoteChunkCloud({endpoint: SCRIPT_URL, space: scope,
             getAsset: id => assets.get(id),
             loadAsset: async id => {if(!db)return undefined;const value=await request(db.transaction('assets').objectStore('assets').get(id));if(typeof value==='string'){assets.set(id,value);byValue.set(value,id);}return value;},
@@ -159,7 +161,7 @@
             else if (localError) {text='本機備份未完成';kind='error';}
             else if (cloudError) {text=stamp>0?(protectedLocal?'已存本機 · 雲端待重試':'雲端待重試 · 本機儲存中'):'雲端讀取失敗 · 待重試';kind='error';}
             else if (imageDraft) {text='圖片編輯中 · 尚未套用到雲端';kind='syncing';}
-            else if (dirty || running || editorPending || capturePending) {const phase=cloudStage==='整理圖片資料'?'整理圖片…':cloudStage==='上傳筆記'?'上傳雲端中…':cloudStage==='確認雲端已保存內容'?'確認雲端內容…':'同步中…';text=protectedLocal?'已存本機 · '+phase:'正在儲存…';kind='syncing';}
+            else if (dirty || running || editorPending || capturePending) {const phase=cloudStage==='合併另一邊的修改'?'合併另一邊的修改…':cloudStage==='整理圖片資料'?'整理圖片…':cloudStage==='上傳筆記'?'上傳雲端中…':cloudStage==='確認雲端已保存內容'?'確認雲端內容…':'同步中…';text=protectedLocal?'已存本機 · '+phase:'正在儲存…';kind='syncing';}
             else if (matched) {text='雲端同步完成 · 已確認內容一致';kind='success';}
             else {text='已存本機 · 等待雲端內容確認';kind='syncing';}
             const key=kind+text;
@@ -190,8 +192,8 @@
             const sizeText=chunkProgress?`本次新增傳輸 ${(uploadBytes/1000000).toFixed(2)} MB；${chunkProgress.phase}。原圖與畫記另外保存，不隨整本筆記重送。`:'Google Drive 私人儲存：文字與預覽優先，編輯或放大時才讀取原圖。';
             if(size && size.textContent!==sizeText)size.textContent=sizeText;
             const times=$('sync-detail-times');
-            const timesKey=JSON.stringify([matched,imageDraft,lastContentAt,lastCloudAt,lastLocalAt]);
-            if (times && timesKey!==lastDetailTimes) {lastDetailTimes=timesKey;times.textContent=`內容狀態：${matched?'已確認與雲端一致':imageDraft?'圖片草稿尚未套用':'尚待確認／同步'}\n最近內容修改：${lastContentAt?new Date(lastContentAt).toLocaleString('zh-TW'):'本次尚無內容修改'}\n雲端讀回確認：${lastCloudAt?new Date(lastCloudAt).toLocaleString('zh-TW'):'尚未確認'}\n本機快取寫入：${lastLocalAt?new Date(lastLocalAt).toLocaleTimeString('zh-TW'):'尚未完成'}（快取時間不代表有新的未同步內容）`;}
+            const timesKey=JSON.stringify([openedSyncMs,lastSaveMs,matched,imageDraft,lastContentAt,lastCloudAt,lastLocalAt]);
+            if (times && timesKey!==lastDetailTimes) {lastDetailTimes=timesKey;times.textContent=`${openedSyncMs?'這次開網頁：'+(openedSyncMs/1000).toFixed(1)+' 秒同步完成\n':''}${lastSaveMs?'上次存檔：'+(lastSaveMs/1000).toFixed(1)+' 秒確認存進雲端\n':''}內容狀態：${matched?'已確認與雲端一致':imageDraft?'圖片草稿尚未套用':'尚待確認／同步'}\n最近內容修改：${lastContentAt?new Date(lastContentAt).toLocaleString('zh-TW'):'本次尚無內容修改'}\n雲端讀回確認：${lastCloudAt?new Date(lastCloudAt).toLocaleString('zh-TW'):'尚未確認'}\n本機快取寫入：${lastLocalAt?new Date(lastLocalAt).toLocaleTimeString('zh-TW'):'尚未完成'}（快取時間不代表有新的未同步內容）`;}
 
         }
         function installUi() {
@@ -414,7 +416,13 @@
             const image=element.matches('img')?element:element.querySelector('img');
             try{const id=image?.dataset.cloudOriginal||image?.dataset.cloudAsset;return id?await chunkCloud.ensureAsset(id):await hydrateRenderedImage(image);}catch(e){showPreviewModeToast('這張圖片尚未載入，請稍後再點一次重試。');return '';}
         }
-        async function prepareNoteForEditing(note) {return packNote(note);}
+        async function prepareNoteForEditing(note) {
+            // Changed on another device and not shown here yet: update first, so the editor opens with the newest text.
+            const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+            if(checkingCloud&&Date.now()-lastCheckOk>60000)await Promise.race([checkingCloud,pause(900)]);
+            if(remoteNews?.changed.has(note.id)&&!running){await Promise.race([synchronize(true),pause(2500)]);note=notesData.find(n=>n.id===note.id)||note;}
+            return packNote(note);
+        }
         async function resolveEditorValue(value){return typeof value==='string'&&value.startsWith(tokenPrefix)?chunkCloud.ensureAsset(value.slice(tokenPrefix.length)):value;}
         const searchIdMemo=new WeakMap();
         function noteTokenIds(note){
@@ -451,7 +459,7 @@
                 for (const id of missing) {length+=assets.get(id).length;if(length>750000) break;embedded[id]=assets.get(id);}
                 const complete=missing.every(id=>id in embedded);
                 if(!complete)return; // 等 IndexedDB 寫完大圖後，才發布指向該圖片的新草稿版本。
-                localStorage.setItem(tailKey,JSON.stringify({stamp,draft,workspace,base,dirty,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3,assets:complete?embedded:{}}));
+                localStorage.setItem(tailKey,JSON.stringify({stamp,draft,workspace,base,baseHead,dirty,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3,assets:complete?embedded:{}}));
                 tailSafe=complete;tailStamp=stamp;
             } catch (_) { /* IndexedDB 可容納大圖；同步寫入失敗時由離開頁面保護補上。 */ }
         }
@@ -467,8 +475,8 @@
         async function persist() {
             if (savingLocal || !db) {if(!db&&dbError){localError=dbError;status();}return;}
             savingLocal=true;
-            const savedStamp=stamp, pending=[...pendingAssets], saved={workspace,base,draft,dirty,stamp,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3};
-            const core=[workspace,base,dirty,lastCloudAt,lastContentAt,saved.verificationVersion];
+            const savedStamp=stamp, pending=[...pendingAssets], saved={workspace,base,baseHead,draft,dirty,stamp,lastCloudAt,lastContentAt,verificationVersion:upgradePending?2:3};
+            const core=[workspace,base,baseHead,dirty,lastCloudAt,lastContentAt,saved.verificationVersion];
             let draftOnly=!!lastFullWrite&&core.every((value,i)=>value===lastFullWrite[i]);
             // Typing in the open note: its draft is enough to restore the text right now; the whole
             // subject is written as soon as the typing pauses.
@@ -495,7 +503,7 @@
             clearTimeout(captureTimer);captureTimer=null;firstCaptureAt=0;
             if (restoring || !editSession || !$('noteModal').classList.contains('active')) return;
             const imageDraft=noteImageEditor.exportDraft?.();capturePending=false;
-            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,imageEditor:packImageDraft(imageDraft)};
+            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,seen:editSession.seen||null,imageEditor:packImageDraft(imageDraft)};
             if(sameShape(next,draft)){status();return;}draft=next;
             touch();
         }
@@ -506,7 +514,7 @@
             editorPending=true;capturePending=true;clearTimeout(tailTimer);tailTimer=null;status();
             const now=Date.now();if(!firstCaptureAt)firstCaptureAt=now;if(!firstCheckpointAt)firstCheckpointAt=now;
             clearTimeout(captureTimer);captureTimer=setTimeout(capture,Math.max(0,Math.min(180,1000-(now-firstCaptureAt))));
-            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(checkpoint,Math.max(0,Math.min(1800,8000-(now-firstCheckpointAt))));
+            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(checkpoint,Math.max(0,Math.min(1200,8000-(now-firstCheckpointAt))));
         }
         function begin() {
             if (restoring) return;
@@ -514,11 +522,22 @@
             const original=editingNoteId?notesData.find(n=>n.id===editingNoteId):null;
             editSession={id:editingNoteId||('note-'+uid()),isNew:!original,createdAt:original?.createdAt||new Date().toISOString(),original:original?{...original}:null,historyRecorded:false};
             capture();
+            if(original&&draft){editSession.seen={note:contentFields(packNote(original)),shown:contentFields({...draft,title:cleanNoteTitle(draft.title)})};draft.seen=editSession.seen;}
         }
         function checkpoint() {
             clearTimeout(checkpointTimer);checkpointTimer=null;firstCheckpointAt=0;
             if (!editSession || restoring || !$('noteModal').classList.contains('active') || noteImageEditor.isOpen()) return;
             saveCurrent({automatic:true,close:false});
+        }
+        const contentFields=n=>({title:n.title||'',text:n.text||'',images:n.images||[],galleryImageEdits:n.galleryImageEdits||{},categoryIds:n.categoryIds||[]});
+        /* The open note was changed on another device and merged in while the editor still shows this device's
+           text. Join both instead of writing the editor's text over the other device's lines. */
+        function joinOutsideChange(existing,next){
+            const seen=editSession.seen;if(!existing||!seen)return null;
+            const stored=contentFields(packNote(existing));if(sameShape(stored,seen.note))return null;
+            const joined=noteMerge.notes(seen.shown,contentFields(packNote(next)),stored);
+            if(joined.clash){noteRecovery.keepOther(existing);noteCloudNews.clash(1);}
+            return joined.note;
         }
         function saveCurrent({automatic=false,close=true}={}) {
             if (noteImageEditor.isOpen()) return;
@@ -532,15 +551,22 @@
             for(const name of ['image','imageAnnotations','galleryImages','pastedImages','uploadedImages','imageUrls'])delete next[name];
             // Capture already sanitized this exact DOM; reuse its packed HTML for the checkpoint.
             htmlCache.set(next,{source:next.text,text:draft.text});
+            const shown=contentFields(packNote(next)),joined=joinOutsideChange(existing,next);
+            let packedText=draft.text;
+            if(joined){
+                Object.assign(next,unpackNote(joined));packedText=joined.text;
+                htmlCache.set(next,{source:next.text,text:packedText});
+            }
             const comparison=n=>[n?.title||'',n?.text||'',n?.images||[],n?.galleryImageEdits||{},n?.categoryIds||[]];
             let updated=false;
             if(!existing||(!sameShape(comparison(existing),comparison(next))&&!sameNote(packNote(existing),packNote(next)))){
                 if(existing)noteRecovery.beforeEdit(existing,editSession);
                 next.updatedAt=now;const index=notesData.findIndex(n=>n.id===next.id);if(index<0)notesData.push(next);else notesData[index]=next;
                 // 同一份 DOM 的緊湊 HTML 可重用，避免每次鍵入重新解析大圖。
-                htmlCache.set(next,{source:next.text,text:draft.text});updated=true;
+                htmlCache.set(next,{source:next.text,text:packedText});updated=true;
             }
             editingNoteId=next.id;draft.id=next.id;
+            editSession.seen={note:contentFields(packNote(notesData.find(n=>n.id===next.id)||next)),shown};draft.seen=editSession.seen;
             editorPending=false;
             if (!automatic) recordHistory();
             if(updated||!automatic)queueSave(automatic?null:100);
@@ -571,13 +597,14 @@
             // Unchanged notes keep their objects, so the save only re-processes the notes that changed.
             const previous=new Map(workspace.map(n=>[n?.id,n]));
             workspace=next.map(n=>{const old=previous.get(n?.id);return old&&sameShape(n,old)?old:n;});seq++;dirty=true;cloudVerified=false;lastContentAt=new Date().toISOString();if(!firstDirtyAt)firstDirtyAt=Date.now();touch();
-            const quiet=delay??1600,max=8000;
-            clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(0,Math.min(quiet,max-(Date.now()-firstDirtyAt))));
+            const quiet=delay??500,max=8000;
+            // The first save after a pause goes out quickly; while the same note is still being written, at most one every 6 seconds.
+            const spacing=delay==null&&editSession?Math.max(0,lastSyncAt+6000-Date.now()):0;
+            clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(spacing,0,Math.min(quiet,max-(Date.now()-firstDirtyAt))));
         }
         async function fetchBackend(method='GET',payload=null,packed=null,verify=false) {
             if (method==='GET') {
-                const result=await chunkCloud.read({verify});
-                return result?.packed ? result.packed : result;
+                return (await chunkCloud.read({verify})).packed;
             }
             if(chunkCloud.isSupported()) return chunkCloud.write(packed || payload.map(packNote));
             return chunkCloud.legacyWrite(payload);
@@ -618,13 +645,18 @@
                 if(id===HISTORY_SYSTEM_ID){
                     const items=new Map((cloud?.records||[]).map(x=>[x.id,x]));for(const x of n.records||[])items.set(x.id,x);result.set(id,{...n,records:[...items.values()]});continue;
                 }
-                if(cloud&&!sameContent(cloud,baseline)&&!sameContent(cloud,n))preserveCloudVersion(cloud);
+                if(cloud&&!sameContent(cloud,baseline)&&!sameContent(cloud,n)){
+                    // Both sides changed this note: keep the lines of both (45-note-merge.js).
+                    const joined=noteMerge.notes(baseline||{},n,cloud);
+                    if(joined.clash||!baseline)preserveCloudVersion(cloud);
+                    result.set(id,joined.note);continue;
+                }
                 // Keep the note's identity, links and open editor attached to the
                 // same note. The alternative belongs in versions, not the list.
                 result.set(id,n);
             }
             for(const[id,n]of oldMap)if(!localMap.has(id)&&sameContent(result.get(id),n))result.delete(id);
-            if(conflicts)showPreviewModeToast('已保留目前筆記；另一份修改已存到「垃圾桶與版本 → 筆記版本」。');
+            if(conflicts)noteCloudNews.clash(conflicts);
             return [...result.values()];
         }
         function refreshUi() {
@@ -661,59 +693,181 @@
             if(recovered)showPreviewModeToast('已保留 '+recovered+' 份更新前本機差異，可從「垃圾桶與版本 → 筆記版本」還原。');
             return [...mergedMap.values()];
         }
+        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        /* Bring in what the cloud has. Three versions meet here: this device (`workspace`), the version both
+           sides started from (`base`) and the cloud. */
+        async function pull(){
+            cloudStage='讀取雲端筆記';status();
+            const upgrade=await protectUpgradeSnapshot();
+            const first=loading,result=await chunkCloud.read(),remote=result.packed;
+            if(result.unchanged&&!dirty&&!upgrade&&baseHead?.revision===result.revision&&same(workspace,base)){
+                // The cloud still has exactly what this device shows: nothing to load or redraw.
+                ready=true;loading=false;cloudVerified=true;ackSeq=seq;lastCloudAt=new Date().toISOString();return;
+            }
+            // Was the last save of this device skipped by a save made at the same moment elsewhere?
+            // Then merge from the version both have in common, so nothing of either is lost.
+            const link=chunkCloud.relate(baseHead),skipped=link.kind==='skipped'?baseHead.revision:null;
+            const common=skipped?await chunkCloud.contentAt(link.ancestor).catch(e=>{if(e.retryable===false)return null;throw e;}):null;
+            await noteTypingIdle();checkpoint();
+            const local=workspace;let old=base,hadLocal=dirty;
+            if(skipped){
+                hadLocal=true;
+                if(common){normalizeLoadedData(common.records);old=packPayload();}
+                else {const there=new Set(remote.map(n=>n.id));old=local.filter(n=>there.has(n.id));}   // that version is gone: at least keep the notes the cloud lacks
+            }
+            normalizeLoadedData(remote);const remotePacked=packPayload();
+            const merged=preserveUpgradeDifferences(upgrade,remotePacked,hadLocal?merge(local,old,remotePacked):remotePacked);
+            if(hadLocal)chunkCloud.keepAssets(tokenIds(merged),common?.assets);
+            const news=first?null:compareWithCloud(result.revision,remotePacked);
+            normalizeLoadedData(merged);workspace=packPayload();base=remotePacked;baseHead=chunkCloud.headInfo();ready=true;dirty=chunkCloud.needsMigration()||!same(workspace,base);loading=false;
+            if(skipped)chunkCloud.absorb(skipped);
+            cloudVerified=!dirty;if(cloudVerified){ackSeq=seq;lastCloudAt=new Date().toISOString();}
+            refreshUi();touch();
+            remoteNews=null;noteCloudNews.applied(news);
+        }
+        async function push(){
+            const started=performance.now();lastSyncAt=Date.now();
+            const sent=workspace,sentSeq=seq,previous=base,payload=unpackPayload(sent);
+            cloudStage='整理圖片資料';status();originalUploadBytes=chunkCloud.isSupported()?0:new Blob([JSON.stringify(payload)]).size;
+            // 舊後端沒有分段能力時，先停止大包重送，不能把新協定物件寫入舊資料檔。
+            if(!chunkCloud.isSupported() && originalUploadBytes>4*1048576) await chunkCloud.legacyWrite(payload);
+            const compacted=chunkCloud.isSupported() ? {notes:payload} : await noteImageEditor.compactPayload(payload,{compressAll:false});
+            cloudStage='上傳筆記';status();
+            await noteTypingIdle();   // packing the notes for upload waits for a pause in typing
+            await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
+            // 成功回覆後重新讀回；不能只因 HTTP 200 就清掉尚未寫入的圖片草稿。
+            cloudStage='確認雲端已保存內容';status();
+            const confirmed=await fetchBackend('GET',null,null,'saved'),list=Array.isArray(confirmed)?confirmed:confirmed.notes;
+            const savedHead=chunkCloud.headInfo();
+            await noteTypingIdle();await nextTask();
+            // Checked a slice at a time, so a keystroke typed meanwhile is never held up.
+            const confirmedMap=new Map(),submitted=[];
+            await sliced(list,n=>confirmedMap.set(n.id,packNote(n)));
+            await sliced(compacted.notes,n=>submitted.push(packNote(n)));
+            let mismatch=submitted.length!==confirmedMap.size;
+            if(!mismatch)await sliced(submitted,n=>{if(!mismatch&&!matchesStoredNote(n,confirmedMap.get(n.id)))mismatch=true;});
+            const sentIds=new Set(sent.map(n=>n.id));
+            if(mismatch||previous.some(n=>!sentIds.has(n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
+            const sentMap=new Map(sent.map(n=>[n.id,n]));
+            // 讀回已確認的較小圖片格式，避免往後每次打字都重新編碼全部舊圖片。
+            // 正在輸入的新版本與筆記 DOM 保持原狀，既有游標、拖曳與復原不受影響。
+            // A note that reads back exactly as sent keeps its object, so later saves can reuse
+            // the work already done for it (only changed notes are processed again).
+            const settled=n=>{const c=confirmedMap.get(n.id);return c&&!same(n,c)?c:n;};
+            workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
+            base=sent.map(settled);baseHead=savedHead;ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
+            cloudVerified=!dirty;lastSaveMs=performance.now()-started;
+            await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
+            scheduleStrayCheck();
+        }
         async function synchronize(forceRead=false) {
             if(running)return syncFinished;
             clearTimeout(syncTimer);clearTimeout(retryTimer);syncTimer=retryTimer=null;
             let finishSync;syncFinished=new Promise(resolve=>{finishSync=resolve;});
             running=true;status();
             try{
-                if(!ready||forceRead){
-                    cloudStage='讀取雲端筆記';status();
-                    const upgrade=await protectUpgradeSnapshot();
-                    const remote=await fetchBackend('GET',null,null,true);await noteTypingIdle();checkpoint();
-                    const local=workspace,old=base,hadLocal=dirty;
-                    normalizeLoadedData(remote);const remotePacked=packPayload();
-                    const merged=preserveUpgradeDifferences(upgrade,remotePacked,hadLocal?merge(local,old,remotePacked):remotePacked);
-                    normalizeLoadedData(merged);workspace=packPayload();base=remotePacked;ready=true;dirty=chunkCloud.needsMigration()||!same(workspace,base);loading=false;
-                    cloudVerified=!dirty;if(cloudVerified){ackSeq=seq;lastCloudAt=new Date().toISOString();}
-                    refreshUi();touch();
+                for(let conflicts=0;;conflicts++){
+                    try{
+                        if(!ready||forceRead||(dirty&&remoteNews))await pull();
+                        if(dirty)await push();
+                        break;
+                    }catch(e){
+                        // Another device saved first: read its version, merge and save again right away.
+                        if(e.code!=='CONFLICT'||conflicts>=7)throw e;
+                        ready=false;cloudVerified=false;cloudStage='合併另一邊的修改';status();
+                        await wait(120+Math.random()*350*(conflicts+1));
+                    }
                 }
-                if(dirty){
-                    const sent=workspace,sentSeq=seq,previous=base,payload=unpackPayload(sent);
-                    cloudStage='整理圖片資料';status();originalUploadBytes=chunkCloud.isSupported()?0:new Blob([JSON.stringify(payload)]).size;
-                    // 舊後端沒有分段能力時，先停止大包重送，不能把新協定物件寫入舊資料檔。
-                    if(!chunkCloud.isSupported() && originalUploadBytes>4*1048576) await chunkCloud.legacyWrite(payload);
-                    const compacted=chunkCloud.isSupported() ? {notes:payload} : await noteImageEditor.compactPayload(payload,{compressAll:false});
-                    cloudStage='上傳筆記';status();
-                    await noteTypingIdle();   // packing the notes for upload waits for a pause in typing
-                    await fetchBackend('POST',compacted.notes,chunkCloud.isSupported()?sent:null);
-                    // 成功回覆後重新讀回；不能只因 HTTP 200 就清掉尚未寫入的圖片草稿。
-                    cloudStage='確認雲端已保存內容';status();
-                    await noteTypingIdle();
-                    const confirmed=await fetchBackend('GET',null,null,true),list=Array.isArray(confirmed)?confirmed:confirmed.notes;
-                    await noteTypingIdle();await nextTask();
-                    // Checked a slice at a time, so a keystroke typed meanwhile is never held up.
-                    const confirmedMap=new Map(),submitted=[];
-                    await sliced(list,n=>confirmedMap.set(n.id,packNote(n)));
-                    await sliced(compacted.notes,n=>submitted.push(packNote(n)));
-                    let mismatch=submitted.length!==confirmedMap.size;
-                    if(!mismatch)await sliced(submitted,n=>{if(!mismatch&&!matchesStoredNote(n,confirmedMap.get(n.id)))mismatch=true;});
-                    const sentIds=new Set(sent.map(n=>n.id));
-                    if(mismatch||previous.some(n=>!sentIds.has(n.id)&&confirmedMap.has(n.id)))throw new Error('雲端回覆成功，但重新讀取的內容尚未完整包含這次修改。本機草稿仍保留，沒有標示為同步完成。');
-                    const sentMap=new Map(sent.map(n=>[n.id,n]));
-                    // 讀回已確認的較小圖片格式，避免往後每次打字都重新編碼全部舊圖片。
-                    // 正在輸入的新版本與筆記 DOM 保持原狀，既有游標、拖曳與復原不受影響。
-                    // A note that reads back exactly as sent keeps its object, so later saves can reuse
-                    // the work already done for it (only changed notes are processed again).
-                    const settled=n=>{const c=confirmedMap.get(n.id);return c&&!same(n,c)?c:n;};
-                    workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
-                    base=sent.map(settled);ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
-                    cloudVerified=!dirty;
-                    await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
-                }
-                cloudError='';retryCount=0;
+                cloudError='';retryCount=0;if(!openedSyncMs)openedSyncMs=performance.now();
             }catch(e){loading=false;cloudVerified=false;cloudError=(cloudStage?cloudStage+'失敗：':'')+e.message;ready=false;if(e.retryable!==false){const delay=Math.min(120000,5000*2**Math.min(retryCount++,5));retryTimer=setTimeout(()=>void synchronize(),delay);}}
-            finally{running=false;cloudStage='';status();if(dirty&&!cloudError){clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),2200);}finishSync();}
+            finally{running=false;cloudStage='';status();if(dirty&&!cloudError){clearTimeout(syncTimer);syncTimer=setTimeout(()=>void synchronize(),Math.max(1500,editSession?lastSyncAt+6000-Date.now():0));}finishSync();}
+        }
+
+        /* ---------- other devices ---------- */
+        /* While the page is visible, one small request about every 20 seconds (and on coming back to the tab)
+           asks which version the cloud has. A newer one is only announced (61-cloud-news.js); the screen
+           changes when the owner clicks, or when this device saves and has to merge anyway. */
+        const CHECK_MS=20000,CHECK_IDLE_MS=60000,IDLE_AFTER=5*60000;
+        let remoteNews=null,checkingCloud=null,lastCheckAt=0,lastCheckOk=0,lastActivityAt=Date.now(),strayTimer=null;
+        const releaseNumber=text=>Number((/v(\d+)$/.exec(text||'')||[])[1]||0);
+        const signedIn=()=>navigator.onLine!==false&&noteAuth.hasToken();   // never opens a Google window by itself
+        const isSystemNote=n=>n.id===CATEGORY_SYSTEM_ID||n.id===HISTORY_SYSTEM_ID||n.id===DRAW_LOG_SYSTEM_ID||isRecoveryCarrier(n);
+        function compareWithCloud(revision,list){
+            const mine=new Map(base.map(n=>[n.id,n])),added=[],changed=new Set(),there=new Set();
+            for(const n of list){
+                there.add(n.id);if(isSystemNote(n))continue;
+                const old=mine.get(n.id);if(!old)added.push(n);else if(!sameNote(old,n))changed.add(n.id);
+            }
+            const removed=base.filter(n=>!there.has(n.id)&&!isSystemNote(n)).length;
+            return {revision,added:added.map(n=>({id:n.id,title:n.title||notePlainText(n.text||'').trim().slice(0,30)||'圖片筆記'})),changed,removed};
+        }
+        function checkCloud(){
+            if(checkingCloud)return checkingCloud;
+            if(running||!ready||cloudError||document.hidden||!signedIn()||Date.now()-lastCheckAt<2500)return null;
+            lastCheckAt=Date.now();
+            checkingCloud=(async()=>{
+                const cloud=await chunkCloud.peek(baseHead);lastCheckOk=Date.now();
+                // Another device already runs a newer release: this tab should be reloaded too (after saving).
+                if(releaseNumber(cloud.release)>releaseNumber(noteDriveBoot.release))noteCloudNews.outdated(async()=>{await flush();location.reload();});
+                if(running||!ready)return;
+                if(cloud.skipped){await synchronize(true);return;}   // merge my skipped save back in at once
+                if(!cloud.changed){remoteNews=null;noteCloudNews.hide();return;}
+                if(remoteNews?.revision===cloud.revision)return;
+                const remote=await chunkCloud.previewRemote();
+                if(running||!ready||!remote)return;
+                await noteTypingIdle();if(running||!ready)return;
+                remoteNews=compareWithCloud(remote.revision,remote.records);noteCloudNews.show(remoteNews,showCloudVersion);
+            })().catch(()=>{}).finally(()=>{checkingCloud=null;});
+            return checkingCloud;
+        }
+        async function showCloudVersion(){while(running)await syncFinished;if(remoteNews)await synchronize(true);return !cloudError;}
+        function watchOtherDevices(){
+            for(const type of ['pointerdown','keydown','wheel','touchstart'])window.addEventListener(type,()=>{lastActivityAt=Date.now();},{passive:true,capture:true});
+            document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkCloud();});
+            window.addEventListener('focus',()=>void checkCloud());
+            setInterval(()=>{const every=Date.now()-lastActivityAt>IDLE_AFTER?CHECK_IDLE_MS:CHECK_MS;if(Date.now()-lastCheckAt>=every-500)void checkCloud();},5000);
+            scheduleStrayCheck(12000);setTimeout(()=>void dailyPageCheck(),45000);
+        }
+        /* A few seconds after saving: did another device save at the very same moment, so that one of the two
+           versions was skipped? Merge it back in. */
+        function scheduleStrayCheck(delay=6000){
+            if(strayTimer)return;
+            strayTimer=setTimeout(async()=>{
+                strayTimer=null;
+                if(running||!ready||dirty||!signedIn()){scheduleStrayCheck(signedIn()?4000:60000);return;}
+                try{await mergeStrays();}catch(_){/* asked again after the next save */}
+            },delay);
+        }
+        async function mergeStrays(){
+            for(const stray of await chunkCloud.strays()){
+                const mine=chunkCloud.headInfo(),known=[mine.revision,...mine.lineage];if(known.includes(stray.revision))continue;
+                const theirs=await chunkCloud.contentAt(stray.revision,stray.id);if(!theirs)continue;
+                const start=stray.lineage.find(r=>known.includes(r)),common=start?await chunkCloud.contentAt(start):null;
+                while(running)await syncFinished;
+                await noteTypingIdle();checkpoint();
+                if(running||!ready){scheduleStrayCheck();return;}
+                const local=workspace,here=new Set(local.map(n=>n.id));
+                normalizeLoadedData(common?common.records:theirs.records.filter(n=>here.has(n.id)));const old=packPayload();
+                normalizeLoadedData(theirs.records);const other=packPayload();
+                const merged=merge(local,old,other);chunkCloud.keepAssets(tokenIds(merged),{...common?.assets,...theirs.assets});
+                normalizeLoadedData(merged);const next=packPayload();chunkCloud.absorb(stray.revision);
+                if(next.length===local.length&&same([...next].sort(byId),[...local].sort(byId))){normalizeLoadedData(local);continue;}   // nothing was missing
+                workspace=next;seq++;dirty=true;cloudVerified=false;touch();refreshUi();
+                noteCloudNews.say('已把另一台裝置同時存的筆記合併進來');
+                await synchronize();
+            }
+        }
+        const byId=(a,b)=>String(a.id)<String(b.id)?-1:1;
+        /* Once a day, in the background: are all text pages still in Drive? Missing ones are sent again. */
+        async function dailyPageCheck(){
+            const key=scope+':pages-checked';let last=0;try{last=Number(localStorage.getItem(key))||0;}catch(_){}
+            if(Date.now()-last<86400000)return;
+            if(running||dirty||!ready||!signedIn()||document.hidden){setTimeout(()=>void dailyPageCheck(),60000);return;}
+            try{
+                const missing=await chunkCloud.missingPages();
+                if(missing&&!running){seq++;dirty=true;cloudVerified=false;status();await synchronize();}
+                if(!cloudError)localStorage.setItem(key,String(Date.now()));
+            }catch(_){}
         }
         async function flush(){
             capture();checkpoint();
@@ -736,7 +890,7 @@
                 $('note-title-input').value=savedDraft.title||'';$('modal-text').innerHTML=sanitizeNoteHtml(unpackHtml(savedDraft.text));
                 currentPastedImages=(savedDraft.images||[]).map(resolveAsset);currentGalleryImageEdits=Object.fromEntries(Object.entries(savedDraft.galleryImageEdits||{}).map(([k,v])=>[k,typeof v==='string'?JSON.parse(resolveAsset(v)):structuredClone(v)]));pendingCategoryIds=savedDraft.categoryIds||[];
                 renderPreviewGrid();prepareInlineImagesInEditor();prepareNoteTablesInEditor();prepareArrowNoteLists();
-                editSession={id:savedDraft.id,isNew:savedDraft.isNew,createdAt:savedDraft.createdAt||new Date().toISOString(),original,historyRecorded:false};draft=savedDraft;
+                editSession={id:savedDraft.id,isNew:savedDraft.isNew,createdAt:savedDraft.createdAt||new Date().toISOString(),original,historyRecorded:false,seen:savedDraft.seen||null};draft=savedDraft;
                 const range=document.createRange();range.selectNodeContents($('modal-text'));range.collapse(false);setInlineImageRange(range);
                 if(savedDraft.imageEditor){const recovered=unpackImageDraft(savedDraft.imageEditor);const target=recovered.gallery!=null?{gallery:recovered.gallery}:{image:$('modal-text').querySelectorAll('img[data-inline-image="1"]')[recovered.imageIndex]};if(target.image||target.gallery!=null)await noteImageEditor.open(target,recovered);}
                 showPreviewModeToast('已還原上次尚未關閉的筆記草稿。');
@@ -762,7 +916,7 @@
                 const ids=tokenIds([record,tail]).filter(id=>draftIds.has(id)||!chunkCloud.hasRemoteAsset(id));
                 if(ids.length&&db){const tx=db.transaction('assets'),store=tx.objectStore('assets');await Promise.all(ids.map(async id=>{if(assets.has(id))return;const value=await request(store.get(id));if(value!=null){assets.set(id,value);byValue.set(value,id);}}));}
                 const latest=tail&&tail.stamp>(record?.stamp||0)?tail:record;
-                if(latest){workspace=latest.workspace||[];base=latest.base||[];upgradePending=latest.verificationVersion!==3&&workspace.length>0;dirty=!!latest.dirty;lastCloudAt=latest.lastCloudAt||'';lastContentAt=latest.lastContentAt||'';stamp=latest.stamp||0;durableStamp=record?.stamp||0;normalizeLoadedData(workspace);refreshUi();if(latest.draft)await restoreForm(latest.draft);}
+                if(latest){workspace=latest.workspace||[];base=latest.base||[];baseHead=latest.baseHead||null;upgradePending=latest.verificationVersion!==3&&workspace.length>0;dirty=!!latest.dirty;lastCloudAt=latest.lastCloudAt||'';lastContentAt=latest.lastContentAt||'';stamp=latest.stamp||0;durableStamp=record?.stamp||0;normalizeLoadedData(workspace);refreshUi();if(latest.draft)await restoreForm(latest.draft);}
             }catch(e){localError='部分本機備份無法完整讀取，請在同步狀態中下載備份，並檢查瀏覽器儲存空間。';}
             const noteModal=$('noteModal');
             noteModal.addEventListener('input',changed,true);noteModal.addEventListener('change',changed,true);
@@ -785,7 +939,7 @@
             document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){capture();checkpoint();writeTail();void persist();}});
             window.addEventListener('pagehide',()=>{capture();writeTail();void persist();});
             window.addEventListener('beforeunload',event=>{capture();writeTail();if((editSession||dirty)&&!tailSafe&&durableStamp<stamp){event.preventDefault();event.returnValue='';}});
-            void synchronize();status();
+            void synchronize();status();watchOtherDevices();
         }
         function downloadTextBackup() {
             capture();checkpoint();

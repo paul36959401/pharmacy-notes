@@ -1,5 +1,5 @@
 // Quick runner for one test snippet (faster than the whole e2e): node test/harness.mjs /tmp/snippet.js
-// The snippet is the body of an async function that gets `page` and `check` (already signed in, backup imported).
+// The snippet is the body of an async function that gets `page`, `check`, `drive`, `open(label)` (another device) and `signInAndWait(page)` (already signed in, backup imported).
 // End-to-end test against an in-memory Drive. Run: node test/e2e.mjs
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -78,7 +78,7 @@ try {
     await page.waitForFunction(() => /JSON 已同步/.test(document.getElementById('drive-message')?.textContent || ''), null, {timeout: 120000});
     await page.waitForTimeout(1500);
     const script = (await import('node:fs/promises')).readFile(process.argv[2], 'utf8');
-    await (new Function('page', 'check', 'return (async () => {' + await script + '})()'))(page, check);
+    await (new Function('page', 'check', 'drive', 'open', 'signInAndWait', 'return (async () => {' + await script + '})()'))(page, check, drive, open, signInAndWait);
     await context.close();
 } catch (error) {console.error('TEST ERROR', error); process.exitCode = 1;}
 finally {console.log('problems:', problems.filter(p => !/ERR_UNKNOWN_URL_SCHEME|ERR_TUNNEL|ERR_FAILED/.test(p))); await browser.close(); server.close();}

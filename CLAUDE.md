@@ -47,6 +47,19 @@
   on open from the layout size (offsetHeight minus padding; not getBoundingClientRect, the opening zoom animation would
   shrink it) and clears them on close; the 找不到 line is absolutely positioned inside `.category-search`.
 
+- Several devices at once (the owner's top requirement: computer, phone and Claude may edit at the same time and nothing
+  typed may be lost):
+  - `nd-pointer-<book>.json` in Drive holds the current version incl. its whole index (`head`); every version lists the ones
+    it was built on (`lineage`). `commit` checks the pointer at the start and again right before moving it.
+  - `60-persistence.js`: `pull()` = three-way merge (this device / `base` / cloud; `baseHead` = the version `base` is from),
+    `push()` = save + read back. A finished save that is missing from the cloud's lineage ("skipped") is merged back from the
+    common ancestor; `mergeStrays()` (6 s after a save) does the same for devices that are already closed.
+  - Same note changed on both sides: `45-note-merge.js` joins line by line; same line = ours stays, the other whole note goes
+    to 筆記版本 (`source: 'sync-conflict'`, kept 60 days). If the note is open in the editor, `joinOutsideChange` joins on save.
+  - `checkCloud()` every 20 s while visible: only announces (`61-cloud-news.js`, 「有 N 則新筆記」); the owner chose that the
+    screen changes only after a click. Never redraw the list by itself for remote changes.
+  - After touching any of this run the v45 block of `test/e2e.mjs`.
+
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`
    (version `vN`, date, short user-facing lines in 繁體中文 — the same "新增了…" text given to the owner).

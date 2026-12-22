@@ -267,24 +267,71 @@ function createNoteDriveCloud(options){
         decodedPages.set(item.file.key,page);while(decodedPages.size>400)decodedPages.delete(decodedPages.keys().next().value);
         return page;
     }
+    /* The notes and picture index of one version, checked, from the pages the backend returned. */
+    async function contentOf(newHead,given){
+        const pages=new Array(newHead.pages.length);
+        for(const item of given||[])pages[item.index]=await decodePage(item);
+        const missing=[];for(let i=0;i<pages.length;i++){if(pages[i])continue;const saved=await cache.get('page:'+newHead.pages[i].key);if(saved&&saved.file.proof===newHead.pages[i].proof&&await hash(enc.encode(JSON.stringify(saved.page)))===saved.pageHash)pages[i]=saved.page;else missing.push(i);}
+        const groups=[];for(let i=0;i<missing.length;i+=8)groups.push(missing.slice(i,i+8));
+        await parallel(groups,async indices=>{const response=await noteDriveRpc('pages',{revision:newHead.revision,indices});for(const item of response.pages)pages[item.index]=await decodePage(item);});
+        const found=pages.flatMap(p=>p.records),index=Object.assign({},...pages.map(p=>p.assets));
+        if(found.length!==newHead.count||new Set(found.map(n=>String(n.id))).size!==found.length||idsOfRecords(found).some(id=>!index[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
+        return {records:found,assets:index};
+    }
+    const lineage=h=>[...new Set([h?.previous,...(Array.isArray(h?.lineage)?h.lineage:[])].filter(Boolean))];
+    const headInfo=()=>({revision:head.revision,lineage:lineage(head)});
+    let replacedAssets=new Map(),absorbed=[];
+    /* verify: 'saved' = read back right after a save (must be exactly the version just written).
+       Otherwise: has the cloud a newer version than this device? If not, nothing is downloaded. */
     async function read({verify=false}={}){
         await initializeCache();
         const knownPreviews=(head.preload||[]).filter(d=>d?.key&&previewDisk.has(d.key)).map(d=>d.key);
-        const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:verify&&loaded,verify,knownPreviews});
-        if(verify&&result.unchanged)throw noteDriveError('雲端尚未提供可重新校驗的內容，未確認同步完成。','VERIFY');
-        if(expected&&result.head.revision!==expected){expected=null;throw noteDriveError('另一個裝置已修改雲端，正在合併。','CONFLICT');}expected=null;
+        const result=await noteDriveRpc('read',{knownRevision:verify?null:head.revision,skipPreviews:loaded,verify,knownPreviews});
+        const wanted=verify==='saved'?expected:null;expected=null;
+        if(wanted&&result.head.revision!==wanted)throw noteDriveError('另一個裝置已修改雲端，正在合併。','CONFLICT');
         if(result.format!=='pharmacy-notes-drive-v2')throw noteDriveError('雲端版本不相容。','FORMAT',false);
         if(!result.unchanged){
-            const newHead=result.head,pages=new Array(newHead.pages.length);await receivePreviews(result.previews);
-            for(const item of result.pages||[])pages[item.index]=await decodePage(item);
-            const missing=[];for(let i=0;i<pages.length;i++){if(pages[i])continue;const saved=verify?null:await cache.get('page:'+newHead.pages[i].key);if(saved&&saved.file.proof===newHead.pages[i].proof&&await hash(enc.encode(JSON.stringify(saved.page)))===saved.pageHash)pages[i]=saved.page;else missing.push(i);}
-            const groups=[];for(let i=0;i<missing.length;i+=8)groups.push(missing.slice(i,i+8));
-            await parallel(groups,async indices=>{const response=await noteDriveRpc('pages',{revision:newHead.revision,indices});for(const item of response.pages)pages[item.index]=await decodePage(item);});
-            const nextRecords=pages.flatMap(p=>p.records),nextAssets=Object.assign({},...pages.map(p=>p.assets));
-            if(nextRecords.length!==newHead.count||new Set(nextRecords.map(n=>String(n.id))).size!==nextRecords.length||idsOfRecords(nextRecords).some(id=>!nextAssets[id]))throw noteDriveError('筆記索引不完整或有重複識別碼，未取代本機內容。','CATALOG',false);
-            head=newHead;records=nextRecords;assets.clear();for(const[id,d]of Object.entries(nextAssets))assets.set(id,d);await saveSnapshot();
+            await receivePreviews(result.previews);
+            const next=await contentOf(result.head,result.pages);
+            replacedAssets=new Map(assets);
+            head=result.head;records=next.records;assets.clear();for(const[id,d]of Object.entries(next.assets))assets.set(id,d);await saveSnapshot();
         }
-        loaded=true;window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return {packed:structuredClone(records)};
+        loaded=true;window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return {packed:structuredClone(records),unchanged:!!result.unchanged,revision:head.revision};
+    }
+    /* ---------- several devices saving at the same time ---------- */
+    /* How the cloud version just read relates to the version this device last had confirmed (`mine`).
+       'skipped' = mine is not among the versions it was built on: another device saved at the same moment
+       and its save went on top of the one before mine. `ancestor` = the last version both have in common. */
+    function relate(mine,other=headInfo()){
+        if(!mine?.revision||!other.revision||mine.revision===other.revision||other.lineage.includes(mine.revision))return {kind:'same'};
+        const ancestor=(mine.lineage||[]).find(r=>r===other.revision||other.lineage.includes(r));
+        return ancestor?{kind:'skipped',ancestor}:{kind:'same'};
+    }
+    async function peek(mine){
+        const cloud=await noteDriveRpc('peek',{},noteDriveBoot.book,undefined,5);
+        return {revision:cloud.revision,changed:!!cloud.revision&&cloud.revision!==head.revision,skipped:relate(mine,cloud).kind==='skipped',release:cloud.release||''};
+    }
+    /* What the cloud has now, without changing anything on this device. */
+    async function previewRemote(){
+        const result=await noteDriveRpc('read',{knownRevision:head.revision,skipPreviews:true},noteDriveBoot.book,undefined,5);
+        if(result.unchanged||!result.head?.revision)return null;
+        return {revision:result.head.revision,...await contentOf(result.head,result.pages)};
+    }
+    /* An older or skipped version: {records, assets, lineage}, or null when its file is gone. */
+    async function contentAt(revision,fileId=null){
+        const result=await noteDriveRpc('version',{revision,fileId});if(!result.head)return null;
+        const pages=[];for(const item of result.pages)pages.push(await decodePage(item));
+        return {records:structuredClone(pages.flatMap(p=>p.records)),assets:Object.assign({},...pages.map(p=>p.assets)),lineage:lineage(result.head)};
+    }
+    const strays=async()=>(await noteDriveRpc('strays',{},noteDriveBoot.book,undefined,10)).strays;
+    /* Picture entries of notes that were merged back in (the version just read may not list them). */
+    function keepAssets(list,extra={}){for(const id of list){if(assets.has(id))continue;const d=extra[id]||replacedAssets.get(id);if(d)assets.set(id,d);}}
+    function absorb(revision){if(revision&&!absorbed.includes(revision))absorbed.push(revision);}
+    /* Daily check: pages Drive no longer has are forgotten here, so the next save sends them again. */
+    async function missingPages(){
+        const result=await noteDriveRpc('checkPages',{},noteDriveBoot.book,undefined,10);
+        if(result.revision!==head.revision||!result.missing.length)return 0;
+        const gone=new Set(result.missing);head={...head,pages:head.pages.filter(p=>!gone.has(p.key))};pageMemo=[];return gone.size;
     }
     async function pageBlob(page){let blob=new Blob([JSON.stringify(page)],{type:'application/json'});if(blob.size>7*1024*1024)throw noteDriveError('單篇筆記文字超過 7 MB，請拆成數篇；圖片另存，不計入這個大小。','PAGE_TOO_LARGE',false);if(typeof CompressionStream!=='undefined'&&blob.size>4096){const zipped=await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();if(zipped.size<blob.size*.95)blob=new Blob([zipped],{type:'application/gzip'});}return blob;}
     function write(nextRecords){return serialize(()=>writeNow(nextRecords));}
@@ -318,7 +365,7 @@ function createNoteDriveCloud(options){
         });
         const preload=[];for(const id of list){const p=nextAssets[id].preview;if(p&&!preload.some(d=>d.key===p.key))preload.push(p);if(preload.length===4)break;}
         progress({phase:'保存筆記文字',completed:0,total:1,bytes:transferred});
-        const result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload});pageMemo=memos.filter(Boolean);
+        const taken=[...absorbed],result=await noteDriveRpc('commit',{baseRevision:head.revision,pages,preload,absorbed:taken});pageMemo=memos.filter(Boolean);absorbed=absorbed.filter(r=>!taken.includes(r));
         head=result.head;records=structuredClone(nextRecords);assets.clear();for(const[id,d]of Object.entries(nextAssets)){assets.set(id,d);if(d.kind!=='legacy')restoredLegacy.delete(id);}expected=head.revision;
         await saveSnapshot();progress({phase:'已確認雲端版本',completed:1,total:1,bytes:transferred});window.dispatchEvent(new CustomEvent('note-drive-state',{detail:state()}));return result;
     }
@@ -362,7 +409,7 @@ function createNoteDriveCloud(options){
         }
         return {...state(),failed:failures.length,failures};
     }
-    const api={read,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
+    const api={read,relate,peek,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
         snapshotAssetDescriptors:list=>Object.fromEntries(list.filter(id=>assets.has(id)).map(id=>[id,assets.get(id)])),
         restoreAssetDescriptors:descriptors=>{for(const[id,d]of Object.entries(descriptors||{}))if(!assets.has(id))assets.set(id,d);},
         peekPreview:id=>previewValues.get(assets.get(id)?.preview?.key),previewBytes:id=>assets.get(id)?.preview?.bytes||0,

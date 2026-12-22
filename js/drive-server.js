@@ -265,17 +265,26 @@ const noteDriveServer = (() => {
     }
 
     /* ---------- storing files ---------- */
+    /* Text pages are named by their content and almost always new, so they are stored without
+       searching Drive first (one round trip less per save); pages stored in this visit are reused. */
+    const storedPages = new Map();   // page key -> descriptor
     async function storeBytes(bytes, key, mime, role) {
         let count = 0;
-        if (role === 'catalog') count = await validateCatalog(new Blob([bytes], {type: mime}), mime);
-        const existing = await find(key, role, bytes.length, mime, role === 'catalog' ? count : null);
-        if (role === 'catalog') await pageCache.put(key, new Blob([bytes], {type: mime}));
-        if (existing) return existing;
+        if (role === 'catalog') {
+            if (storedPages.has(key)) return storedPages.get(key);
+            count = await validateCatalog(new Blob([bytes], {type: mime}), mime);
+            await pageCache.put(key, new Blob([bytes], {type: mime}));
+        } else {
+            const existing = await find(key, role, bytes.length, mime);
+            if (existing) return existing;
+        }
         const folder = await bucket(key, true);
         const file = await createFile({name: 'nd-' + role + '-' + key, parents: [folder], mimeType: mime,
             appProperties: {ndApp: APP, ndHash: key, ndRole: role}}, new Blob([bytes], {type: mime}), mime);
         if (file.sha256Checksum && file.sha256Checksum !== key) throw fail('Google Drive 原檔校驗未通過，尚未確認儲存。', 'CHECKSUM', false);
-        return describe(file.id, key, bytes.length, mime, role, count);
+        const descriptor = await describe(file.id, key, bytes.length, mime, role, count);
+        if (role === 'catalog') {storedPages.set(key, descriptor); while (storedPages.size > 300) storedPages.delete(storedPages.keys().next().value);}
+        return descriptor;
     }
     async function storeSmall(entry, role) {
         if (!entry || typeof entry.data !== 'string' || !HEX64.test(entry.key) || !Number.isSafeInteger(entry.bytes) || typeof entry.mime !== 'string' || entry.mime.length > 100)
@@ -341,92 +350,201 @@ const noteDriveServer = (() => {
         if (head.format !== APP || !Array.isArray(head.pages)) throw fail('筆記版本索引損壞，原資料未更動。', 'CATALOG', false);
         return head;
     }
-    async function pointerFile(book, create) {
-        if (pointerIds.has(book.id)) return pointerIds.get(book.id);
-        const name = 'nd-pointer-' + book.id + '.json';
-        const files = await list("name='" + q(name) + "' and '" + root + "' in parents and trashed=false", 'id,modifiedTime', 'modifiedTime desc', 10);
-        if (files[0]) {pointerIds.set(book.id, files[0].id); return files[0].id;}
-        if (!create) return null;
-        const file = await createFile({name, parents: [root], mimeType: 'application/json'}, '{}', 'application/json', 'id');
-        pointerIds.set(book.id, file.id); return file.id;
+    /* How versions stay safe when two devices (or two browsers) save at the same time:
+        - The pointer file nd-pointer-<book>.json holds the current version, including its whole
+          index (`head`), so one request tells what the cloud has.
+        - Every version lists the versions it was built on (`lineage`, newest first). A version that
+          is missing from the current lineage was skipped by somebody else's save; the app then
+          merges it back instead of losing it (50-drive-transport.js relate(), strayVersions()).
+        - A save checks the pointer when it starts and again right before it moves the pointer. */
+    const LINEAGE = 120;
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const lineageOf = head => [...new Set([head?.previous, ...(Array.isArray(head?.lineage) ? head.lineage : [])].filter(v => typeof v === 'string' && v))];
+    const pointerKey = book => 'nd-pointer-' + root + '-' + book.id;
+    function rememberPointer(book, id) {
+        pointerIds.set(book.id, id);
+        try {localStorage.setItem(pointerKey(book), id);} catch (_) {}
+        return id;
     }
-    /* Current version = the newer of (a) the pointer written by this site and
-       (b) the newest head file found by search, which also covers versions saved
-       by the old Apps Script site. */
-    async function currentHead(book) {
-        const candidates = [];
-        const pointerId = await pointerFile(book, false);
-        if (pointerId) {
-            try {
-                const pointer = JSON.parse(await mediaText(pointerId));
-                if (pointer.headId) {
-                    const meta = await api('/files/' + encodeURIComponent(pointer.headId) + '?fields=id,createdTime,trashed');
-                    if (!meta.trashed) candidates.push(meta);
-                }
-            } catch (_) {}
+    function forgetPointer(book) {pointerIds.delete(book.id); try {localStorage.removeItem(pointerKey(book));} catch (_) {}}
+    function knownPointer(book) {
+        if (pointerIds.has(book.id)) return pointerIds.get(book.id);
+        let saved = null; try {saved = localStorage.getItem(pointerKey(book));} catch (_) {}
+        if (!saved || !/^[\w-]{1,128}$/.test(saved)) return null;
+        pointerIds.set(book.id, saved); return saved;
+    }
+    async function findPointer(book) {
+        const files = await list("name='" + q('nd-pointer-' + book.id + '.json') + "' and '" + root + "' in parents and trashed=false", 'id,modifiedTime', 'modifiedTime desc', 10);
+        return files[0]?.id || null;
+    }
+    async function pointerFile(book, create) {
+        const known = knownPointer(book);
+        if (known) return known;
+        const found = await findPointer(book);
+        if (found) return rememberPointer(book, found);
+        if (!create) return null;
+        const file = await createFile({name: 'nd-pointer-' + book.id + '.json', parents: [root], mimeType: 'application/json'}, '{}', 'application/json', 'id');
+        return rememberPointer(book, file.id);
+    }
+    async function readPointer(book) {
+        for (let attempt = 0; ; attempt++) {
+            const id = await pointerFile(book, false);
+            if (!id) return null;
+            try {return JSON.parse(await mediaText(id));}
+            catch (error) {
+                if (error instanceof SyntaxError) return null;
+                if (error.status !== 404 || attempt) throw error;
+                forgetPointer(book);   // the remembered pointer file is gone: look it up again
+            }
         }
-        // Only the newest head matters: the old site kept one file per save (thousands), so stop at the first match.
+    }
+    /* Newest version file by search: only needed when there is no usable pointer. */
+    async function newestHead(book) {
         const pattern = headName(book);
         const newest = await firstMatch("name contains '" + q(book.id) + "' and mimeType='application/json' and trashed=false", 'id,name,createdTime', 'createdTime desc', f => pattern.test(f.name));
-        if (newest) candidates.push(newest);
-        if (!candidates.length) {headCache.set(book.id, {head: {revision: null, pages: [], count: 0, preload: []}, fileId: null}); return headCache.get(book.id).head;}
-        candidates.sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime)));
-        const fileId = candidates[0].id, cached = headCache.get(book.id);
-        if (cached?.fileId === fileId) return cached.head;
-        const head = await readHeadFile(fileId);
-        headCache.set(book.id, {head, fileId});
-        return head;
+        if (!newest) return {head: {revision: null, pages: [], count: 0, preload: []}, fileId: null, createdTime: null};
+        const cached = headCache.get(book.id);
+        return cached?.fileId === newest.id ? cached : {head: await readHeadFile(newest.id), fileId: newest.id, createdTime: newest.createdTime};
+    }
+    let savedByRelease = '';   // which release of this site made the current version
+    async function currentHead(book) {
+        const pointer = await readPointer(book), cached = headCache.get(book.id);
+        savedByRelease = pointer?.release || '';
+        if (pointer?.headId && cached?.fileId === pointer.headId) return cached.head;
+        let entry = null;
+        if (pointer?.headId) {
+            const inside = pointer.head;
+            if (inside?.format === APP && Array.isArray(inside.pages) && inside.revision && inside.revision === pointer.revision)
+                entry = {head: inside, fileId: pointer.headId, createdTime: pointer.headCreatedAt || null};
+            else try {   // pointer written by an older release: the index is in its own file
+                const meta = await api('/files/' + encodeURIComponent(pointer.headId) + '?fields=id,createdTime,trashed');
+                if (!meta.trashed) entry = {head: await readHeadFile(pointer.headId), fileId: pointer.headId, createdTime: meta.createdTime};
+            } catch (error) {if (error.status !== 404) throw error;}
+        }
+        entry ||= await newestHead(book);
+        headCache.set(book.id, entry);
+        return entry.head;
+    }
+    async function movePointer(book, head, file) {
+        const pointerId = await pointerFile(book, true);
+        await replaceContent(pointerId, JSON.stringify({format: APP, book: book.id, revision: head.revision, headId: file.id, headCreatedAt: file.createdTime || null,
+            updatedAt: head.updatedAt, release: window.NOTE_SITE_CONFIG?.release || '', head}), 'application/json');
+        headCache.set(book.id, {head, fileId: file.id, createdTime: file.createdTime || null});
+    }
+    const headFile = async (book, head) => createFile({name: book.id + '-' + head.revision + '.json', parents: [await bucket(await sha256(enc.encode(book.id + head.revision)), true)], mimeType: 'application/json'},
+        JSON.stringify(head), 'application/json', 'id,createdTime');
+    /* One request: which version does the cloud have now? */
+    async function peek(book) {
+        const head = await currentHead(book);
+        return {success: true, revision: head.revision, lineage: lineageOf(head), count: head.count || 0, release: savedByRelease};
+    }
+    /* Does Drive still have this page, with the same content? */
+    async function pageOnDrive(d) {
+        const meta = await api('/files/' + encodeURIComponent(d.fileId) + '?fields=size,sha256Checksum,trashed');
+        return !meta.trashed && Number(meta.size) === d.bytes && (!meta.sha256Checksum || meta.sha256Checksum === d.key);
     }
     /* A text page: from this device when its checksum matches, otherwise from Drive.
-       When confirming a save (verify), Drive is still asked that the file exists with
-       the same checksum, but the content is not downloaded again. */
-    async function pageData(d, verify = false) {
+       With `check` (a promise from pageOnDrive) the copy on this device only counts when Drive has the page too. */
+    async function pageData(d, check = null) {
         checkFile(d, 'catalog');
         const cached = await pageCache.get(d.key);
-        if (cached && cached.size === d.bytes) {
-            if (!verify) return {file: d, data: cached};
-            const meta = await api('/files/' + encodeURIComponent(d.fileId) + '?fields=size,sha256Checksum,trashed').catch(() => null);
-            if (meta && !meta.trashed && Number(meta.size) === d.bytes && meta.sha256Checksum === d.key) return {file: d, data: cached};
-        }
+        if (cached && cached.size === d.bytes && (!check || await check)) return {file: d, data: cached};
         const blob = await mediaBlob(d.fileId);   // the client accepts a Blob here as well as base64
         if (blob.size === d.bytes && await sha256(new Uint8Array(await blob.arrayBuffer())) === d.key) await pageCache.put(d.key, new Blob([blob], {type: d.mime}));
         return {file: d, data: blob};
     }
-    async function read(book, knownRevision, skipPreviews, verify = false, knownPreviews = []) {
-        const head = await currentHead(book);
-        if (head.revision && knownRevision === head.revision) return {success: true, format: APP, unchanged: true, head};
-        // Direct Drive reads are cheap, so fetch every text page in parallel.
-        const pages = await limit(head.pages.map((d, index) => ({d, index})), async ({d, index}) => ({...await pageData(d, verify), index}), 8);
+    const justStored = new Map();   // book id -> {revision, previous, files}: pages sent by the last save
+    /* verify: 'saved' = right after a save: the pointer must name that version, and the pages it sent must be in Drive.
+       Pages that did not change were confirmed when they were saved; checkPages() looks at all of them once a day. */
+    async function read(book, packet) {
+        const saved = packet.verify === 'saved' ? justStored.get(book.id) : null, checks = new Map();
+        if (saved) for (const d of saved.files) checks.set(d.key, pageOnDrive(d).catch(() => false));
+        let head = await currentHead(book);
+        // Right after a save Drive can answer with the version from just before it; ask again.
+        for (let i = 1; saved && head.revision === saved.previous && head.revision !== saved.revision && i <= 4; i++) {await pause(300 * i); head = await currentHead(book);}
+        if (head.revision && packet.knownRevision === head.revision) return {success: true, format: APP, unchanged: true, head};
+        const pages = await limit(head.pages.map((d, index) => ({d, index})), async ({d, index}) => ({...await pageData(d, checks.get(d.key)), index}), 8);
         // First-page pictures already kept on this device are not downloaded again.
-        const known = new Set(Array.isArray(knownPreviews) ? knownPreviews : []);
+        const known = new Set(Array.isArray(packet.knownPreviews) ? packet.knownPreviews : []);
         const wanted = (head.preload || []).slice(0, 4).filter(d => !known.has(d?.key));
-        const previews = skipPreviews || !wanted.length ? [] : (await getPreviews(wanted)).files;
+        const previews = packet.skipPreviews || !wanted.length ? [] : (await getPreviews(wanted)).files;
         return {success: true, format: APP, head, pages, previews};
     }
     async function pages(book, revision, indices) {
-        const head = await currentHead(book);
+        const known = headCache.get(book.id)?.head, head = known?.revision === revision ? known : await currentHead(book);
         if (head.revision !== revision) return {success: false, code: 'CONFLICT', error: '雲端已有新版本，請重新讀取。', retryable: true};
         if (!Array.isArray(indices) || indices.some(i => !Number.isInteger(i) || i < 0 || i >= head.pages.length)) throw fail('讀取頁碼不正確。', 'PAGES', false);
         return {success: true, revision, pages: await limit(indices, async i => ({...await pageData(head.pages[i]), index: i}))};
     }
+    /* One older (or skipped) version, for merging. null = its file is no longer in Drive. */
+    async function version(book, revision, fileId = null) {
+        if (!/^[0-9a-f-]{36}$/.test(revision)) throw fail('版本識別碼不正確。', 'REQUEST', false);
+        const id = fileId || (await list("name='" + q(book.id + '-' + revision + '.json') + "' and trashed=false", 'id', '', 10))[0]?.id;
+        if (!id) return {success: true, head: null, pages: []};
+        const head = await readHeadFile(id);
+        return {success: true, head, pages: await limit(head.pages.map((d, index) => ({d, index})), async ({d, index}) => ({...await pageData(d), index}), 8)};
+    }
+    /* Versions saved around the time of our own last saves that the current version was not built on:
+       two devices saved within the same second or two, or a device stopped halfway through a save. */
+    const STRAY_WINDOW = 3 * 60000, strayFrom = new Map(), strayDone = new Set();
+    async function strayVersions(book) {
+        const found = await findPointer(book);
+        if (found && found !== knownPointer(book)) rememberPointer(book, found);
+        const head = await currentHead(book), entry = headCache.get(book.id);
+        if (!head.revision || !entry?.fileId) return {success: true, strays: []};
+        if (!entry.createdTime) entry.createdTime = (await api('/files/' + encodeURIComponent(entry.fileId) + '?fields=createdTime')).createdTime;
+        const from = [strayFrom.get(book.id), entry.createdTime].filter(Boolean).map(t => Date.parse(t)).filter(Number.isFinite);
+        const since = new Date(Math.min(...from) - STRAY_WINDOW).toISOString(), pattern = headName(book);
+        const files = (await list("name contains '" + q(book.id) + "' and mimeType='application/json' and trashed=false and createdTime > '" + since + "'", 'id,name,createdTime', 'createdTime desc', 200)).filter(f => pattern.test(f.name));
+        const known = new Set([head.revision, ...lineageOf(head)]), others = new Map();
+        const unknown = files.map(f => ({id: f.id, revision: f.name.slice(book.id.length + 1, -5)})).filter(f => !known.has(f.revision) && !strayDone.has(f.revision));
+        await limit(unknown, async f => {const h = await readHeadFile(f.id); others.set(f.revision, {id: f.id, revision: f.revision, lineage: lineageOf(h)});}, 4);
+        // Versions from older releases only name the one before them: follow that chain.
+        for (let at = head.previous; others.has(at) && !known.has(at); ) {known.add(at); at = others.get(at).lineage[0];}
+        for (let i = 0; i < lineageOf(head).length; i++) {let at = lineageOf(head)[i]; while (at && others.has(at)) {known.add(at); at = others.get(at).lineage.find(r => !known.has(r) && others.has(r));}}
+        const strays = [...others.values()].filter(v => !known.has(v.revision));
+        const latest = strays.filter(v => !strays.some(w => w !== v && w.lineage.includes(v.revision)));
+        strayFrom.delete(book.id);
+        for (const v of others.values()) if (known.has(v.revision)) strayDone.add(v.revision);
+        return {success: true, strays: latest};
+    }
+    /* Once a day: is every text page of the current version still in Drive? */
+    async function checkPages(book) {
+        const head = await currentHead(book), missing = [];
+        await limit(head.pages, async d => {
+            let there = true;
+            try {there = await pageOnDrive(d);} catch (error) {if (error.status !== 404) throw error; there = false;}
+            if (!there) {missing.push(d.key); storedPages.delete(d.key);}
+        }, 4);
+        return {success: true, revision: head.revision, missing};
+    }
     function commit(book, packet) {
+        const conflict = {success: false, code: 'CONFLICT', error: '其他裝置也有修改，請重新讀取後合併。', retryable: true};
         return serialize(async () => {
             guardWrite();
             if (!Array.isArray(packet.pages) || !Array.isArray(packet.preload) || packet.preload.length > 4) throw fail('儲存格式不正確。', 'COMMIT', false);
-            headCache.delete(book.id);
-            const previous = await currentHead(book);
-            if (packet.baseRevision !== previous.revision) return {success: false, code: 'CONFLICT', error: '其他裝置也有修改，請重新讀取後合併。', retryable: true};
-            const stored = await limit(packet.pages, p => p.inline ? storeSmall(p.inline, 'catalog') : checkFile(p.file, 'catalog'), 4);
             packet.preload.forEach(d => checkFile(d, 'preview'));
-            const revision = uuid();
-            const head = {format: APP, revision, previous: previous.revision, pages: stored, count: stored.reduce((n, d) => n + d.count, 0),
-                preload: packet.preload, updatedAt: new Date().toISOString()};
-            const folder = await bucket(await sha256(enc.encode(book.id + revision)), true);
-            const file = await createFile({name: book.id + '-' + revision + '.json', parents: [folder], mimeType: 'application/json'},
-                JSON.stringify(head), 'application/json', 'id');
-            const pointerId = await pointerFile(book, true);
-            await replaceContent(pointerId, JSON.stringify({format: APP, book: book.id, revision, headId: file.id, updatedAt: head.updatedAt}), 'application/json');
-            headCache.set(book.id, {head, fileId: file.id});
+            const absorbed = (Array.isArray(packet.absorbed) ? packet.absorbed : []).filter(r => typeof r === 'string' && /^[0-9a-f-]{36}$/.test(r)).slice(0, 40);
+            // Sending the text pages changes nothing by itself (they are new files), so it runs while the cloud version is checked.
+            const sending = limit(packet.pages, p => p.inline ? storeSmall(p.inline, 'catalog') : checkFile(p.file, 'catalog'), 4);
+            sending.catch(() => {});
+            const previous = await currentHead(book);
+            if (packet.baseRevision !== previous.revision) return conflict;
+            const stored = await sending, revision = uuid();
+            const head = {format: APP, revision, previous: previous.revision, lineage: [...new Set([previous.revision, ...absorbed, ...lineageOf(previous)].filter(Boolean))].slice(0, LINEAGE),
+                pages: stored, count: stored.reduce((n, d) => n + d.count, 0), preload: packet.preload, updatedAt: new Date().toISOString()};
+            // Somebody may have saved while the pages were on their way: check again right before moving the pointer.
+            let checkedAt = Date.now();
+            const again = currentHead(book).then(h => h.revision), making = headFile(book, head);
+            again.catch(() => {});
+            const file = await making;
+            let now = await again;
+            if (now === previous.revision && Date.now() - checkedAt > 900) now = (await currentHead(book)).revision;
+            if (now !== previous.revision) {trashFile(file.id).catch(() => {}); return conflict;}
+            await movePointer(book, head, file);
+            const before = new Set(previous.pages.map(d => d.key));
+            justStored.set(book.id, {revision, previous: previous.revision, files: stored.filter(d => !before.has(d.key))});
+            if (!strayFrom.has(book.id) && file.createdTime) strayFrom.set(book.id, file.createdTime);
             return {success: true, revision, head};
         });
     }
@@ -489,7 +607,6 @@ const noteDriveServer = (() => {
     function backupNow(book, kind = 'manual') {
         return serialize(async () => {
             guardWrite();
-            headCache.delete(book.id);
             const head = await currentHead(book);
             if (!head.revision) return {success: true, skipped: true};
             const folder = await backupFolder(true), now = new Date();
@@ -521,16 +638,10 @@ const noteDriveServer = (() => {
                 const meta = await api('/files/' + encodeURIComponent(d.fileId) + '?fields=size,trashed');
                 if (meta.trashed || Number(meta.size) !== d.bytes) throw fail('備份需要的文字頁已不在雲端，沒有還原。', 'BACKUP', false);
             }, 6);
-            headCache.delete(book.id);
-            const previous = await currentHead(book);
-            const revision = uuid();
-            const head = {format: APP, revision, previous: previous.revision, pages: old.pages, count: old.count, preload: old.preload || [],
-                updatedAt: new Date().toISOString(), restoredFrom: chosen.name};
-            const folder = await bucket(await sha256(enc.encode(book.id + revision)), true);
-            const file = await createFile({name: book.id + '-' + revision + '.json', parents: [folder], mimeType: 'application/json'}, JSON.stringify(head), 'application/json', 'id');
-            const pointerId = await pointerFile(book, true);
-            await replaceContent(pointerId, JSON.stringify({format: APP, book: book.id, revision, headId: file.id, updatedAt: head.updatedAt}), 'application/json');
-            headCache.set(book.id, {head, fileId: file.id});
+            const previous = await currentHead(book), revision = uuid();
+            const head = {format: APP, revision, previous: previous.revision, lineage: lineageOf({previous: previous.revision, lineage: lineageOf(previous)}).slice(0, LINEAGE),
+                pages: old.pages, count: old.count, preload: old.preload || [], updatedAt: new Date().toISOString(), restoredFrom: chosen.name};
+            await movePointer(book, head, await headFile(book, head));
             return {success: true, revision, count: head.count};
         });
     }
@@ -548,7 +659,7 @@ const noteDriveServer = (() => {
         const pattern = headName(book);
         const heads = (await list("name contains '" + q(book.id) + "' and mimeType='application/json' and trashed=false", 'id,name,createdTime', 'createdTime desc'))
             .filter(f => pattern.test(f.name));
-        headCache.delete(book.id); await currentHead(book);
+        await currentHead(book);
         const current = headCache.get(book.id)?.fileId, keep = new Set(heads.slice(0, KEEP_VERSIONS).map(f => f.id)), months = new Set();
         if (current) keep.add(current);
         for (const f of heads) {
@@ -728,9 +839,14 @@ const noteDriveServer = (() => {
         try {
             if (!packet || typeof packet !== 'object') throw fail('請求格式不正確。', 'REQUEST', false);
             const book = bookOf(packet.book);
-            await ready();
+            // Reading needs only the pointer file, whose id is remembered: it does not wait for the folder check.
+            if (!['read', 'peek'].includes(packet.action) || !knownPointer(book)) await ready();
             switch (packet.action) {
-                case 'read': return await read(book, packet.knownRevision, packet.skipPreviews === true, packet.verify === true, packet.knownPreviews);
+                case 'read': return await read(book, packet);
+                case 'peek': return await peek(book);
+                case 'version': return await version(book, packet.revision, packet.fileId || null);
+                case 'strays': return await strayVersions(book);
+                case 'checkPages': return await checkPages(book);
                 case 'pages': return await pages(book, packet.revision, packet.indices);
                 case 'commit': return await commit(book, packet);
                 case 'small': {

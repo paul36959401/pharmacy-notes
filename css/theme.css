@@ -800,3 +800,35 @@ span[data-note-math="block"] { display: block; text-align: center; margin: .2em 
 #studio-viewport.studio-erasing * {
   cursor: none !important;
 }
+
+/* 另一台裝置有新筆記：底部工具列上方的小提示（不推動版面，點了才更新） */
+#note-cloud-news {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: fit-content;
+  margin: 0 auto;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  z-index: 1390;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
+  border: 1px solid #ccdbd2;
+  border-radius: 999px;
+  background: #f6fbf8;
+  color: #2b4438;
+  box-shadow: 0 4px 14px rgba(30, 41, 59, 0.12);
+  font-size: 0.88rem;
+}
+#note-cloud-news[hidden] {display: none;}
+#note-cloud-news button {margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;}
+#note-cloud-news .cloud-news-main {display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 38px; padding: 4px 4px 4px 16px;}
+#note-cloud-news .cloud-news-main:disabled {cursor: default; padding-right: 6px;}
+#note-cloud-news .cloud-news-text {min-width: 0;}
+#note-cloud-news .cloud-news-action {flex: none; padding: 2px 11px; border-radius: 999px; background: #dcefe4; color: #1f5c40; font-weight: 700;}
+#note-cloud-news .cloud-news-action:empty {display: none;}
+#note-cloud-news .cloud-news-close {flex: none; width: 34px; height: 38px; padding: 0 6px 0 0; color: #94a3b8; font-size: 1.1rem; line-height: 1;}
+#note-cloud-news .cloud-news-close:hover {color: #475569;}
+body.note-reader-docked #note-cloud-news {bottom: calc(var(--note-reader-dock-height, 110px) + 20px + env(safe-area-inset-bottom));}
+@media print {#note-cloud-news {display: none;}}

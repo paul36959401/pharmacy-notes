@@ -1193,6 +1193,126 @@ try {
         await page.context().unroute('https://www.googleapis.com/**', slow);
         check(shownAfter < 3500 && synced === 'success', 'quick start: notes kept on this device show before Drive answers (' + shownAfter + ' ms), then sync completes: ' + synced);
     }
+    // v45: several devices at the same time. Nothing typed on any of them may disappear.
+    {
+        const {gunzipSync} = await import('node:zlib');
+        const pointer = () => [...drive.files.values()].find(f => f.name === 'nd-pointer-pharmacology.json');
+        const cloudNotes = () => JSON.parse(pointer().content.toString()).head.pages.flatMap(p => {const f = drive.files.get(p.fileId); return JSON.parse((p.mime === 'application/gzip' ? gunzipSync(f.content) : f.content).toString()).records;});
+        const inCloud = text => cloudNotes().some(n => !n._type && JSON.stringify(n).includes(text));
+        const isSynced = p => p.waitForFunction(() => /同步完成/.test(document.getElementById('status-text')?.textContent || ''), null, {timeout: 60000}).then(() => true, () => false);
+        const settle = async p => {await p.waitForTimeout(900); return isSynced(p);};
+        const add = (p, title, html) => p.evaluate(async ([title, html]) => {openAddModal(); await new Promise(r => setTimeout(r, 250)); document.getElementById('note-title-input').value = title; document.getElementById('modal-text').innerHTML = html; document.getElementById('noteModal').dispatchEvent(new Event('input', {bubbles: true})); await new Promise(r => setTimeout(r, 300)); closeModal();}, [title, html]);
+        const pill = p => p.evaluate(() => {const el = document.getElementById('note-cloud-news'); return el && !el.hidden ? el.querySelector('.cloud-news-text').textContent + '|' + el.querySelector('.cloud-news-action').textContent : '';});
+        const waitPill = (p, text, ms = 40000) => p.waitForFunction(t => {const el = document.getElementById('note-cloud-news'); return el && !el.hidden && el.textContent.includes(t);}, text, {timeout: ms}).then(() => true, () => false);
+        // How two edits of one note are joined.
+        const joined = await page.evaluate(() => {
+            const b = '<div>一</div><div>二</div><ul><li>甲</li><li>乙</li></ul>', run = (a, c, base = b) => {const r = noteMerge.html(base, a, c); return r.html + '#' + r.clash;};
+            return {
+                differentLines: run(b.replace('一', '一A'), b.replace('二', '二B')),
+                insideList: run(b.replace('甲', '甲A'), b.replace('乙', '乙B')),
+                bothAppend: run(b + '<div>A尾</div>', b + '<div>B尾</div>'),
+                editAndAppend: run(b.replace('乙', '乙A'), b + '<div>B尾</div>'),
+                removeAndEdit: run(b.replace('<div>一</div>', ''), b.replace('二', '二B')),
+                moreLines: run(b.replace('一', '一A'), b.replace('<div>二</div>', '<div>二B</div><div>新的一行</div>')),
+                rewritten: run(b.replace('二', '甲乙丙'), b.replace('二', '完全不同')),
+                sameLine: run(b.replace('一', '一A'), b.replace('一', '一B')),
+                fields: noteMerge.notes({title: 'x', categoryIds: ['c1'], starred: false, text: ''}, {title: 'x', categoryIds: ['c1', 'c2'], starred: true, text: ''}, {title: 'y', categoryIds: ['c3'], starred: false, text: ''}).note
+            };
+        });
+        check(joined.differentLines === '<div>一A</div><div>二B</div><ul><li>甲</li><li>乙</li></ul>#0' && joined.insideList === '<div>一</div><div>二</div><ul><li>甲A</li><li>乙B</li></ul>#0'
+            && joined.bothAppend.endsWith('<div>B尾</div><div>A尾</div>#0') && joined.editAndAppend === '<div>一</div><div>二</div><ul><li>甲</li><li>乙A</li></ul><div>B尾</div>#0'
+            && joined.removeAndEdit === '<div>二B</div><ul><li>甲</li><li>乙</li></ul>#0' && joined.moreLines.startsWith('<div>一A</div><div>二B</div><div>新的一行</div><ul>')
+            && /甲乙丙/.test(joined.rewritten) && /完全不同/.test(joined.rewritten) && joined.sameLine.startsWith('<div>一A</div>') && joined.sameLine.endsWith('#1')
+            && joined.fields.title === 'y' && joined.fields.starred === true && joined.fields.categoryIds.join() === 'c2,c3', 'noteMerge joins two edits of one note line by line: ' + JSON.stringify(joined));
+
+        await page.evaluate(() => {clearRandomDraw(false); document.getElementById('search-input').value = ''; filterNotes();});
+        await settle(page);
+        await add(page, '多人測試', '<div>開頭</div><div>電腦：</div><div>手機：</div><div>結尾</div>'); await settle(page);
+        const other = await open('v45-other'), B = other.page;
+        await B.evaluate(() => localStorage.setItem('nd-allow-write', '1')); await B.reload(); await signInAndWait(B); await settle(B);
+
+        // 1. The other device adds a note (with a picture): a small hint here, the screen changes only after a click.
+        const before = await page.evaluate(() => ({n: notesData.length, y: scrollY, page: noteBrowse.state().page}));
+        await add(B, '另一台新增的', '<p>來自另一台</p><p><img src="' + gallery2 + '"></p>'); await settle(B);
+        const hinted = await waitPill(page, '有 1 則新筆記'), quiet = await page.evaluate(() => ({n: notesData.length, y: scrollY, page: noteBrowse.state().page}));
+        await page.click('#note-cloud-news .cloud-news-main'); const said = await waitPill(page, '已加入 1 則新筆記');
+        const after = await page.evaluate(() => notesData.filter(n => n.title === '另一台新增的').length);
+        await page.click('#note-cloud-news .cloud-news-main'); await page.waitForTimeout(900);
+        const shown = await page.evaluate(() => {const n = notesData.find(n => n.title === '另一台新增的'); return !!document.querySelector('.note-item[data-id="' + n.id + '"]');});
+        check(hinted && JSON.stringify(quiet) === JSON.stringify(before) && said && after === 1 && shown && await pill(page) === '', 'a note added on another device: hint 「有 1 則新筆記」, nothing moves until it is clicked, then 「去看」 shows it: ' + JSON.stringify({hinted, before, quiet, said, after, shown}));
+
+        // 2. The same note, open in the editor here while the other device adds to another line of it.
+        const id = await page.evaluate(() => notesData.find(n => n.title === '多人測試').id);
+        const type = async (p, line, text) => {await p.evaluate(line => {const d = [...document.querySelectorAll('#modal-text div')].find(d => d.textContent.startsWith(line)); document.getElementById('modal-text').focus(); const r = document.createRange(); r.selectNodeContents(d); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r);}, line); await p.keyboard.type(text);};
+        await page.evaluate(id => openEditModal(id), id); await page.waitForTimeout(500);
+        await type(page, '電腦', 'desk1 '); await page.waitForTimeout(3500);
+        await B.evaluate(() => {const b = document.querySelector('#note-cloud-news:not([hidden]) .cloud-news-main'); b?.click();}); await B.waitForTimeout(1500);
+        await B.evaluate(id => openEditModal(id), id); await B.waitForTimeout(500);
+        await type(B, '手機', 'phone1 '); await B.waitForTimeout(400); await B.evaluate(() => closeModal()); await settle(B);
+        await type(page, '電腦', 'desk2 '); await page.waitForTimeout(6000);
+        await type(page, '電腦', 'desk3 '); const caret = await page.evaluate(() => getSelection().anchorNode?.textContent.includes('desk3') && document.activeElement?.id === 'modal-text');
+        await page.waitForTimeout(500); await page.evaluate(() => closeModal()); await settle(page); await page.waitForTimeout(2500);
+        const together = cloudNotes().find(n => n.id === id).text.replace(/<[^>]+>/g, '|').replace(/&nbsp;/g, ' ');
+        check(/desk1 desk2 desk3/.test(together) && /phone1/.test(together) && caret && cloudNotes().filter(n => n.title === '多人測試').length === 1, 'one note edited on two devices at once (open in the editor here): both lines are kept in the one note: ' + together);
+
+        // 3. The very same line changed on both: ours stays, the other whole note is kept under 筆記版本 and said so.
+        await B.evaluate(() => {document.querySelector('#note-cloud-news:not([hidden]) .cloud-news-main')?.click();}); await B.waitForTimeout(2500);
+        const edit = (p, from, to) => p.evaluate(async ([id, from, to]) => {await openEditModal(id); await new Promise(r => setTimeout(r, 250)); const d = [...document.querySelectorAll('#modal-text div')].find(d => d.textContent === from); d.textContent = to; document.getElementById('noteModal').dispatchEvent(new Event('input', {bubbles: true})); await new Promise(r => setTimeout(r, 300)); closeModal();}, [id, from, to]);
+        await Promise.all([edit(page, '結尾', '結尾改成甲'), edit(B, '結尾', '結尾改成乙')]); await settle(page); await settle(B); await page.waitForTimeout(3000); await settle(page); await settle(B);
+        const all = cloudNotes(), line = all.find(n => n.id === id).text, keptOther = all.filter(n => n.record?.source === 'sync-conflict').map(n => n.record.snapshot.text).join();
+        check(/結尾改成[甲乙]/.test(line) && ['甲', '乙'].every(x => (line + keptOther).includes('結尾改成' + x)), 'the same line changed on both devices: one stays, the other is kept under 筆記版本: ' + (/甲/.test(line) ? '甲 in the note' : '乙 in the note') + ', versions kept ' + keptOther.length);
+
+        // 4. A slow upload on one device while the other saves completely (this used to overwrite the finished save).
+        let hold = true;
+        const slowPost = async route => {if (hold && route.request().method() === 'POST') await new Promise(r => setTimeout(r, 4000)); await route.fallback();};
+        await other.context.route('https://www.googleapis.com/upload/**', slowPost);
+        await add(B, '慢的那台', '<p>slow-device-note</p>'); await page.waitForTimeout(1500);
+        await add(page, '快的這台', '<p>fast-device-note</p>'); const fastSynced = await settle(page);
+        await B.waitForTimeout(3000); await isSynced(B); hold = false; await B.waitForTimeout(2500); await isSynced(B); await isSynced(page);
+        check(fastSynced && inCloud('slow-device-note') && inCloud('fast-device-note'), 'slow upload on one device, complete save on the other: both notes are kept');
+        await other.context.unroute('https://www.googleapis.com/upload/**', slowPost);
+
+        // 5. The narrowest case: the pointer is moved by somebody who had not seen our finished save. Our device notices and merges back.
+        const old = pointer().content;
+        await B.evaluate(() => {document.querySelector('#note-cloud-news:not([hidden]) .cloud-news-main')?.click();}); await settle(B);
+        await add(page, '被跳過的', '<p>skipped-save</p><p><img src="' + gallery1 + '"></p>'); await settle(page);
+        // (This device's own requests wait meanwhile, otherwise it repairs things before the other one has saved.)
+        let release; const released = new Promise(r => {release = r;}), park = async route => {await released; await route.fallback();};
+        await page.context().route('https://www.googleapis.com/**', park);
+        const mine = pointer().content; pointer().content = old;                          // the cloud as the other device still knows it
+        await B.evaluate(() => {document.dispatchEvent(new Event('visibilitychange'));});
+        await add(B, '搶先的', '<p>went-on-top</p>');
+        for (let i = 0; i < 400 && pointer().content.equals(old); i++) await B.waitForTimeout(25);   // look at the very first save: repairs follow within seconds
+        const lineageB = JSON.parse(pointer().content.toString()).head.lineage, skipped = !lineageB.includes(JSON.parse(mine.toString()).revision);
+        release(); await page.waitForTimeout(3000); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        for (let i = 0; i < 40 && !(inCloud('skipped-save') && inCloud('went-on-top')); i++) await page.waitForTimeout(500);
+        check(skipped && inCloud('skipped-save') && inCloud('went-on-top'), 'a finished save that another device skipped comes back by itself (with its picture): ' + JSON.stringify({skipped, mine: inCloud('skipped-save'), other: inCloud('went-on-top')}));
+        await page.context().unroute('https://www.googleapis.com/**', park);
+        // … also when the skipped device is already closed: the one that saved on top finds and merges it.
+        await settle(B); await settle(page); await page.waitForTimeout(3000);
+        const guest = await open('v45-guest'); await guest.page.evaluate(() => localStorage.setItem('nd-allow-write', '1')); await guest.page.reload(); await signInAndWait(guest.page); await settle(guest.page);
+        const base = pointer().content; await add(guest.page, '關掉的裝置', '<p>guest-note</p><p><img src="' + inlineImg + '"></p>'); await settle(guest.page); await guest.context.close();
+        pointer().content = base;
+        await add(page, '接著存的', '<p>saved-on-top</p>'); await settle(page);
+        const lost = !inCloud('guest-note'); for (let i = 0; i < 60 && !inCloud('guest-note'); i++) await page.waitForTimeout(500);
+        await settle(page);
+        const picture = await page.evaluate(async () => {const n = notesData.find(n => n.title === '關掉的裝置'); const ref = (n?.text.match(/note-local-asset:([\w-]+)/) || [])[1]; return !!n && (!ref || /^data:image/.test(await noteDriveCloud.ensurePreview(ref)));});
+        check(lost && inCloud('guest-note') && inCloud('saved-on-top') && picture, 'a save skipped on a device that is already closed is found and merged by the other one: ' + JSON.stringify({lost, back: inCloud('guest-note'), picture}));
+
+        // 6. Few round trips: one request to know the cloud is unchanged; a save needs only a handful.
+        await settle(page); await page.waitForTimeout(7000);
+        const calls = []; const watch = request => {if (/googleapis\.com/.test(request.url()) && request.method() !== 'OPTIONS') calls.push(request.method() + ' ' + decodeURIComponent(request.url()).slice(26, 110));};
+        page.on('request', watch); await page.reload(); await page.waitForSelector('.note-item'); await isSynced(page); const opening = calls.length; await page.waitForTimeout(5000);
+        calls.length = 0; await page.evaluate(() => {const n = notesData.find(n => n.title === '接著存的'); n.text += '<p>次數</p>'; autoSave(100);}); await page.waitForTimeout(400); await isSynced(page); const saving = calls.filter(c => !/orderBy|nd-(memo|ai|editor|keyboard)/.test(c)).length;
+        page.off('request', watch);
+        check(opening <= 4 && saving <= 12, 'opening needs ' + opening + ' Drive requests before 同步完成, a save ' + saving);
+
+        // 7. A text page that disappeared from Drive is sent again by the daily check.
+        const gone = JSON.parse(pointer().content.toString()).head.pages[0]; drive.files.get(gone.fileId).trashed = true;
+        const missing = await page.evaluate(async () => {const n = await noteDriveCloud.missingPages(); const x = notesData.find(n => n.title === '接著存的'); x.text += '<p>補回</p>'; autoSave(100); return n;}); await settle(page);
+        check(missing === 1 && JSON.parse(pointer().content.toString()).head.pages.every(p => !drive.files.get(p.fileId).trashed), 'daily check: a page missing from Drive is stored again');
+        await other.context.close();
+    }
     await context.close();
 } catch (error) {
     console.error('TEST ERROR', error); process.exitCode = 1;

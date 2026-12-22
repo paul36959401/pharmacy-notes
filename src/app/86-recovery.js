@@ -3,16 +3,18 @@
 function isRecoveryCarrier(value) { return value?._type === 'system-recovery' && String(value.id || '').startsWith(NOTE_RECOVERY_ID + ':'); }
 
 const noteRecovery = (() => {
-    const day = 86400000, trashDays = 30, tombstoneDays = 90, maxVersions = 200, perNote = 10;
+    const day = 86400000, trashDays = 30, tombstoneDays = 90, maxVersions = 200, perNote = 10, keepOtherDays = 60, maxOther = 100;
     let entries = [], initialized = false, selected = null, tab = 'trash', busy = false, opener = null;
     const uid = () => crypto.randomUUID?.() || Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
     const time = entry => Date.parse(entry.updatedAt || entry.capturedAt) || 0;
     const copy = value => JSON.parse(JSON.stringify(value));
     function trim() {
-        const now = Date.now(), byNote = new Map(); let total = 0;
+        const now = Date.now(), byNote = new Map(); let total = 0, others = 0;
         entries.sort((a,b)=>time(b)-time(a));
         for (const entry of entries) {
             if (entry.removedAt) continue;
+            // The other device's text of a note both changed: not pushed out by ordinary versions.
+            if (entry.source === 'sync-conflict' && now-Date.parse(entry.capturedAt)<keepOtherDays*day && others<maxOther) {others++;continue;}
             const count = byNote.get(String(entry.noteId)) || 0;
             const expired = entry.kind === 'trash' ? now-Date.parse(entry.capturedAt)>trashDays*day : count>=perNote || total>=maxVersions;
             if (expired) { entry.removedAt=new Date(now).toISOString();entry.updatedAt=entry.removedAt;delete entry.snapshot;delete entry.categories; }
@@ -46,6 +48,8 @@ const noteRecovery = (() => {
             if(session){session.versionRecorded=true;session.lastVersionAt=Date.now();}
         }
     }
+    /* Both devices changed the same line of this note: keep the other device's whole note too. */
+    function keepOther(note) {const entry=capture(note,'version','兩邊改到同一段：這是另一份，原筆記保留這台裝置的內容');entry.source='sync-conflict';return entry;}
     function trash(note) {return capture(note,'trash','刪除前的完整內容');}
     function updateBadge() {
         const button=document.getElementById('note-recovery-open');
@@ -124,6 +128,6 @@ const noteRecovery = (() => {
         dialog.addEventListener('close',()=>{dialog.classList.remove('active');opener?.focus?.({preventScroll:true});});
         updateBadge();
     }
-    return {initialize,load,carriers,beforeEdit,trash,open,restore,render,entries:()=>copy(entries)};
+    return {initialize,load,carriers,beforeEdit,keepOther,trash,open,restore,render,entries:()=>copy(entries)};
 })();
 

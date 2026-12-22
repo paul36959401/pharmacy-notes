@@ -34,6 +34,7 @@ export function createMockDrive() {
             if ((m = /^mimeType='([^']*)'$/.exec(term))) return f.mimeType === m[1];
             if ((m = /^'([^']*)' in parents$/.exec(term))) return f.parents.includes(m[1]);
             if (term === 'trashed=false') return !f.trashed;
+            if ((m = /^createdTime > '([^']*)'$/.exec(term))) return Date.parse(f.createdTime) > Date.parse(m[1]);
             throw new Error('mock: unsupported query term ' + term);
         });
     }
