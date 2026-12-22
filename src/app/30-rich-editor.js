@@ -151,27 +151,6 @@
     }
 
 
-    function tableControlsHtml() {
-        return `<div class="note-table-controls" contenteditable="false">
-            <button type="button" class="table-drag-handle" draggable="true" title="抓住這裡拖曳整張表格"><i class="fas fa-grip-vertical"></i> <span>拖曳</span></button>
-            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍。選好後可以 Ctrl+C 複製、Delete 清空、合併"><i class="fas fa-border-all"></i> <span>選格</span></button>
-
-            <button type="button" data-table-action="row-above" title="在目前儲存格上方新增一列"><i class="fas fa-arrow-up"></i><i class="fas fa-plus"></i> <span>列</span></button>
-            <button type="button" data-table-action="row-below" title="在目前儲存格下方新增一列"><i class="fas fa-arrow-down"></i><i class="fas fa-plus"></i> <span>列</span></button>
-            <button type="button" data-table-action="delete-row" title="刪除目前儲存格所在列"><i class="fas fa-minus"></i> <span>列</span></button>
-
-            <button type="button" data-table-action="col-left" title="在目前儲存格左側新增一欄"><i class="fas fa-arrow-left"></i><i class="fas fa-plus"></i> <span>欄</span></button>
-            <button type="button" data-table-action="col-right" title="在目前儲存格右側新增一欄"><i class="fas fa-arrow-right"></i><i class="fas fa-plus"></i> <span>欄</span></button>
-            <button type="button" data-table-action="delete-col" title="刪除目前儲存格所在欄"><i class="fas fa-minus"></i> <span>欄</span></button>
-
-            <button type="button" data-table-action="merge-cells" title="合併選取的格子（文字都會保留）"><i class="fas fa-merge"></i> <span>合併</span></button>
-            <button type="button" data-table-action="split-cell" title="把合併過的格子拆開"><i class="fas fa-split"></i> <span>拆開</span></button>
-
-            <button type="button" data-table-action="toggle-header" title="切換第一列是否為標題列"><i class="fas fa-heading"></i> <span>標題列</span></button>
-            <button type="button" class="table-delete-button" data-table-action="delete-table" title="刪除整張表格"><i class="fas fa-trash"></i></button>
-        </div>`;
-    }
-
     function createEditableCell(tagName, content = '', contentIsHtml = false) {
         const cell = document.createElement(tagName);
         cell.contentEditable = 'true';
@@ -186,8 +165,6 @@
         wrapper.className = 'note-table-block';
         wrapper.dataset.noteTable = '1';
         wrapper.contentEditable = 'false';
-
-        wrapper.insertAdjacentHTML('beforeend', tableControlsHtml());
 
         const scroll = document.createElement('div');
         scroll.className = 'note-table-scroll';
@@ -281,12 +258,11 @@
 
         editor.querySelectorAll('[data-note-table="1"]').forEach(wrapper => {
             wrapper.classList.add('note-table-block');
-            if (!wrapper.classList.contains('controls-open')) wrapper.classList.remove('controls-below');
+            wrapper.classList.remove('controls-open', 'controls-below');   // (v55 and older)
             wrapper.contentEditable = 'false';
 
-            if (!wrapper.querySelector('.note-table-controls')) {
-                wrapper.insertAdjacentHTML('afterbegin', tableControlsHtml());
-            }
+            // The tools are in one shared bar now (33-object-tools.js).
+            wrapper.querySelectorAll('.note-table-controls').forEach(old => old.remove());
 
             // 舊版本曾加入表格小標題；新版進入編輯時會自動移除。
             wrapper.querySelectorAll('[data-table-caption="1"], .note-table-caption')
@@ -464,8 +440,6 @@
 
         if (action === 'select-mode') {
             const enabled = wrapper.classList.toggle('cell-selection-mode');
-            const button = wrapper.querySelector('[data-table-action="select-mode"]');
-            button?.classList.toggle('active', enabled);
 
             if (enabled) {
                 const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
@@ -475,6 +449,7 @@
                 const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
                 setTableActiveCell(reference);
             }
+            noteObjectTools.soon();
             return;
         }
 
@@ -767,49 +742,12 @@
         selectTableCellRange(wrapper, startCell, focus || startCell);
     }
 
+    // (Not marked with an attribute: 復原 puts back a copy of the table, which would then look bound without being it.)
+    const boundNoteTables = new WeakSet();
     function bindNoteTableElement(wrapper) {
-        if (!wrapper || wrapper.dataset.tableBound === '1') return;
-        wrapper.dataset.tableBound = '1';
+        if (!wrapper || boundNoteTables.has(wrapper)) return;
+        boundNoteTables.add(wrapper);
         wrapper.contentEditable = 'false';
-
-        const controls = wrapper.querySelector('.note-table-controls');
-        const dragHandle = wrapper.querySelector('.table-drag-handle');
-        let hideTimer = null;
-
-        // 表格工具列浮在表格上方（上方太擠就放下方），不會把表格往下推；
-        // 只有點進表格（游標在儲存格裡）才出現，滑鼠只是經過不會跳出來。
-        const placeControls = () => {
-            if (!controls) return;
-            const editor = document.getElementById('modal-text');
-            let scroller = wrapper.parentElement;
-            while (scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-            const limit = Math.max(editor?.getBoundingClientRect().top ?? 0, scroller && scroller !== document.body ? scroller.getBoundingClientRect().top : 0, 0);
-            wrapper.classList.toggle('controls-below', wrapper.getBoundingClientRect().top - limit < controls.offsetHeight + 10);
-        };
-
-        const showControls = () => {
-            if (hideTimer) clearTimeout(hideTimer);
-            if (wrapper.classList.contains('controls-open')) return;
-            placeControls();
-            wrapper.classList.add('controls-open');
-        };
-
-        const scheduleHide = () => {
-            if (hideTimer) clearTimeout(hideTimer);
-            hideTimer = setTimeout(() => {
-                const anchor = window.getSelection()?.anchorNode;
-                if (!wrapper.contains(document.activeElement) && !(anchor && wrapper.contains(anchor))) {
-                    wrapper.classList.remove('controls-open', 'controls-below');
-                }
-            }, 200);
-        };
-
-        wrapper.addEventListener('click', event => {
-            if (!event.target.closest('.note-table-controls')) showControls();
-        });
-        wrapper.addEventListener('focusout', event => {
-            if (!wrapper.contains(event.relatedTarget)) scheduleHide();
-        });
 
         let touched = false;
         wrapper.addEventListener('pointerdown', event => {touched = event.pointerType === 'touch';}, true);
@@ -860,37 +798,11 @@
         wrapper.addEventListener('focusin', event => {
             const cell = event.target.closest('th, td');
             if (!cell) return;
-            showControls();
 
             if (!applyingTableCellColor && !wrapper.classList.contains('cell-selection-mode')) {
                 clearTableCellSelection();
             }
             setTableActiveCell(cell);
-        });
-
-        controls?.addEventListener('mousedown', event => {
-            if (!event.target.closest('.table-drag-handle')) event.preventDefault();
-        });
-
-        controls?.addEventListener('click', event => {
-            const button = event.target.closest('[data-table-action]');
-            if (!button) return;
-            event.preventDefault();
-            event.stopPropagation();
-            handleNoteTableAction(wrapper, button.dataset.tableAction);
-        });
-
-        dragHandle?.addEventListener('dragstart', event => {
-            draggedNoteTable = wrapper;
-            wrapper.classList.add('note-table-dragging');
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', 'note-table');
-        });
-
-        dragHandle?.addEventListener('dragend', () => {
-            wrapper.classList.remove('note-table-dragging');
-            draggedNoteTable = null;
-            removeTableDropMarker();
         });
     }
 
@@ -898,13 +810,7 @@
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
         noteTableWidths.start(); notePastedTables.start();
-        // 點到表格外面：收起表格工具列。
-        document.addEventListener('pointerdown', event => {
-            document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
-                if (!block.contains(event.target)) block.classList.remove('controls-open', 'controls-below');
-            });
-        }, true);
-
+        noteObjectTools.start();
         const editor = document.getElementById('modal-text');
 
         const stopTableSelection=()=>{tableSelectionState.dragging=false;};
@@ -1167,19 +1073,10 @@
     }
 
 
-    // 圖片是一個可選取的內容單位；工具列不放進可編輯內容。
+    // 圖片是一個可選取的內容單位；工具列（33-object-tools.js）不放進可編輯內容。
     let selectedInlineImage = null;
     let inlineImageEditInProgress = false;
     let inlineImageInsertSequence = 0;
-
-    function inlineImageControlsHtml() {
-        return `<div id="inline-image-toolbar" role="toolbar" aria-label="圖片工具" hidden>
-            <button type="button" tabindex="-1" data-inline-action="edit" title="畫記、旋轉與裁切圖片">✎ 編輯／標記</button>
-            <button type="button" tabindex="-1" data-inline-action="larger" title="放大圖片">＋</button>
-            <button type="button" tabindex="-1" data-inline-action="smaller" title="縮小圖片">－</button>
-            <button type="button" tabindex="-1" data-inline-action="delete" title="刪除選取圖片（Backspace／Delete）">刪除</button>
-        </div>`;
-    }
 
     function inlineImageNode(element) {
         return element?.matches?.('img') ? element : element?.querySelector('img');
@@ -1239,16 +1136,7 @@
     function clearInlineImageSelection() {
         selectedInlineImage?.classList.remove('image-selected');
         selectedInlineImage = null;
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (toolbar && !toolbar.hidden) toolbar.hidden = true;
-    }
-
-    function positionInlineImageToolbar() {
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (!toolbar || !selectedInlineImage?.isConnected || toolbar.hidden) return;
-        const rect = selectedInlineImage.getBoundingClientRect();
-        toolbar.style.left = Math.max(12, Math.min(rect.left, innerWidth - toolbar.offsetWidth - 12)) + 'px';
-        toolbar.style.top = Math.max(12, Math.min(rect.top - toolbar.offsetHeight - 8, innerHeight - toolbar.offsetHeight - 12)) + 'px';
+        noteObjectTools.soon();
     }
 
     function syncInlineImageSelection() {
@@ -1261,8 +1149,7 @@
         if (selectedInlineImage !== wrapper) clearInlineImageSelection();
         selectedInlineImage = wrapper;
         if (!wrapper.classList.contains('image-selected')) wrapper.classList.add('image-selected');
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (toolbar) { toolbar.hidden = false; positionInlineImageToolbar(); }
+        noteObjectTools.soon();
     }
 
     function selectInlineImage(wrapper) {
@@ -1499,16 +1386,6 @@
         editor.addEventListener('dragstart', event => {
             if (event.target.closest?.('img[data-inline-image="1"]')) event.preventDefault();
         }, true);
-        editor.addEventListener('load', event => {
-            if (event.target.matches?.('img[data-inline-image="1"]')) positionInlineImageToolbar();
-        }, true);
-        document.body.insertAdjacentHTML('beforeend', inlineImageControlsHtml());
-        const toolbar = document.getElementById('inline-image-toolbar');
-        toolbar.addEventListener('mousedown', event => event.preventDefault());
-        toolbar.addEventListener('click', event => {
-            const action = event.target.closest('[data-inline-action]')?.dataset.inlineAction;
-            if (action && selectedInlineImage) handleInlineImageAction(selectedInlineImage, action);
-        });
         document.addEventListener('selectionchange', syncInlineImageSelection);
         document.addEventListener('pointermove', updateInlineImagePointer, { passive: false });
         document.addEventListener('pointerup', finishInlineImagePointer);
@@ -1519,8 +1396,6 @@
         document.addEventListener('pointercancel', event => {
             if (event.pointerId === inlineImagePointer?.id) resetInlineImageDrag();
         });
-        document.addEventListener('scroll', positionInlineImageToolbar, true);
-        window.addEventListener('resize', positionInlineImageToolbar);
         editor.addEventListener('beforeinput', handleInlineImageBeforeInput, true);
         editor.addEventListener('compositionstart', () => {
             const wrapper = imageSelectedByRange();

@@ -408,7 +408,7 @@
             ['categoryAssignModal', () => closeCategoryAssignModal()],
             ['categoryOverviewModal', () => closeCategoryOverviewModal()],
             ['imageViewer', () => closeImageViewer()],
-            ['historyModal', () => closeHistoryModal()],
+            ['recordsModal', () => closeRecords()],
             ['moveModal', () => closeMoveModal()],
             ['noteModal', () => closeModal()]
         ];
@@ -1200,27 +1200,20 @@
         filterNotes();
     }
 
-    function openHistoryModal() {
-        const input = document.getElementById('history-date');
-        if (!input.value) input.value = localDateKey();
-        renderHistory();
-        document.getElementById('historyModal').classList.add('active');
-    }
-
-    function closeHistoryModal() { document.getElementById('historyModal').classList.remove('active'); }
-
     function setHistoryDateToday() {
         document.getElementById('history-date').value = localDateKey();
         renderHistory();
     }
 
     function renderHistory() {
-        const dateKey = document.getElementById('history-date').value || localDateKey();
+        const input = document.getElementById('history-date');
+        if (!input.value) input.value = localDateKey();
+        const dateKey = input.value;
         const records = getHistoryForDate(dateKey).slice().reverse();
         const list = document.getElementById('history-list');
         const summary = document.getElementById('history-summary');
         const uniqueNoteIds = new Set(records.map(r => r.noteId).filter(Boolean));
-        summary.textContent = `${dateKey}：共 ${records.length} 次內容異動，涉及 ${uniqueNoteIds.size} 則筆記（保留最近 ${HISTORY_RETENTION_DAYS} 天）`;
+        summary.textContent = records.length ? `改了 ${uniqueNoteIds.size} 則筆記，共 ${records.length} 次` : '';
 
         if (records.length === 0) {
             list.innerHTML = '<div class="history-empty"><i class="far fa-calendar-check" style="font-size:2rem; margin-bottom:8px;"></i><br>這一天沒有新增、編輯或刪除紀錄。</div>';
@@ -1240,13 +1233,13 @@
                     </div>
                     <div class="history-preview">${escapeHtml(record.preview || '（無文字預覽）')}</div>
                     ${record.detail ? `<div class="history-detail">變更：${escapeHtml(record.detail)}</div>` : ''}
-                    ${stillExists ? `<button class="btn-locate-note" data-on-click="locateHistoryNote" data-args="[${inlineJsArgument(record.noteId)}]"><i class="fas fa-location-crosshairs"></i> 定位筆記</button>` : '<div class="history-detail">此筆記目前已被刪除</div>'}
+                    ${stillExists ? `<div class="history-buttons"><button type="button" data-on-click="locateHistoryNote" data-args="[${inlineJsArgument(record.noteId)}]">看這則筆記</button>${noteRecovery.count('version', record.noteId) ? `<button type="button" data-on-click="openRecords" data-args="[&quot;version&quot;,${inlineJsArgument(record.noteId)}]">以前的版本（${noteRecovery.count('version', record.noteId)}）</button>` : ''}</div>` : `${record.action === '刪除' ? '' : '<div class="history-detail">這則筆記已經刪掉了</div>'}${noteRecovery.count('trash', record.noteId) ? `<div class="history-buttons"><button type="button" data-on-click="openRecords" data-args="[&quot;trash&quot;,${inlineJsArgument(record.noteId)}]">到垃圾桶還原</button></div>` : ''}`}
                 </div>`;
         }).join('');
     }
 
     function locateHistoryNote(id) {
-        closeHistoryModal();
+        closeRecords();
         locateNote(id);
     }
 

@@ -8,7 +8,6 @@
         else if (document.getElementById('categoryAssignModal').classList.contains('active')) closeCategoryAssignModal();
         else if (document.getElementById('categoryOverviewModal').classList.contains('active')) closeCategoryOverviewModal();
         else if (document.getElementById('imageViewer').classList.contains('active')) closeImageViewer();
-        else if (document.getElementById('historyModal').classList.contains('active')) closeHistoryModal();
     });
 
 

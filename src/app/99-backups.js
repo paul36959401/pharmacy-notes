@@ -1,5 +1,5 @@
 /* Source: 99-backups.js */
-/* Weekly backups, restore, and tidying old version files.
+/* Weekly backups (a tab of 紀錄與還原, 98-records.js), restore, and tidying old version files.
  * - Once a week (checked when the site opens) the current version of this subject is
  *   copied to Drive folder 每週備份. The newest 8 are kept.
  * - Restore makes the chosen backup the current version again. The current content is
@@ -26,8 +26,7 @@ const noteBackups = (() => {
                 '<button type="button" data-on-click="noteRestoreBackup" data-args="' + escapeHtml(JSON.stringify([b.id, when(b.createdTime)])) + '">還原這份</button></div>').join('');
         } catch (error) {list.innerHTML = '<p class="backup-empty">' + escapeHtml(error.message) + '</p>';}
     }
-    function open() {$('backupModal').classList.add('active'); say(''); void render();}
-    function close() {$('backupModal').classList.remove('active');}
+    function show() {if (!busy) say(''); void render();}
 
     async function backupNow() {
         if (busy) return; busy = true; $('backup-now').disabled = true; say('正在備份…');
@@ -83,13 +82,12 @@ const noteBackups = (() => {
         } catch (_) {}
     }
     function start() {
-        $('drive-backups')?.addEventListener('click', open);
+        $('drive-backups')?.addEventListener('click', () => noteRecords.open('backup'));
         $('drive-tidy')?.addEventListener('click', () => void tidy());
         window.addEventListener('note-drive-state', event => {if (event.detail?.loaded) void weekly();});
     }
-    return {start, open, close, backupNow, restore, tidy};
+    return {start, show, backupNow, restore, tidy};
 })();
-function closeBackupModal() {noteBackups.close();}
 function noteBackupNow() {void noteBackups.backupNow();}
 function noteRestoreBackup(fileId, label) {void noteBackups.restore(fileId, label);}
 noteBackups.start();

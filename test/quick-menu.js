@@ -116,7 +116,68 @@ await page.evaluate(() => {rememberEditorSelection(); insertTableAtEditorRange(c
     const picked = await page.evaluate(() => getBulkFormatTableCells().length); await right({x: b.x + 20, y: b.y + 14});
     if (picked) {await press('[data-colour="#16a34a"]'); check(await page.$$eval('#modal-text td', t => t.filter(c => /16a34a/i.test(c.innerHTML)).length) === picked, 'all ' + picked + ' selected table cells get the colour'); await page.keyboard.press('Escape');}
     else check(false, 'table cells could not be selected');}
-await page.evaluate(() => closeModal()); await page.waitForTimeout(300);
+
+/* ---- pictures and tables (v56): the bar beside them, and what the right button gives ---- */
+const TABLE = '<div class="note-table-block" data-note-table="1"><div class="note-table-scroll"><table><tbody><tr><th>藥</th><th>機轉</th></tr><tr><td>甲</td><td>乙</td></tr></tbody></table></div></div>';
+const picture = await page.evaluate(() => {const c = document.createElement('canvas'); c.width = 400; c.height = 220; c.getContext('2d').fillRect(0, 0, 400, 220); return '<img class="inline-note-image image-size-md image-align-inline" data-inline-image="1" src="' + c.toDataURL() + '" alt="">';});
+const bar = () => page.evaluate(() => {
+    const b = document.getElementById('object-tools'), r = b.getBoundingClientRect(), editor = document.getElementById('modal-text'), hit = [];
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT), range = document.createRange();
+    for (let n; (n = walker.nextNode());) {if (!n.data.replace(/\u200B/g, '').trim()) continue; range.selectNodeContents(n); for (const q of range.getClientRects()) if (q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom) hit.push(n.data.slice(0, 12));}
+    for (const o of editor.querySelectorAll('img, table')) {const q = o.getBoundingClientRect(); if (q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom) hit.push(o.tagName);}
+    return {open: !b.hidden, kind: b.className, hit, top: Math.round(r.top), box: [Math.round(r.left), Math.round(r.right)], size: [r.width, r.height].map(Math.round)};});
+const names = () => page.$$eval('#quick-menu [data-quick]', b => b.map(x => x.dataset.quick).join(' '));
+await edit('<p>前一行的字</p><p>' + picture + '</p><p>後一行的字</p>' + TABLE + '<p>最後</p>' + LINES); await page.waitForTimeout(300);
+for (const width of [700, 1000, 1280, 1900]) {
+    await page.setViewportSize({width, height: 900}); await page.waitForTimeout(250);
+    await page.click('#modal-text img'); await page.waitForTimeout(120); const a = await bar(); if (width === 1000) await shot('picture-bar');
+    await page.click('#modal-text td'); await page.waitForTimeout(120); const b = await bar(); if (width === 1000) await shot('table-bar');
+    check(a.open && a.kind === 'object-picture' && !a.hit.length && b.open && b.kind === 'object-table' && !b.hit.length && a.box[0] >= 0 && b.box[0] >= 0, width + ' px: the picture bar and the table bar lie on no text, picture or table', JSON.stringify({a, b}));
+}
+await page.setViewportSize({width: 1000, height: 900}); await page.waitForTimeout(250);
+await page.click('#modal-text p'); await page.waitForTimeout(120); check(!(await bar()).open, 'a click in the text closes the bar');
+{await page.click('#modal-text td'); await page.waitForTimeout(120); const before = await bar(); await page.evaluate(() => {document.getElementById('modal-text').scrollTop = 60;}); await page.waitForTimeout(120); const after = await bar();
+    check(before.top - after.top > 30, 'it follows when the text scrolls', JSON.stringify([before.top, after.top])); await page.evaluate(() => {document.getElementById('modal-text').scrollTop = 0;});}
+const rowsCols = () => page.evaluate(() => {const t = document.querySelector('#modal-text table'); return t && [t.rows.length, t.rows[0].cells.length].join('×');});
+await page.click('#modal-text td'); await page.waitForTimeout(100); await page.click('#object-tools [data-table-action="row-below"]'); await page.click('#object-tools [data-table-action="col-right"]'); check(await rowsCols() === '3×3', 'the bar beside the table adds a row and a column: ' + await rowsCols());
+await page.click('#editor-undo'); await page.waitForTimeout(150); check(await rowsCols() === '3×2', '↶ takes one step back: ' + await rowsCols()); await page.click('#editor-undo'); await page.waitForTimeout(150); check(await rowsCols() === '2×2', 'and one more: ' + await rowsCols());
+
+await page.click('#modal-text td', {button: 'right'}); await page.waitForTimeout(150); let given = await names(); await shot('right-table');
+check(/table:row-above/.test(given) && /table:merge-cells/.test(given) && /table:delete-table/.test(given) && /paste/.test(given) && !/last:textColor/.test(given), 'right-click in a table: table tools: ' + given);
+check((await page.evaluate(() => document.getElementById('quick-menu').getBoundingClientRect().height)) <= 60, 'only two rows');
+await press(q('table:col-left')); check(await rowsCols() === '2×3' && await open(), 'a column from the right-click bar, which stays open'); await press(q('undo')); check(await rowsCols() === '2×2', 'undo in the same bar'); await page.keyboard.press('Escape');
+await page.evaluate(() => {const c = document.querySelector('#modal-text td').firstChild, r = document.createRange(); document.querySelector('#modal-text td').focus(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection();});
+{const b = await page.evaluate(() => {const r = getSelection().getRangeAt(0).getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2};}); await right(b); given = await names(); check(/last:textColor/.test(given) && !/table:/.test(given), 'words selected in a cell: the normal bar'); await page.keyboard.press('Escape');}
+{const a = await page.locator('#modal-text th').nth(0).boundingBox(), b = await page.locator('#modal-text td').nth(0).boundingBox(); await page.mouse.click(a.x + 9, a.y + 9); await page.keyboard.down('Shift'); await page.mouse.click(b.x + 9, b.y + 9); await page.keyboard.up('Shift'); await page.waitForTimeout(100);
+    await right({x: b.x + 14, y: b.y + 14}); given = await names(); await shot('right-cells'); check(/table:merge-cells/.test(given) && /last:textColor/.test(given), 'several cells selected: table tools and colours'); await press(q('table:merge-cells'));
+    check(await page.evaluate(() => document.querySelector('#modal-text th').rowSpan === 2 && /藥/.test(document.querySelector('#modal-text th').textContent) && /甲/.test(document.querySelector('#modal-text th').textContent)), 'merge from the right-click bar keeps both texts'); await page.keyboard.press('Escape');}
+
+const pictureClass = () => page.evaluate(() => document.querySelector('#modal-text img')?.className.match(/image-size-\w+/)?.[0]);
+await page.click('#modal-text img', {button: 'right'}); await page.waitForTimeout(150); given = await names(); await shot('right-picture');
+check(/^picture:edit picture:larger picture:smaller cut copy/.test(given) && /picture:delete$/.test(given) && !/last:/.test(given), 'right-click on a picture: picture tools: ' + given);
+await press(q('picture:larger')); check(await pictureClass() === 'image-size-lg' && await open(), 'larger, bar still open: ' + await pictureClass()); await press(q('picture:smaller')); await press(q('picture:smaller')); check(await pictureClass() === 'image-size-sm', 'smaller twice: ' + await pictureClass());
+await press(q('cut')); check(!await page.$('#modal-text img') && !await open(), 'cut takes the picture out');
+{const b = await page.evaluate(() => {const p = [...document.querySelectorAll('#modal-text p')].find(x => x.textContent === '最後'), r = document.createRange(); r.selectNodeContents(p); const q = r.getBoundingClientRect(); return {x: q.right + 20, y: q.top + q.height / 2};}); await right(b); await press(q('paste')); await page.waitForTimeout(600);
+    check(await page.evaluate(() => {const i = document.querySelector('#modal-text img'); return !!i && /最後/.test(i.closest('p, div')?.textContent || i.parentElement.textContent) && i.matches('[data-inline-image="1"]');}), 'and paste puts it at another place');}
+await page.click('#modal-text img', {button: 'right'}); await page.waitForTimeout(150); await press(q('picture:delete')); check(!await page.$('#modal-text img') && !await open(), 'delete');
+await page.keyboard.press('Control+z'); await page.waitForTimeout(150); check(!!await page.$('#modal-text img'), 'Ctrl+Z brings it back');
+await page.click('#modal-text img', {button: 'right'}); await page.waitForTimeout(150); await press(q('picture:edit')); await page.waitForTimeout(700); check(await page.evaluate(() => noteImageEditor.isOpen() && document.getElementById('object-tools').hidden), '編輯／標記 opens the picture studio, the bar is gone');
+await page.keyboard.press('Escape'); await page.waitForTimeout(300); if (await page.evaluate(() => noteImageEditor.isOpen())) await page.evaluate(() => noteImageEditor.close()); await page.waitForTimeout(500);
+check(await page.evaluate(() => !/object-|quick-|note-table-controls|controls-open/.test(serializeEditorContent())), 'nothing of the bars gets into the note');
+check(await page.evaluate(() => {const row = [...document.querySelectorAll('.toolbar-row-main > button')].map(b => b.dataset.toolLabel); return row.indexOf('減少一層') >= 0 && row.indexOf('增加一層') === row.indexOf('減少一層') + 1;}), '減少一層 then 增加一層, as in the right-click bar');
+await page.evaluate(() => {if (document.getElementById('noteModal').classList.contains('active')) closeModal();}); await page.waitForTimeout(300);
+
+/* ---- 紀錄與還原: one window ---- */
+await edit('<p>第一版</p>'); await page.click('#modal-text p'); await page.keyboard.press('End'); await page.keyboard.type('加字'); await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+await page.click('#fab-history'); await page.waitForTimeout(200); const boxOf = () => page.evaluate(() => {const r = document.querySelector('.records-content').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join();}), box0 = await boxOf();
+await page.click('#history-list [data-args*="version"]'); await page.waitForTimeout(150); await shot('records');
+check(await page.evaluate(() => noteRecords.tab() === 'version' && document.querySelectorAll('[data-recovery-entry]').length === 1 && /第一版/.test(document.querySelector('[data-recovery-preview]').textContent)), 'from 編輯紀錄 straight to the versions of that note');
+await page.click('[data-recovery-restore]'); await page.waitForFunction(() => /已還原/.test(document.querySelector('[data-recovery-message]').textContent), null, {timeout: 5000}); check(await page.evaluate(id => notePlainText(notesData.find(n => n.id === id).text).trim() === '第一版', 'qm-' + made), 'the version is back');
+const sizes = []; for (const tab of ['history', 'trash', 'backup', 'version']) {await page.click('[data-records-tab="' + tab + '"]'); await page.waitForTimeout(250); sizes.push(await boxOf());} check(sizes.every(b => b === box0), 'the window keeps its size on every tab', sizes.join(' | '));
+await page.keyboard.press('Escape'); check(await page.isHidden('#recordsModal.active'), 'Esc closes it');
+await page.evaluate(id => deleteNote(id), 'qm-' + made); await page.waitForTimeout(400); await page.click('#fab-history'); await page.click('#history-list [data-args*="trash"]'); await page.waitForTimeout(150); await page.click('[data-recovery-restore]'); await page.waitForTimeout(500);
+check(await page.evaluate(id => notesData.some(n => n.id === id), 'qm-' + made), 'a deleted note comes back from the trash tab'); await page.keyboard.press('Escape');
+await page.evaluate(() => {notesData = notesData.filter(n => !/^qm-/.test(n.id)); filterNotes();});
 
 /* ---- 查結構: no AI ---- */
 const asked = [];

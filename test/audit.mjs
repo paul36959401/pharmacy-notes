@@ -83,7 +83,7 @@ try {
         await shot(page, name + '-01b-tags');
         await page.evaluate(() => openCategoryOverviewModal()); await shot(page, name + '-08-categories'); await page.evaluate(() => document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active')));
         await page.evaluate(() => openMoveModal()); await shot(page, name + '-09-move'); await page.evaluate(() => document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active')));
-        await page.click('#note-recovery-open').catch(() => {}); await shot(page, name + '-10-trash'); await page.evaluate(() => document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active')));
+        await page.evaluate(() => openRecords('trash')).catch(() => {}); await shot(page, name + '-10-trash'); await page.evaluate(() => document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active')));
         await page.keyboard.press('Escape'); await page.evaluate(() => document.getElementById('sync-status').click()); await shot(page, name + '-11-sync'); await page.keyboard.press('Escape');
         await page.evaluate(() => openNoteCategoryModal('n1')); await shot(page, name + '-12-note-category'); await page.evaluate(() => document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active')));
         await page.evaluate(() => togglePreviewMode()); await shot(page, name + '-13-preview'); await page.evaluate(() => togglePreviewMode());

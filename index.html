@@ -12,11 +12,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-23-pages-v55">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-23-pages-v55">
-<link rel="stylesheet" href="css/site.css?v=2026-12-23-pages-v55">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-23-pages-v55">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-23-pages-v55">
+<link rel="stylesheet" href="css/app.css?v=2026-12-23-pages-v56">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-23-pages-v56">
+<link rel="stylesheet" href="css/site.css?v=2026-12-23-pages-v56">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-23-pages-v56">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-23-pages-v56">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}
 try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 </head>
@@ -38,7 +38,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <header class="drive-workspace">
   <div class="drive-workspace-top"><label for="drive-book">藥學筆記</label><select id="drive-book" aria-label="切換科目"></select><a id="drive-open-book" hidden>開啟科目</a><button type="button" id="drive-manual" class="drive-manual" title="版本、功能與快捷鍵、Q&amp;A">使用說明書</button><span class="drive-private">私人 Google Drive</span></div>
-  <details id="drive-tools"><summary>設定、匯入與儲存空間</summary><p id="drive-message" role="status">正在連線…</p><div class="drive-actions"><button id="drive-migrate" type="button" disabled hidden>從此科目的舊雲端搬移</button><button id="drive-import" type="button" disabled>匯入完整備份 JSON</button><button id="drive-linked-images" type="button" hidden>把連結圖片存進雲端</button><button id="drive-gallery-convert" type="button" hidden>把舊圖片區移進文字</button><button id="drive-convert" type="button" hidden>繼續搬移原圖</button><button id="drive-cancel" type="button" hidden>暫停搬移</button><button id="drive-backups" type="button">備份與還原</button><button id="drive-tidy" type="button">整理舊版本</button><button id="drive-quota" type="button">查看 Drive 空間</button></div><p id="drive-quota-text"></p><input id="drive-file" type="file" accept=".json,application/json" hidden></details>
+  <details id="drive-tools"><summary>設定、匯入與儲存空間</summary><p id="drive-message" role="status">正在連線…</p><div class="drive-actions"><button id="drive-migrate" type="button" disabled hidden>從此科目的舊雲端搬移</button><button id="drive-import" type="button" disabled>匯入完整備份 JSON</button><button id="drive-linked-images" type="button" hidden>把連結圖片存進雲端</button><button id="drive-gallery-convert" type="button" hidden>把舊圖片區移進文字</button><button id="drive-convert" type="button" hidden>繼續搬移原圖</button><button id="drive-cancel" type="button" hidden>暫停搬移</button><button id="drive-backups" type="button">每週備份</button><button id="drive-tidy" type="button">整理舊版本</button><button id="drive-quota" type="button">查看 Drive 空間</button></div><p id="drive-quota-text"></p><input id="drive-file" type="file" accept=".json,application/json" hidden></details>
 </header>
 <div id="drive-start-error" role="alert" hidden style="max-width:900px;box-sizing:border-box;margin:12px auto;padding:14px;border:1px solid #dc2626;border-radius:12px;background:#fff7f7;color:#991b1b"><p id="drive-start-error-text"></p><p>請複製此錯誤回報；既有雲端資料未被清除。</p><button id="drive-start-reload" type="button">重新載入</button></div>
 <div class="container">
@@ -48,7 +48,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
             <input type="text" id="search-input" aria-label="搜尋筆記標題、內容、分類或圖片中的文字" placeholder="搜尋筆記、分類或圖片文字…" data-on-input="handleSearchInput" data-args="[&quot;$event&quot;]">
         </div>
         <div id="note-toolbar" class="note-toolbar" role="group" aria-label="筆記功能">
-            <button type="button" id="fab-history" data-tool-short="紀錄" class="note-toolbar-button" data-tool-label="編輯紀錄" aria-label="編輯紀錄" data-on-click="openHistoryModal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7"/><path d="M12 7v5l3 2"/></svg><span id="today-history-count" class="toolbar-sr-only" aria-hidden="true">0</span></button>
+            <button type="button" id="fab-history" data-tool-short="紀錄" class="note-toolbar-button" data-tool-label="紀錄與還原" aria-label="紀錄與還原" data-on-click="openRecords"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7"/><path d="M12 7v5l3 2"/></svg><span id="today-history-count" class="toolbar-sr-only" aria-hidden="true">0</span></button>
             <button type="button" id="btn-category-overview" data-tool-short="分類" class="note-toolbar-button" data-tool-label="分類總覽" aria-label="分類總覽" data-on-click="openCategoryOverviewModal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3h7l10.4 10.4a2 2 0 0 1 0 2.8l-4.2 4.2a2 2 0 0 1-2.8 0L3 11V3Z"/><circle cx="7" cy="7" r="1"/></svg><span id="category-count-badge" class="toolbar-sr-only" aria-hidden="true">0</span></button>
             <button type="button" id="fab-preview-toggle" data-tool-short="預覽" class="note-toolbar-button" data-tool-label="預覽模式" aria-label="預覽模式" data-on-click="togglePreviewMode" aria-pressed="false"><span id="fab-preview-icon" class="note-toolbar-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></span></button>
             <button type="button" id="fab-sort-move" data-tool-short="移動" class="note-toolbar-button" data-tool-label="筆記移動" aria-label="筆記移動" data-on-click="openMoveModal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
@@ -102,75 +102,58 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
             <input id="note-title-input" type="text" maxlength="100" placeholder="" aria-label="筆記標題（選填）">
         </div>
 
-<div class="note-editor-status"><div id="note-autosave-hint" role="status" aria-live="polite">編輯會自動儲存，關閉不會捨棄修改。</div><button type="button" id="note-hints-toggle" aria-expanded="false" aria-controls="note-shortcut-hints" title="顯示／收起快捷鍵說明">⌨ 快捷鍵</button></div>
-<div class="shortcut-hints" id="note-shortcut-hints">
-            <span><b>Alt+H</b> 點按螢光筆／取消；長按開色盤，按住 Alt 再點 H 換色</span>
-            <span><b>Alt+F</b> 點按上色／取消；長按開色盤，按住 Alt 再點 F 換色</span>
-            <span><b>Alt+C</b> 清除格式</span>
-            <span><b>Ctrl+B/I/U</b> 粗／斜／底線</span>
-            <span><b>Alt+W/S</b> 字體大小</span>
-            <span><b>Alt+V</b> 項目符號</span>
-            <span><b>Alt+A</b> 新增／取消箭頭</span>
-            <span>箭頭行：<b>Enter</b> 同層／<b>Shift+Enter</b> 只換行</span>
-            <span><b>Tab／Shift+Tab</b> 增加／減少縮排</span>
-            <span>空白箭頭按 <b>Enter</b> 退一層／結束</span>
-            <span>箭頭行首按 <b>Backspace</b> 取消箭頭、保留文字</span>
-            <span>摺疊區：點<b>三角形</b>打開／收起；最後一行按兩次 <b>Enter</b> 跳出來</span>
-            <span><b>$$公式$$</b> 打完自動變成公式；<b>雙擊</b>公式可修改</span>
-        </div>
-
         <div class="editor-toolbar">
             <div class="toolbar-row toolbar-row-main">
                 <button type="button" id="editor-undo" class="editor-history-button" data-phone="1" data-tool-label="復原上一步" data-tool-detail="Ctrl+Z" aria-label="復原上一步" disabled>↶</button>
                 <button type="button" id="editor-redo" class="editor-history-button" data-tool-label="重做下一步" data-tool-detail="Ctrl+Y" aria-label="重做下一步" disabled>↷</button>
                 <span class="editor-history-divider" aria-hidden="true"></span>
                 <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;bold&quot;]" data-prevent data-phone="2" data-tool-label="粗體" data-tool-detail="Ctrl+B" aria-label="粗體"><i class="fas fa-bold" aria-hidden="true"></i></button>
-                <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;italic&quot;]" data-prevent data-tool-label="斜體" data-tool-detail="Ctrl+I" aria-label="斜體"><i class="fas fa-italic" aria-hidden="true"></i></button>
                 <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;underline&quot;]" data-prevent data-tool-label="底線" data-tool-detail="Ctrl+U" aria-label="底線"><i class="fas fa-underline" aria-hidden="true"></i></button>
                 <div class="toolbar-divider"></div>
                 <button type="button" data-on-mousedown="changeFontSize" data-args="[1]" data-prevent data-tool-label="放大字" data-tool-detail="Alt+W" aria-label="放大字"><i class="fas fa-font" aria-hidden="true"></i><i class="fas fa-plus" aria-hidden="true" style="font-size:0.6rem;margin-left:2px;"></i></button>
                 <button type="button" data-on-mousedown="changeFontSize" data-args="[-1]" data-prevent data-tool-label="縮小字" data-tool-detail="Alt+S" aria-label="縮小字"><i class="fas fa-font" aria-hidden="true"></i><i class="fas fa-minus" aria-hidden="true" style="font-size:0.6rem;margin-left:2px;"></i></button>
                 <div class="toolbar-divider"></div>
-                <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;insertOrderedList&quot;]" data-prevent data-tool-label="數字編號" aria-label="數字編號"><i class="fas fa-list-ol" aria-hidden="true"></i></button>
                 <button type="button" data-on-mousedown="toggleUnorderedList" data-prevent data-phone="5" data-tool-label="項目符號" data-tool-detail="Alt+V" aria-label="項目符號"><i class="fas fa-list-ul" aria-hidden="true"></i></button>
                 <button type="button" id="arrow-note-add" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="addArrowNoteLine" aria-label="新增或取消箭頭（Alt+A）" aria-pressed="false" class="arrow-tool" data-phone="6" data-tool-label="箭頭筆記" data-tool-detail="Alt+A 新增或取消；選取一般文字可以變成箭頭"><span aria-hidden="true">↳</span></button>
-                <button type="button" id="arrow-note-indent" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[1]" aria-label="箭頭增加縮排" disabled class="arrow-tool" data-tool-label="增加一層" data-tool-detail="Tab 或 Alt+E"><i class="fas fa-indent" aria-hidden="true"></i></button>
-                <button type="button" id="arrow-note-outdent" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[-1]" aria-label="箭頭減少縮排" disabled class="arrow-tool" data-tool-label="減少一層" data-tool-detail="Shift+Tab 或 Alt+Q"><i class="fas fa-outdent" aria-hidden="true"></i></button>
+                <button type="button" id="arrow-note-outdent" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[-1]" aria-label="減少一層" disabled class="arrow-tool" data-tool-label="減少一層" data-tool-detail="Shift+Tab 或 Alt+Q"><i class="fas fa-outdent" aria-hidden="true"></i></button>
+                <button type="button" id="arrow-note-indent" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="changeArrowNoteIndent" data-args="[1]" aria-label="增加一層" disabled class="arrow-tool" data-tool-label="增加一層" data-tool-detail="Tab 或 Alt+E"><i class="fas fa-indent" aria-hidden="true"></i></button>
                 <div class="toolbar-divider"></div>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="chooseInlineImage" data-phone="7" data-tool-label="插入圖片" data-tool-detail="也可以直接貼上截圖，或把圖片拖進來" aria-label="插入圖片"><i class="fas fa-image" aria-hidden="true"></i></button>
                 <input id="inline-image-file-input" type="file" accept="image/*" multiple hidden>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openTableCreateModal" data-tool-label="建立表格" data-tool-detail="從 Excel 或網頁複製的表格可以直接貼上" aria-label="建立表格"><i class="fas fa-table" aria-hidden="true"></i></button>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="insertNoteFold" data-tool-label="摺疊區" data-tool-detail="把選取的行收進可以打開／收起的摺疊區；沒選取就新增一個" aria-label="摺疊區"><i class="fas fa-fold" aria-hidden="true"></i></button>
-                <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openNoteLinkModal" data-tool-label="連結筆記" data-tool-detail="連到網站裡的另一則筆記" aria-label="連結筆記"><i class="fas fa-link" aria-hidden="true"></i></button>
-                <button type="button" id="editor-math" class="editor-math-button" data-tool-label="公式" data-tool-detail="分數、根號、上下標、化學式；也可以打 $$公式$$" aria-label="公式"><span class="editor-math-icon" aria-hidden="true">∑</span></button>
                 <button type="button" id="editor-structure" class="phone-only-tool" data-tool-label="查結構圖" data-tool-detail="選取藥名再按" aria-label="查結構圖"><i class="fas fa-hexagon" aria-hidden="true"></i></button>
                 <div class="toolbar-divider"></div>
                 <div class="color-memory-group" data-phone="3">
                     <div class="color-control">
-                        <input type="color" id="textColor" value="#ef4444" aria-label="自選文字色顏色" title="自選顏色">
-                        <button type="button" data-on-mousedown="toggleFormatColor" data-args="[&quot;foreColor&quot;,&quot;textColor&quot;]" data-prevent data-palette-tap="textColor" data-tool-label="文字色：上色／取消" data-tool-detail="Alt+F 點一下；長按開色盤" aria-label="套用／取消文字色">
-                            <i id="text-color-icon" class="fas fa-font" style="color:#ef4444;"></i>
-                        </button>
-                        <button type="button" class="color-palette-open" data-palette-open="textColor" data-tool-label="文字色色盤" data-tool-detail="固定顏色、常用色都在這裡" aria-label="打開文字色色盤" aria-expanded="false"><i class="fas fa-caret-down" aria-hidden="true"></i></button>
+                        <input type="color" id="textColor" value="#ef4444" tabindex="-1" aria-label="自選文字色">
+                        <button type="button" data-on-mousedown="toggleFormatColor" data-args="[&quot;foreColor&quot;,&quot;textColor&quot;]" data-prevent data-palette-tap="textColor" data-tool-label="文字色：上色／取消" data-tool-detail="Alt+F 點一下；長按開色盤" aria-label="套用／取消文字色"><span class="colour-mark" style="--colour:#ef4444"><i id="text-color-icon" class="fas fa-font" aria-hidden="true"></i></span></button>
+                        <button type="button" class="color-palette-open" data-palette-open="textColor" data-tool-label="文字色色盤" data-tool-detail="固定顏色、常用色、自選顏色" aria-label="打開文字色色盤" aria-expanded="false"><i class="fas fa-caret-down" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="color-memory-group" data-phone="4">
                     <div class="color-control">
-                        <input type="color" id="bgColor" value="#fef08a" aria-label="自選螢光筆顏色" title="自選顏色">
-                        <button type="button" data-on-mousedown="toggleFormatColor" data-args="[&quot;backColor&quot;,&quot;bgColor&quot;]" data-prevent data-palette-tap="bgColor" data-tool-label="螢光筆：上色／取消" data-tool-detail="Alt+H 點一下；長按開色盤" aria-label="套用／取消螢光筆">
-                            <i id="bg-color-icon" class="fas fa-highlighter" style="color:#eab308;"></i>
-                        </button>
-                        <button type="button" class="color-palette-open" data-palette-open="bgColor" data-tool-label="螢光筆色盤" data-tool-detail="固定顏色、常用色都在這裡" aria-label="打開螢光筆色盤" aria-expanded="false"><i class="fas fa-caret-down" aria-hidden="true"></i></button>
+                        <input type="color" id="bgColor" value="#fef08a" tabindex="-1" aria-label="自選螢光筆顏色">
+                        <button type="button" data-on-mousedown="toggleFormatColor" data-args="[&quot;backColor&quot;,&quot;bgColor&quot;]" data-prevent data-palette-tap="bgColor" data-tool-label="螢光筆：上色／取消" data-tool-detail="Alt+H 點一下；長按開色盤" aria-label="套用／取消螢光筆"><span class="colour-mark" style="--colour:#fef08a"><i id="bg-color-icon" class="fas fa-highlighter" aria-hidden="true"></i></span></button>
+                        <button type="button" class="color-palette-open" data-palette-open="bgColor" data-tool-label="螢光筆色盤" data-tool-detail="固定顏色、常用色、自選顏色" aria-label="打開螢光筆色盤" aria-expanded="false"><i class="fas fa-caret-down" aria-hidden="true"></i></button>
                     </div>
                 </div>
-                <div class="toolbar-divider"></div>
                 <button type="button" data-on-mousedown="clearFormatting" data-prevent data-tool-label="清除格式" data-tool-detail="Alt+C" aria-label="清除格式"><i class="fas fa-eraser" aria-hidden="true"></i></button>
-                <button type="button" id="editor-more-tools" aria-expanded="false" data-phone="8" data-tool-label="更多工具" aria-label="更多工具"><i class="fas fa-ellipsis" aria-hidden="true"></i></button>
+                <div class="toolbar-divider"></div>
+                <div class="editor-more">
+                    <button type="button" id="editor-more-tools" aria-expanded="false" aria-controls="editor-more-list" data-phone="8" data-tool-label="更多工具" aria-label="更多工具"><i class="fas fa-ellipsis" aria-hidden="true"></i></button>
+                    <div id="editor-more-list" class="editor-more-list">
+                        <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;italic&quot;]" data-prevent aria-label="斜體"><i class="fas fa-italic" aria-hidden="true"></i><span class="tool-name">斜體</span><kbd>Ctrl+I</kbd></button>
+                        <button type="button" data-on-mousedown="applyEditorCommand" data-args="[&quot;insertOrderedList&quot;]" data-prevent aria-label="數字編號"><i class="fas fa-list-ol" aria-hidden="true"></i><span class="tool-name">數字編號</span></button>
+                        <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openNoteLinkModal" aria-label="連結筆記"><i class="fas fa-link" aria-hidden="true"></i><span class="tool-name">連結筆記</span></button>
+                        <button type="button" id="editor-math" class="editor-math-button" aria-label="公式"><span class="editor-math-icon" aria-hidden="true">∑</span><span class="tool-name">公式</span><kbd>$$公式$$</kbd></button>
+                        <button type="button" id="editor-help" class="computer-only-tool"><i class="fas fa-help" aria-hidden="true"></i><span class="tool-name">快捷鍵和滑鼠用法</span></button>
+                    </div>
+                </div>
             </div>
         </div>
 
         <div id="modal-text" contenteditable="true" placeholder="在這裡輸入筆記內容..."></div>
-        <div class="image-editing-hint">圖片可直接貼入游標位置。點選圖片 →「編輯／標記」可畫記、旋轉及裁切；←／→ 移到前後・Enter 換行・Backspace／Delete 刪除・Ctrl+Z 復原。</div>
 
         <div id="legacy-gallery-manager" class="legacy-gallery-manager hidden">
             <div class="legacy-gallery-head">
@@ -187,6 +170,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
         </div>
 
         <div class="modal-actions">
+            <div id="note-autosave-hint" role="status" aria-live="polite">編輯會自動儲存，關閉不會捨棄修改。</div>
             <button class="btn-save" data-on-click="closeModal" title="筆記會自動儲存；按 Esc 也可以關閉">完成</button>
         </div>
     </div>
@@ -348,17 +332,31 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
     </div>
 </div>
 
-<div class="modal-overlay" id="historyModal">
-    <div class="modal-content" style="max-width: 720px;">
-        <h3 style="color:#6d28d9;"><i class="fas fa-clock-rotate-left"></i> 編輯歷史紀錄</h3>
-        <div class="history-filter-bar">
-            <label for="history-date" style="font-weight:bold; color:#475569;">查看日期：</label>
-            <input type="date" id="history-date" data-on-change="renderHistory">
-            <button class="btn-image-import" type="button" data-on-click="setHistoryDateToday">回到今天</button>
-        </div>
-        <div id="history-summary" class="history-summary"></div>
-        <div id="history-list" class="history-list"></div>
-        <div class="modal-actions"><button class="btn-cancel" data-on-click="closeHistoryModal">關閉</button></div>
+<!-- 紀錄與還原：編輯紀錄、垃圾桶、筆記版本、每週備份（src/app/98-records.js） -->
+<div class="modal-overlay" id="recordsModal" role="dialog" aria-modal="true" aria-labelledby="records-title">
+    <div class="modal-content records-content">
+        <h3 id="records-title"><i class="fas fa-clock-rotate-left"></i> 紀錄與還原</h3>
+        <div class="manual-tabs records-tabs" role="tablist"><button type="button" role="tab" data-records-tab="history" aria-selected="true">編輯紀錄</button><button type="button" role="tab" data-records-tab="trash" aria-selected="false">垃圾桶<span id="records-trash-count"></span></button><button type="button" role="tab" data-records-tab="version" aria-selected="false">筆記版本</button><button type="button" role="tab" data-records-tab="backup" aria-selected="false">每週備份</button></div>
+        <p id="records-about"></p>
+        <section id="records-history" class="records-panel">
+            <div class="history-filter-bar">
+                <label for="history-date">日期</label>
+                <input type="date" id="history-date" data-on-change="renderHistory">
+                <button type="button" data-on-click="setHistoryDateToday">今天</button>
+                <span id="history-summary" class="history-summary"></span>
+            </div>
+            <div id="history-list" class="history-list"></div>
+        </section>
+        <section id="records-recovery" class="records-panel" hidden>
+            <div class="note-recovery-tools"><input type="search" data-recovery-filter placeholder="搜尋標題或內文" aria-label="搜尋垃圾桶或版本"><button type="button" data-recovery-only hidden></button></div>
+            <div class="note-recovery-grid"><div data-recovery-list aria-label="可還原的項目"></div><section data-recovery-preview aria-label="內容預覽"></section></div>
+            <div class="note-recovery-actions"><p data-recovery-message role="status"></p><button type="button" data-recovery-remove>移除此項目</button><button type="button" data-recovery-restore>還原選取內容</button></div>
+        </section>
+        <section id="records-backup" class="records-panel" hidden>
+            <div class="backup-toolbar"><button type="button" id="backup-now" data-on-click="noteBackupNow">立即備份</button><span id="backup-status" role="status"></span></div>
+            <div id="backup-list" class="backup-list"></div>
+        </section>
+        <div class="modal-actions"><button class="btn-cancel" data-on-click="closeRecords">關閉</button></div>
     </div>
 </div>
 
@@ -470,15 +468,6 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
         <div class="modal-actions"><button class="btn-cancel" data-on-click="closeManualModal">關閉</button></div>
     </div>
 </div>
-<div class="modal-overlay" id="backupModal" role="dialog" aria-modal="true" aria-labelledby="backup-title">
-    <div class="modal-content backup-content">
-        <h3 id="backup-title"><i class="fas fa-clock-rotate-left"></i> 備份與還原</h3>
-        <p class="backup-intro">每週會自動備份這個科目一次，保留最近 8 份（存在 Google 雲端硬碟「藥學筆記雲端工作台／每週備份」）。還原前會先把目前的內容另外備份，所以還原也可以再還原回來。</p>
-        <div class="backup-toolbar"><button type="button" id="backup-now" data-on-click="noteBackupNow">立即備份</button><span id="backup-status" role="status"></span></div>
-        <div id="backup-list" class="backup-list"></div>
-        <div class="modal-actions"><button class="btn-cancel" data-on-click="closeBackupModal">關閉</button></div>
-    </div>
-</div>
 <div class="modal-overlay" id="drawLogModal" role="dialog" aria-modal="true" aria-labelledby="draw-log-title">
     <div class="modal-content draw-log-content">
         <h3 id="draw-log-title"><i class="fas fa-calendar-check"></i> 抽取記錄</h3>
@@ -501,10 +490,10 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-23-pages-v55"></script>
-<script src="js/auth.js?v=2026-12-23-pages-v55"></script>
-<script src="js/drive-server.js?v=2026-12-23-pages-v55"></script>
-<script src="js/ask-box.js?v=2026-12-23-pages-v55"></script>
-<script src="js/boot.js?v=2026-12-23-pages-v55"></script>
+<script src="js/config.js?v=2026-12-23-pages-v56"></script>
+<script src="js/auth.js?v=2026-12-23-pages-v56"></script>
+<script src="js/drive-server.js?v=2026-12-23-pages-v56"></script>
+<script src="js/ask-box.js?v=2026-12-23-pages-v56"></script>
+<script src="js/boot.js?v=2026-12-23-pages-v56"></script>
 </body>
 </html>

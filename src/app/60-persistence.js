@@ -730,7 +730,7 @@
                 recovered++;
             }
             upgradePending=false;
-            if(recovered)showPreviewModeToast('已保留 '+recovered+' 份更新前本機差異，可從「垃圾桶與版本 → 筆記版本」還原。');
+            if(recovered)showPreviewModeToast('已保留 '+recovered+' 份更新前本機差異，可從「紀錄與還原 → 筆記版本」還原。');
             return [...mergedMap.values()];
         }
         const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));

@@ -194,9 +194,9 @@ try {
     // Buttons wired through data-on-* (no inline JavaScript).
     check(await page.evaluate(() => document.querySelectorAll('[onclick],[onmousedown],[oninput],[onchange],[onkeydown]').length) === 0, 'no inline JavaScript handlers left in the page');
     await page.click('#fab-history');
-    check(await page.evaluate(() => document.getElementById('historyModal').classList.contains('active')), 'toolbar button opens the history window');
-    await page.click('#historyModal [data-on-click="closeHistoryModal"]');
-    check(await page.evaluate(() => !document.getElementById('historyModal').classList.contains('active')), 'close button closes it');
+    check(await page.evaluate(() => document.getElementById('recordsModal').classList.contains('active') && !document.getElementById('records-history').hidden), 'toolbar button opens 紀錄與還原 at 編輯紀錄');
+    await page.click('#recordsModal [data-on-click="closeRecords"]');
+    check(await page.evaluate(() => !document.getElementById('recordsModal').classList.contains('active')), 'close button closes it');
     await page.evaluate(() => openEditModal('m3'));
     await page.waitForFunction(() => document.getElementById('noteModal').classList.contains('active'));
     await page.click('#modal-text');
@@ -521,11 +521,13 @@ try {
         await page.evaluate(() => openEditModal('n1'));
         await page.waitForSelector('#noteModal.active #modal-text');
         const buttons = await page.$$eval('#noteModal .modal-actions button', b => b.map(x => x.textContent.trim()));
-        const hintsHidden = await page.isHidden('#note-shortcut-hints');
-        await page.click('#note-hints-toggle');
-        const hintsShown = await page.isVisible('#note-shortcut-hints');
-        await page.click('#note-hints-toggle');
-        check(buttons.join('|') === '完成' && hintsHidden && hintsShown && await page.isHidden('#note-shortcut-hints'), 'editor: one 完成 button; shortcut list folded by default and can be opened: ' + buttons.join('|'));
+        await page.click('#modal-text'); await page.click('#editor-more-tools');
+        const moreNames = await page.$$eval('#editor-more-list button', b => b.filter(x => x.offsetWidth).map(x => x.querySelector('.tool-name').textContent).join('|'));
+        await page.click('#editor-help'); await page.waitForFunction(() => document.querySelector('#manual-body h4'), null, {timeout: 8000}); await page.waitForTimeout(300);
+        const help = await page.evaluate(() => {const b = document.getElementById('manual-body'), h = [...b.querySelectorAll('h4')].find(x => x.textContent === '編輯快捷鍵'); return {near: Math.abs(h.getBoundingClientRect().top - b.getBoundingClientRect().top) < 12, keys: /Alt\+E/.test(b.textContent), list: document.getElementById('noteModal').classList.contains('more-list')};});
+        await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+        const back = await page.evaluate(() => ({manual: document.getElementById('manualModal').classList.contains('active'), editor: document.getElementById('noteModal').classList.contains('active'), caret: document.getElementById('modal-text').contains(getSelection().anchorNode)}));
+        check(buttons.join('|') === '完成' && moreNames === '斜體|數字編號|連結筆記|公式|快捷鍵和滑鼠用法' && help.near && help.keys && !help.list && !back.manual && back.editor && back.caret, 'editor: one 完成 button; ⋯ holds the rarely used tools and the one list of shortcuts; Esc goes back to the note: ' + JSON.stringify({moreNames, help, back}));
         await page.click('#modal-text');
         await page.keyboard.press('End');
         await page.keyboard.type('Esc測試');
@@ -546,9 +548,9 @@ try {
         await page.keyboard.press('Escape'); await page.waitForTimeout(300);
         await page.evaluate(() => {const n = notesData.find(x => x.id === 'n1'); n.text = n.text.replace('Esc測試', ''); autoSave(100);});
         // Small windows: Esc and outside click close them; a click inside does not.
-        await page.evaluate(() => openHistoryModal());
+        await page.evaluate(() => openRecords());
         await page.keyboard.press('Escape'); await page.waitForTimeout(200);
-        const escClosed = await page.isHidden('#historyModal.active');
+        const escClosed = await page.isHidden('#recordsModal.active');
         await page.click('#drive-manual'); await page.waitForSelector('#manualModal.active');
         await page.click('#manual-search');
         const insideKept = await page.isVisible('#manualModal.active');
@@ -840,7 +842,7 @@ try {
         typed.redo = await page.evaluate(() => document.getElementById('modal-text').textContent.slice(-3) + [...document.querySelectorAll('#modal-text [data-note-math]')].length);
         check(typed.redo === ' 後面' + typed.hosts.length && typed.hosts.length === countBeforeTyping + 1 && typed.hosts.includes('\\frac{1}{2}') && typed.tail === ' 後面' && typed.undo === '$$\\frac{1}{2}$$', 'typing $$…$$ turns it into a formula and keeps typing after it: ' + JSON.stringify(typed));
         await page.waitForTimeout(1200);
-        await page.click('#editor-math');
+        await page.click('#editor-more-tools'); await page.click('#editor-math');
         await page.waitForSelector('#mathModal.active');
         await page.click('.math-snippets button:has-text("分數")');
         await page.keyboard.type('a');
@@ -1100,13 +1102,13 @@ try {
         check(l0 === 1 && l1 === 2 && l2 === 1 && (await view()).active === 'modal-text', 'Tab／Shift+Tab change the level of a normal bullet list too: ' + [l0, l1, l2]);
         await page.evaluate(() => document.querySelector('#modal-text .note-table-block').scrollIntoView({block: 'center'}));
         await page.mouse.move(5, 5); await page.waitForTimeout(300);
-        const tablePos = () => page.evaluate(() => {const b = document.querySelector('#modal-text .note-table-block'); return {top: Math.round(b.querySelector('table').getBoundingClientRect().top), open: getComputedStyle(b.querySelector('.note-table-controls')).visibility === 'visible'};});
+        const tablePos = () => page.evaluate(() => {const b = document.querySelector('#modal-text .note-table-block'); return {top: Math.round(b.querySelector('table').getBoundingClientRect().top), open: !document.getElementById('object-tools').hidden && document.getElementById('object-tools').className === 'object-table'};});
         const t0 = await tablePos();
         const mid = await page.evaluate(() => {const r = document.querySelector('#modal-text .note-table-block td').getBoundingClientRect(); return {x: r.left + 8, y: r.top + r.height / 2};});
         await page.mouse.move(mid.x, mid.y, {steps: 4}); await page.waitForTimeout(400); const t1 = await tablePos();
         await page.mouse.click(mid.x, mid.y); await page.waitForTimeout(400); const t2 = await tablePos();
         await page.mouse.click(mid.x, mid.y - 200 > 80 ? mid.y - 200 : mid.y + 260); await page.waitForTimeout(400); const t3 = await tablePos();
-        check(!t0.open && !t1.open && t2.open && !t3.open && t1.top === t0.top && t2.top === t0.top && t3.top === t0.top, 'table tools: not on mouse-over, open on click floating above, close on click outside; the table never moves: ' + JSON.stringify([t0, t1, t2, t3]));
+        check(!t0.open && !t1.open && t2.open && !t3.open && t1.top === t0.top && t2.top === t0.top && t3.top === t0.top, 'table tools: not on mouse-over, open on click, close on click outside; the table never moves: ' + JSON.stringify([t0, t1, t2, t3]));
         await page.evaluate(html => {document.getElementById('modal-text').innerHTML = html;}, original);
         await page.keyboard.press('Escape'); await page.waitForTimeout(600);
         // 橡皮擦
@@ -1342,7 +1344,7 @@ try {
 
         /* ---------- tables ---------- */
         const reset = () => page.evaluate(() => {const e = document.getElementById('modal-text'); e.innerHTML = '<div>前面</div><div><br></div>'; e.focus(); getSelection().selectAllChildren(e.lastChild); getSelection().collapseToEnd(); rememberEditorSelection();});
-        const paste = async (html, text) => {await reset(); await page.evaluate(([h, t]) => {const d = new DataTransfer(); d.setData('text/html', h); d.setData('text/plain', t); document.getElementById('modal-text').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}));}, [html, text]); await page.waitForTimeout(300); return page.evaluate(() => {const c = document.getElementById('modal-text').cloneNode(true), tools = c.querySelectorAll('.note-table-block .note-table-controls').length; c.querySelectorAll('.note-table-controls').forEach(e => e.remove()); return {tools, tables: c.querySelectorAll('table').length, order: c.innerText, html: c.innerHTML};});};
+        const paste = async (html, text) => {await reset(); await page.evaluate(([h, t]) => {const d = new DataTransfer(); d.setData('text/html', h); d.setData('text/plain', t); document.getElementById('modal-text').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}));}, [html, text]); await page.waitForTimeout(300); return page.evaluate(() => {const c = document.getElementById('modal-text').cloneNode(true), tools = [...c.querySelectorAll('.note-table-block[data-note-table="1"]')].filter(t => [...t.querySelectorAll('th, td')].every(x => x.contentEditable === 'true')).length; return {tools, tables: c.querySelectorAll('table').length, order: c.innerText, html: c.innerHTML};});};
         const excel = await paste('<table border=0 style="border-collapse:collapse;width:200pt"><tr height=20><td width=64 style="width:48pt;font-size:12pt;font-family:新細明體;color:black">藥</td><td style="color:red;font-weight:700">途徑</td></tr><tr><td>A</td><td style="background:yellow">CYP2C9</td></tr></table>', '藥\t途徑\r\nA\tCYP2C9\r\n');
         const one = await paste('<table><tr><td style="font-size:12pt">單格</td></tr></table>', '單格');
         const answer = await paste('<p>以下是<strong>比較</strong>：</p><table><thead><tr><th>藥</th><th>途徑</th></tr></thead><tbody><tr><td>A</td><td>2C9</td></tr></tbody></table><p>結論</p>', 'x');
@@ -1378,8 +1380,8 @@ try {
         check(!quiet && down && !up && look.text >= 335 && look.page <= 390 && look.table, 'phone: notes use the full width; the top bar slides away with the finger and comes back: ' + JSON.stringify({quiet, down, up, ...look}));
         const tap = await lineAt(P, '第30行', 2); await P.waitForTimeout(400); await P.touchscreen.tap(...tap); await P.waitForTimeout(80); await P.touchscreen.tap(...tap); await P.waitForTimeout(900); const there = await caret(P);
         await P.setViewportSize({width: 390, height: 430}); await P.waitForTimeout(600);   // (the on-screen keyboard)
-        const small = await P.evaluate(() => {const r = s => document.querySelector(s).getBoundingClientRect(), b = r('.editor-toolbar'), t = r('#modal-text'), c = getSelection().getRangeAt(0).getClientRects()[0]; return {buttons: [...document.querySelectorAll('.toolbar-row-main > *')].filter(e => e.offsetWidth).length, bottom: Math.round(b.bottom), text: Math.round(t.height), caret: c.top >= t.top - 1 && c.bottom <= t.bottom + 1, done: document.querySelector('#noteModal .btn-save').getBoundingClientRect().top < 60};});
-        await P.tap('#editor-more-tools'); await P.waitForTimeout(200); const more = await P.evaluate(() => [...document.querySelectorAll('.toolbar-row-main > *')].filter(e => e.offsetWidth).length);
+        const small = await P.evaluate(() => {const r = s => document.querySelector(s).getBoundingClientRect(), b = r('.editor-toolbar'), t = r('#modal-text'), c = getSelection().getRangeAt(0).getClientRects()[0]; return {buttons: [...document.querySelectorAll('.toolbar-row-main > *, .editor-more > button, .editor-more-list > button')].filter(e => e.offsetWidth).length, bottom: Math.round(b.bottom), text: Math.round(t.height), caret: c.top >= t.top - 1 && c.bottom <= t.bottom + 1, done: document.querySelector('#noteModal .btn-save').getBoundingClientRect().top < 60};});
+        await P.tap('#editor-more-tools'); await P.waitForTimeout(200); const more = await P.evaluate(() => [...document.querySelectorAll('.toolbar-row-main > *, .editor-more > button, .editor-more-list > button')].filter(e => e.offsetWidth).length);
         check(there.text === '第30行：' && small.buttons === 8 && small.bottom === 430 && small.text > 250 && small.caret && small.done && more >= 20, 'phone: two taps open the editor at those words; the toolbar stays right above the keyboard: ' + JSON.stringify({there, small, more}));
         await phone.close(); await page.setViewportSize({width: 1100, height: 900});
         // Two devices: one changes the column widths, the other adds a column → still one table with everything.

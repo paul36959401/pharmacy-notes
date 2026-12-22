@@ -1,9 +1,11 @@
 /* Source: 99-context-menu.js */
-/* 右鍵小工具列 (v52): everything for editing with one hand on the mouse.
+/* 右鍵小工具列 (v52, by what was clicked since v56): everything for editing with one hand on the mouse.
  *  - Right-click in the text of the note editor: a small bar with icons — bold, underline, size, arrow notes, 摺疊區,
  *    text colour and highlighter (the fixed colours; ▾ = all the others), cut / copy / paste. It never lies on the
  *    selected words: above them, or below them when that is nearer. It stays open, so several things can be done to the
  *    same words; a click or a key elsewhere closes it.
+ *  - On a picture: 編輯／標記, larger, smaller, cut, copy, delete. In a table without selected words: rows, columns, merge …
+ *    With several cells selected: the table tools on top of the normal bar. (Tools and names: 33-object-tools.js)
  *  - Right-click again while it is open = the symbol keyboard (95-note-keyboard.js), and once more closes that.
  *  - Reading: right-click on selected words = 查結構 / 複製. Right-click again = the browser's own menu.
  *  - Shift + right-click is always the browser's own menu. Touch screens keep their own menu.
@@ -15,7 +17,7 @@ const noteQuickMenu = (() => {
     const COLOURS = {textColor: {command: 'foreColor', icon: 'font', label: '文字色', clear: '清除文字色'}, bgColor: {command: 'backColor', icon: 'highlighter', label: '螢光筆', clear: '清除螢光筆'}};
     const icon = name => '<i class="fas fa-' + name + '" aria-hidden="true"></i>';
     const button = (action, label, inner, extra = '') => '<button type="button" data-quick="' + action + '" title="' + label + '" aria-label="' + label + '"' + extra + '>' + inner + '</button>';
-    let menu = null, kind = '', context = null, pressed = null, more = '', edge = null, actedAt = 0, lastPointer = 'mouse', waiting = '';
+    let menu = null, kind = '', target = 'words', object = null, context = null, pressed = null, more = '', edge = null, actedAt = 0, lastPointer = 'mouse', waiting = '';
 
     const editor = () => $('modal-text');
     const editing = () => !!$('noteModal')?.classList.contains('active');
@@ -25,8 +27,18 @@ const noteQuickMenu = (() => {
     const near = (range, x, y) => boxes(range).some(r => x >= r.left - NEAR && x <= r.right + NEAR && y >= r.top - NEAR && y <= r.bottom + NEAR);
     const hasTarget = () => {const range = editorRange(); return getBulkFormatTableCells().length > 0 || !!range && !range.collapsed;};
 
+    /* What the bar is for: 'picture', 'cells' (several table cells), 'table' (caret in a table) or 'words'. */
+    function find(node) {
+        const picture = node?.closest?.('img[data-inline-image="1"]'), table = node?.closest?.('[data-note-table="1"]');
+        if (picture) return ['picture', picture];
+        if (table && getSelectedTableCells().length > 1) return ['cells', table];
+        const range = editorRange();
+        return table && (!range || range.collapsed) ? ['table', table] : ['words', null];
+    }
+
     /* ---------- where the bar goes: never on the words ---------- */
     function wordsBox(x, y) {
+        if (target === 'picture') return {top: y - 6, bottom: y + 6};   // on the picture itself, not on the lines around it
         const cells = kind === 'edit' ? getBulkFormatTableCells() : [], range = kind === 'edit' ? editorRange() : getSelection()?.getRangeAt(0);
         const rects = cells.length ? cells.map(cell => cell.getBoundingClientRect()) : range && !range.collapsed ? boxes(range) : [];
         if (!rects.length) {
@@ -39,7 +51,7 @@ const noteQuickMenu = (() => {
     }
     function place(x, y) {
         const w = menu.offsetWidth, h = menu.offsetHeight, words = wordsBox(x, y), low = 6, high = innerHeight - 6;
-        const above = words.top - GAP - h >= low, below = words.bottom + GAP + h <= high;
+        const above = words.top - GAP - h >= (target === 'picture' ? Math.max(low, object.getBoundingClientRect().top - 4) : low), below = words.bottom + GAP + h <= high;
         // Above (what comes next stays readable), unless below is clearly nearer to the pointer.
         const up = above && (!below || (y - words.top) <= (words.bottom - y) + 60);
         edge = up ? {bottom: words.top - GAP} : below ? {top: words.bottom + GAP} : {top: Math.min(y + 26, high - h)};   // (a selection taller than the window)
@@ -69,33 +81,54 @@ const noteQuickMenu = (() => {
         const {rows} = editorColorPalette(more, ''), rest = rows.slice(1).flat().filter(Boolean);
         return '<div class="quick-row quick-extra" data-needs="words">' + rest.map(colour => swatch(more, colour)).join('') + button('custom:' + more, '自選顏色', icon('plus')) + '</div>';
     }
+    const split = '<span class="quick-split"></span>';
+    const undoButtons = () => button('undo', '復原上一步（Ctrl+Z）', icon('rotate-left')) + button('redo', '重做下一步（Ctrl+Y）', icon('rotate-right'));
+    // The same tools as in the bar beside a picture or table; `only` / `not` = which of them.
+    function objectTools(type, {only = null, not = [], names = []} = {}) {
+        const html = noteObjectTools.TOOLS[type].filter(tool => !tool || (!only || only.includes(tool[0])) && !not.includes(tool[0])).map(tool => !tool ? split
+            : button(type + ':' + tool[0], tool[1] + (tool[3] ? '（' + tool[3] + '）' : ''), icon(tool[2]) + (names.includes(tool[0]) ? '<span>' + tool[1] + '</span>' : ''), ' class="' + (/^delete(-table)?$/.test(tool[0]) ? 'quick-danger' : names.includes(tool[0]) ? 'quick-named' : '') + '"')).join('');
+        return html.replaceAll(split + split, split).replace(new RegExp('^' + split + '|' + split + '$', 'g'), '');
+    }
+    const levels = () => button('out', '減少一層（Shift+Tab 或 Alt+Q）', icon('outdent')) + button('in', '增加一層（Tab 或 Alt+E）', icon('indent'));
+    const arrow = () => button('arrow', '箭頭筆記：新增或取消（Alt+A）', '<b class="quick-arrow">↳</b>');
+    const keyboardButton = () => button('keyboard', '符號鍵盤（在空白處再按一次右鍵也可以）', icon('keyboard'));
+    function objectRows() {
+        if (target === 'picture') return '<div class="quick-row">' + objectTools('picture', {not: ['delete'], names: ['edit']}) + split + button('cut', '剪下圖片（再到別的地方貼上）', icon('scissors')) + button('copy', '複製圖片', icon('copy')) + split + undoButtons() + split + objectTools('picture', {only: ['delete']}) + '</div>';
+        if (target === 'cells') return '<div class="quick-row">' + objectTools('table', {not: ['select-mode']}) + '</div>';
+        if (target !== 'table') return '';
+        const later = ['select-mode', 'merge-cells', 'split-cell', 'toggle-header'];
+        return '<div class="quick-row">' + undoButtons() + split + objectTools('table', {not: later}) + '</div>' +
+            '<div class="quick-row">' + objectTools('table', {only: later}) + split + button('paste', '貼上', icon('paste')) + button('list', '項目符號', icon('list-ul')) + arrow() + levels() + split + keyboardButton() + '</div>';
+    }
     function draw() {
-        const split = '<span class="quick-split"></span>';
+        if (kind === 'edit' && (target === 'picture' || target === 'table')) {menu.innerHTML = objectRows(); refresh(); return;}
         menu.innerHTML = kind === 'read'
             ? '<div class="quick-row">' + button('structure', '查結構圖（PubChem）', icon('hexagon') + '<span>查結構</span>') + button('copy', '複製', icon('copy') + '<span>複製</span>') + '</div>'
-            : '<div class="quick-row">' + button('undo', '復原上一步（Ctrl+Z）', icon('rotate-left')) + button('redo', '重做下一步（Ctrl+Y）', icon('rotate-right')) + split +
+            : objectRows() + '<div class="quick-row">' + undoButtons() + split +
                 button('bold', '粗體', icon('bold')) + button('underline', '底線', icon('underline')) +
                 button('bigger', '字放大', icon('font') + '<sup>+</sup>') + button('smaller', '字縮小', icon('font') + '<sup>−</sup>') + split +
-                button('arrow', '箭頭筆記：新增或取消（Alt+A）', '<b class="quick-arrow">↳</b>') + button('out', '箭頭往外一層', icon('outdent')) + button('in', '箭頭往內一層', icon('indent')) + split +
-                button('fold', '摺疊區：把選取的行收進去；沒選字就新增一個', icon('fold')) + button('keyboard', '符號鍵盤（在空白處再按一次右鍵也可以）', icon('keyboard')) + '</div>' +
+                arrow() + levels() + split +
+                button('fold', '摺疊區：把選取的行收進去；沒選字就新增一個', icon('fold')) + keyboardButton() + '</div>' +
               '<div class="quick-row">' + colourRow('textColor') + split + button('cut', '剪下', icon('scissors')) + button('copy', '複製', icon('copy')) + button('paste', '貼上', icon('paste')) + '</div>' +
               '<div class="quick-row">' + colourRow('bgColor') + split + button('list', '項目符號', icon('list-ul')) + button('plain', '清除格式', icon('eraser')) + button('structure', '查結構圖（PubChem）', icon('hexagon')) + '</div>' + moreRow();
         refresh();
     }
     function refresh() {
         if (!menu || kind !== 'edit') return;
-        const words = hasTarget(), arrow = getArrowNoteContext(), set = (action, on) => {const b = menu.querySelector('[data-quick="' + action + '"]'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));};
-        const disable = (action, off) => {menu.querySelector('[data-quick="' + action + '"]').disabled = off;};
-        set('bold', document.queryCommandState('bold')); set('underline', document.queryCommandState('underline')); set('arrow', !!arrow?.arrow);
-        for (const action of ['in', 'out']) disable(action, !arrow?.item);
+        const words = hasTarget(), line = getArrowNoteContext(), of = action => menu.querySelector('[data-quick="' + action + '"]');
+        const set = (action, on) => {const b = of(action); if (b) {b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));}};
+        const disable = (action, off) => {const b = of(action); if (b) b.disabled = off;};
+        set('bold', document.queryCommandState('bold')); set('underline', document.queryCommandState('underline')); set('arrow', !!line?.arrow);
+        if (of('table:select-mode')) set('table:select-mode', !!object?.classList.contains('cell-selection-mode'));
+        for (const action of ['in', 'out']) disable(action, !line?.item);
         for (const action of ['cut', 'copy', 'plain', 'structure']) disable(action, !words);
         for (const b of menu.querySelectorAll('[data-needs="words"] button')) if (!/^more:/.test(b.dataset.quick || '')) b.disabled = !words;
         disable('undo', $('editor-undo').disabled); disable('redo', $('editor-redo').disabled);
     }
-    function close() {menu?.remove(); menu = null; kind = ''; more = ''; context = null;}
-    function open(nextKind, x, y) {
+    function close() {menu?.remove(); menu = null; kind = ''; more = ''; context = null; target = 'words'; object = null;}
+    function open(nextKind, x, y, what = ['words', null]) {
         close();
-        kind = nextKind;
+        kind = nextKind; [target, object] = what;
         menu = document.createElement('div');
         menu.id = 'quick-menu'; menu.className = 'quick-' + kind; menu.setAttribute('role', 'toolbar'); menu.setAttribute('aria-label', kind === 'edit' ? '編輯工具' : '選取的文字');
         menu.addEventListener('mousedown', event => event.preventDefault());   // the words stay selected
@@ -123,7 +156,12 @@ const noteQuickMenu = (() => {
         actedAt = performance.now();
         const restoreScroll = editorColorScrollSnapshot();   // (putting the selection back must not move the text)
         work(); restoreScroll(); step();
-        if (menu) {if (more || menu.querySelector('.quick-last')) draw(); settle();}
+        if (!menu) return;
+        // (a larger picture is a new element, a deleted table is gone)
+        if (target === 'picture') object = selectedInlineImage;
+        if (target !== 'words' && !object?.isConnected) {close(); return;}
+        if (target === 'cells' && getSelectedTableCells().length < 2) target = 'table';
+        if (more || target !== 'words' || menu.querySelector('.quick-last')) draw(); settle();
     }
     function clearColour(id) {
         const cells = getBulkFormatTableCells(), {command} = COLOURS[id];
@@ -162,7 +200,14 @@ const noteQuickMenu = (() => {
             const input = $(id); rememberEditorSelection(); waiting = id;
             try {input.showPicker();} catch (_) {input.click();}
         } else if (name === 'undo' || name === 'redo') {actedAt = performance.now(); $('editor-' + name).click(); refresh();}
-        else if (name === 'bold' || name === 'underline') change(() => applyEditorCommand(name));
+        else if (name === 'picture') {
+            const picture = object;
+            if (id === 'edit') {close(); handleInlineImageAction(picture, id);} else change(() => handleInlineImageAction(picture, id));
+        } else if (name === 'table') {
+            const table = object;
+            if (id === 'select-mode' || id === 'merge-cells' && getSelectedTableCells().length < 2) {close(); handleNoteTableAction(table, id);}   // (now the cells are chosen with the mouse)
+            else change(() => handleNoteTableAction(table, id));
+        } else if (name === 'bold' || name === 'underline') change(() => applyEditorCommand(name));
         else if (name === 'bigger' || name === 'smaller') change(() => changeFontSize(name === 'bigger' ? 1 : -1));
         else if (name === 'arrow') change(addArrowNoteLine);
         else if (name === 'in' || name === 'out') change(() => changeArrowNoteIndent(name === 'in' ? 1 : -1));
@@ -194,10 +239,12 @@ const noteQuickMenu = (() => {
             if (kept && !kept.collapsed && editor().contains(kept.commonAncestorContainer) && near(kept, event.clientX, event.clientY) && (!range || range.collapsed)) {
                 const selection = getSelection(); selection.removeAllRanges(); selection.addRange(kept);
             }
+            const picture = event.target.closest('img[data-inline-image="1"]');
+            if (picture) selectInlineImage(picture);
             if (keyboardOpen() && !hasTarget()) return;                               // a click on an empty spot closes the keyboard
             event.preventDefault(); event.stopPropagation();
             rememberEditorSelection();
-            open('edit', event.clientX, event.clientY);
+            open('edit', event.clientX, event.clientY, find(event.target));
             return;
         }
         if (editing() && $('noteModal').contains(event.target)) return;               // beside the text: the symbol keyboard, as before
@@ -238,6 +285,6 @@ const noteQuickMenu = (() => {
         const modal = $('noteModal');
         if (modal) new MutationObserver(() => {if (menu && kind === 'edit' && !editing()) close();}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, close, isOpen: () => !!menu, state: () => ({kind, more})};
+    return {start, close, isOpen: () => !!menu, state: () => ({kind, target, more})};
 })();
 noteQuickMenu.start();

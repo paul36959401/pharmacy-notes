@@ -35,7 +35,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     /* Hover / focus name tags for icon buttons (top toolbar and the bottom bar). The name comes from
        data-tool-label (or aria-label); detailFor(button) may add a second line. Above the button when
        there is no room below it. */
-    function bindNoteToolbarTooltip(root, detailFor = () => '') {
+    function bindNoteToolbarTooltip(root, detailFor = () => '', {beside = false} = {}) {
         const tooltip = document.getElementById('note-toolbar-tooltip');
         let target = null;
         function hide() {
@@ -54,6 +54,11 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             tooltip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - tooltip.offsetWidth / 2, innerWidth - tooltip.offsetWidth - 8)) + 'px';
             let top = rect.bottom + 9;
             if (top + tooltip.offsetHeight > innerHeight - 8) top = rect.top - tooltip.offsetHeight - 9;
+            // An upright bar: next to the button, or it would lie on the buttons below.
+            if (beside && root.offsetHeight > root.offsetWidth) {
+                tooltip.style.left = Math.min(rect.right + 9, innerWidth - tooltip.offsetWidth - 8) + 'px';
+                top = Math.min(rect.top + rect.height / 2 - tooltip.offsetHeight / 2, innerHeight - tooltip.offsetHeight - 8);
+            }
             tooltip.style.top = Math.max(8, top) + 'px';
         }
         const named = node => node?.closest?.('[data-tool-label]');
@@ -78,7 +83,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         renderStarFilterControl();
         bindNoteToolbarTooltip(root, button => {
             if (button.disabled) return '請先返回編輯模式';
-            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
+            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記\n垃圾桶、舊版本、每週備份也在這裡';
             if (button.id === 'btn-category-overview') return '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
             if (button.id === 'fab-add') return '滑鼠側鍵上：新增；編輯筆記時儲存';
             if (button.id === 'sync-status') return (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
@@ -740,7 +745,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function updateEditorColorIcon(pickerId) {
         const picker = document.getElementById(pickerId);
         const icon = document.getElementById(pickerId === 'textColor' ? 'text-color-icon' : 'bg-color-icon');
-        if (picker && icon) icon.style.color = picker.value;
+        if (picker && icon) icon.parentElement.style.setProperty('--colour', picker.value);   // the bar under the icon
     }
 
     function rememberEditorColor(pickerId, rawColor) {

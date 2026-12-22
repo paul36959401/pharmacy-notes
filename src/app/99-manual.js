@@ -8,7 +8,7 @@ const noteManual = (() => {
     const release = String(window.NOTE_SITE_CONFIG?.release || '');
     const number = (/pages-(v\d+)/.exec(release) || [])[1] || '';
     const date = release.slice(0, 10);
-    let data = null, tab = 'features';
+    let data = null, tab = 'features', back = null;
 
     async function load() {
         if (data) return data;
@@ -47,21 +47,33 @@ const noteManual = (() => {
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.manualTab === tab)));
         render();
     }
-    async function open(startTab = 'features') {
+    /* section: the heading to start at (the note editor's 快捷鍵和滑鼠用法 opens 編輯快捷鍵). */
+    async function open(startTab = 'features', {section = ''} = {}) {
+        const from = document.activeElement;
+        back = from && from !== document.body ? from : null;
+        if (section) $('manual-search').value = '';
         $('manualModal').classList.add('active');
         $('manual-version').textContent = number ? number + '（' + date + '）' : '';
         setTab(startTab);
         try {await load(); render();} catch (error) {$('manual-body').innerHTML = '<p class="manual-empty">' + escapeHtml(error.message) + '</p>';}
+        const body = $('manual-body'), heading = section && [...body.querySelectorAll('h4')].find(h => h.textContent === section);
+        body.scrollTop = 0;
+        if (heading) body.scrollTop = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
         setTimeout(() => $('manual-search').focus({preventScroll: true}), 30);
     }
-    function close() {$('manualModal').classList.remove('active');}
+    function close() {
+        $('manualModal').classList.remove('active');
+        // Opened while writing: back to the same place in the note.
+        if (back?.closest?.('#modal-text') && document.getElementById('noteModal').classList.contains('active')) {back.focus({preventScroll: true}); restoreEditorSelection();}
+        back = null;
+    }
     function start() {
         const button = $('drive-manual');
         if (button && number) button.textContent = number + '・使用說明書';
         button?.addEventListener('click', () => void open());
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.manualTab)));
         $('manual-search')?.addEventListener('input', render);
-        $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') close();});
+        $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault(); close();}});
     }
     return {start, open, close, version: number};
 })();

@@ -4,14 +4,13 @@
  *    The note editor only closes with Esc or 完成 (never by an outside click), and Esc
  *    first closes anything open inside it (keyboard, colour palette, picture selection).
  *  - Ctrl+S saves to the cloud right away (instead of the browser's "save page").
- *  - The editor's shortcut list can be folded away (remembered).
  */
 const notePolish = (() => {
     'use strict';
     const NO_OUTSIDE_CLOSE = new Set(['noteModal', 'noteImageEditModal', 'imageViewer']);
     const OWN_KEYS = new Set(['noteImageEditModal', 'imageViewer']);   // these handle Esc themselves
     function openWindows() {
-        return [...document.querySelectorAll('.modal-overlay.active, dialog.modal-overlay[open]')]
+        return [...document.querySelectorAll('.modal-overlay.active')]
             .filter(el => !el.hidden && getComputedStyle(el).display !== 'none');
     }
     function topWindow() {
@@ -23,7 +22,6 @@ const notePolish = (() => {
         return best;
     }
     function closeWindow(el) {
-        if (el.tagName === 'DIALOG') {el.querySelector('[data-recovery-close]')?.click(); return;}
         if (el.id === 'noteModal') {closeModal(); return;}
         const button = el.querySelector('[data-on-click^="close"]') || el.querySelector('.btn-cancel');
         if (button) button.click(); else el.classList.remove('active');
@@ -42,7 +40,7 @@ const notePolish = (() => {
         if (!document.getElementById('sync-details')?.hidden) return;              // the sync panel closes itself
         if (document.querySelector('#structure-panel:not([hidden])')?.contains(document.activeElement)) return;
         const top = topWindow();
-        if (!top || OWN_KEYS.has(top.id) || top.tagName === 'DIALOG') return;    // native dialogs close on Esc already
+        if (!top || OWN_KEYS.has(top.id)) return;
         if (top.id === 'noteModal' && noteImageEditor.isOpen()) return;
         event.preventDefault();
         closeWindow(top);
@@ -51,34 +49,20 @@ const notePolish = (() => {
         let pressed = null;
         document.addEventListener('pointerdown', event => {
             const el = event.target;
-            pressed = event.button === 0 && el instanceof Element && (el.matches('.modal-overlay.active') || el.matches('dialog.modal-overlay[open]')) ? {el, x: event.clientX, y: event.clientY} : null;
+            pressed = event.button === 0 && el instanceof Element && el.matches('.modal-overlay.active') ? {el, x: event.clientX, y: event.clientY} : null;
         }, true);
         document.addEventListener('pointerup', event => {
             const start = pressed; pressed = null;
             if (!start || event.target !== start.el || NO_OUTSIDE_CLOSE.has(start.el.id) || start.el.id === 'categoryOverviewModal' || start.el.id === 'moveModal' || start.el.id === 'randomDrawModal') return;
-            if (start.el.tagName === 'DIALOG') {   // a click on the dialog box itself also targets it: only close when outside its box
-                const r = start.el.getBoundingClientRect();
-                if (event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom) return;
-            }
             if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) return;   // a drag, not a tap
             if (start.el !== topWindow()) return;
             closeWindow(start.el);
         }, true);
     }
-    function hintsToggle() {
-        const modal = document.getElementById('noteModal'), button = document.getElementById('note-hints-toggle');
-        if (!modal || !button) return;
-        const apply = open => {modal.classList.toggle('show-hints', open); button.setAttribute('aria-expanded', String(open)); button.textContent = open ? '⌨ 收起快捷鍵' : '⌨ 快捷鍵';};
-        let open = false;
-        try {open = localStorage.getItem('nd-editor-hints') === '1';} catch (_) {}
-        apply(open);
-        button.addEventListener('mousedown', event => event.preventDefault());   // keep the caret in the note
-        button.addEventListener('click', () => {open = !open; apply(open); try {localStorage.setItem('nd-editor-hints', open ? '1' : '0');} catch (_) {}});
-    }
     function start() {
         document.addEventListener('keydown', onKey);
         outsideClose();
-        hintsToggle();
+        try {localStorage.removeItem('nd-editor-hints');} catch (_) {}   // (the folded shortcut list of v55 and older)
         // Saved editor colours: share them between computer and phone once the notes are open.
         const syncColors = () => setTimeout(() => void window.noteColorSync?.start(), 2500);
         if (window.noteDriveStartupComplete) syncColors();

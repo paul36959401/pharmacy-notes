@@ -46,12 +46,12 @@ const noteGalleryConverter = (() => {
                 await convertNote(note);
                 const saved = notesData.find(n => n.id === note.id);
                 if (!saved || collectLegacyGalleryImages(saved).length || inlineCount(saved.text) !== expectedAfter)
-                    throw new Error('轉換「' + (note.title || notePlainText(note.text).slice(0, 20)) + '」後圖片數不符，已停止；這則筆記可從「垃圾桶與版本」還原。');
+                    throw new Error('轉換「' + (note.title || notePlainText(note.text).slice(0, 20)) + '」後圖片數不符，已停止；這則筆記可從「紀錄與還原 → 筆記版本」還原。');
                 onProgress(++done, list.length);
             }
             await notePersistence.flush();
             const after = totals();
-            if (after.gallery !== 0 || after.all !== before.all) throw new Error('圖片總數不符（轉換前 ' + before.all + '、轉換後 ' + after.all + '），請從「垃圾桶與版本」還原並回報。');
+            if (after.gallery !== 0 || after.all !== before.all) throw new Error('圖片總數不符（轉換前 ' + before.all + '、轉換後 ' + after.all + '），請從「紀錄與還原 → 筆記版本」還原並回報。');
             return {notes: list.length, images: before.gallery, total: after.all};
         } finally {running = false;}
     }

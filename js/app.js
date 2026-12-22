@@ -36,7 +36,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     /* Hover / focus name tags for icon buttons (top toolbar and the bottom bar). The name comes from
        data-tool-label (or aria-label); detailFor(button) may add a second line. Above the button when
        there is no room below it. */
-    function bindNoteToolbarTooltip(root, detailFor = () => '') {
+    function bindNoteToolbarTooltip(root, detailFor = () => '', {beside = false} = {}) {
         const tooltip = document.getElementById('note-toolbar-tooltip');
         let target = null;
         function hide() {
@@ -55,6 +55,11 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             tooltip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - tooltip.offsetWidth / 2, innerWidth - tooltip.offsetWidth - 8)) + 'px';
             let top = rect.bottom + 9;
             if (top + tooltip.offsetHeight > innerHeight - 8) top = rect.top - tooltip.offsetHeight - 9;
+            // An upright bar: next to the button, or it would lie on the buttons below.
+            if (beside && root.offsetHeight > root.offsetWidth) {
+                tooltip.style.left = Math.min(rect.right + 9, innerWidth - tooltip.offsetWidth - 8) + 'px';
+                top = Math.min(rect.top + rect.height / 2 - tooltip.offsetHeight / 2, innerHeight - tooltip.offsetHeight - 8);
+            }
             tooltip.style.top = Math.max(8, top) + 'px';
         }
         const named = node => node?.closest?.('[data-tool-label]');
@@ -79,7 +84,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         renderStarFilterControl();
         bindNoteToolbarTooltip(root, button => {
             if (button.disabled) return '請先返回編輯模式';
-            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記';
+            if (button.id === 'fab-history') return '今天編輯了 ' + (document.getElementById('today-history-count')?.textContent || '0') + ' 則筆記\n垃圾桶、舊版本、每週備份也在這裡';
             if (button.id === 'btn-category-overview') return '共 ' + (document.getElementById('category-count-badge')?.textContent || '0') + ' 個分類';
             if (button.id === 'fab-add') return '滑鼠側鍵上：新增；編輯筆記時儲存';
             if (button.id === 'sync-status') return (document.getElementById('status-text')?.textContent || '正在連接雲端') + '\n點擊查看同步詳情';
@@ -741,7 +746,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function updateEditorColorIcon(pickerId) {
         const picker = document.getElementById(pickerId);
         const icon = document.getElementById(pickerId === 'textColor' ? 'text-color-icon' : 'bg-color-icon');
-        if (picker && icon) icon.style.color = picker.value;
+        if (picker && icon) icon.parentElement.style.setProperty('--colour', picker.value);   // the bar under the icon
     }
 
     function rememberEditorColor(pickerId, rawColor) {
@@ -2394,7 +2399,7 @@ const noteActions = (() => {
             ['categoryAssignModal', () => closeCategoryAssignModal()],
             ['categoryOverviewModal', () => closeCategoryOverviewModal()],
             ['imageViewer', () => closeImageViewer()],
-            ['historyModal', () => closeHistoryModal()],
+            ['recordsModal', () => closeRecords()],
             ['moveModal', () => closeMoveModal()],
             ['noteModal', () => closeModal()]
         ];
@@ -3186,27 +3191,20 @@ const noteActions = (() => {
         filterNotes();
     }
 
-    function openHistoryModal() {
-        const input = document.getElementById('history-date');
-        if (!input.value) input.value = localDateKey();
-        renderHistory();
-        document.getElementById('historyModal').classList.add('active');
-    }
-
-    function closeHistoryModal() { document.getElementById('historyModal').classList.remove('active'); }
-
     function setHistoryDateToday() {
         document.getElementById('history-date').value = localDateKey();
         renderHistory();
     }
 
     function renderHistory() {
-        const dateKey = document.getElementById('history-date').value || localDateKey();
+        const input = document.getElementById('history-date');
+        if (!input.value) input.value = localDateKey();
+        const dateKey = input.value;
         const records = getHistoryForDate(dateKey).slice().reverse();
         const list = document.getElementById('history-list');
         const summary = document.getElementById('history-summary');
         const uniqueNoteIds = new Set(records.map(r => r.noteId).filter(Boolean));
-        summary.textContent = `${dateKey}：共 ${records.length} 次內容異動，涉及 ${uniqueNoteIds.size} 則筆記（保留最近 ${HISTORY_RETENTION_DAYS} 天）`;
+        summary.textContent = records.length ? `改了 ${uniqueNoteIds.size} 則筆記，共 ${records.length} 次` : '';
 
         if (records.length === 0) {
             list.innerHTML = '<div class="history-empty"><i class="far fa-calendar-check" style="font-size:2rem; margin-bottom:8px;"></i><br>這一天沒有新增、編輯或刪除紀錄。</div>';
@@ -3226,13 +3224,13 @@ const noteActions = (() => {
                     </div>
                     <div class="history-preview">${escapeHtml(record.preview || '（無文字預覽）')}</div>
                     ${record.detail ? `<div class="history-detail">變更：${escapeHtml(record.detail)}</div>` : ''}
-                    ${stillExists ? `<button class="btn-locate-note" data-on-click="locateHistoryNote" data-args="[${inlineJsArgument(record.noteId)}]"><i class="fas fa-location-crosshairs"></i> 定位筆記</button>` : '<div class="history-detail">此筆記目前已被刪除</div>'}
+                    ${stillExists ? `<div class="history-buttons"><button type="button" data-on-click="locateHistoryNote" data-args="[${inlineJsArgument(record.noteId)}]">看這則筆記</button>${noteRecovery.count('version', record.noteId) ? `<button type="button" data-on-click="openRecords" data-args="[&quot;version&quot;,${inlineJsArgument(record.noteId)}]">以前的版本（${noteRecovery.count('version', record.noteId)}）</button>` : ''}</div>` : `${record.action === '刪除' ? '' : '<div class="history-detail">這則筆記已經刪掉了</div>'}${noteRecovery.count('trash', record.noteId) ? `<div class="history-buttons"><button type="button" data-on-click="openRecords" data-args="[&quot;trash&quot;,${inlineJsArgument(record.noteId)}]">到垃圾桶還原</button></div>` : ''}`}
                 </div>`;
         }).join('');
     }
 
     function locateHistoryNote(id) {
-        closeHistoryModal();
+        closeRecords();
         locateNote(id);
     }
 
@@ -3918,27 +3916,6 @@ const noteActions = (() => {
     }
 
 
-    function tableControlsHtml() {
-        return `<div class="note-table-controls" contenteditable="false">
-            <button type="button" class="table-drag-handle" draggable="true" title="抓住這裡拖曳整張表格"><i class="fas fa-grip-vertical"></i> <span>拖曳</span></button>
-            <button type="button" data-table-action="select-mode" title="開啟後可用滑鼠拖曳選取多格；也可以用 Shift+點擊選取範圍。選好後可以 Ctrl+C 複製、Delete 清空、合併"><i class="fas fa-border-all"></i> <span>選格</span></button>
-
-            <button type="button" data-table-action="row-above" title="在目前儲存格上方新增一列"><i class="fas fa-arrow-up"></i><i class="fas fa-plus"></i> <span>列</span></button>
-            <button type="button" data-table-action="row-below" title="在目前儲存格下方新增一列"><i class="fas fa-arrow-down"></i><i class="fas fa-plus"></i> <span>列</span></button>
-            <button type="button" data-table-action="delete-row" title="刪除目前儲存格所在列"><i class="fas fa-minus"></i> <span>列</span></button>
-
-            <button type="button" data-table-action="col-left" title="在目前儲存格左側新增一欄"><i class="fas fa-arrow-left"></i><i class="fas fa-plus"></i> <span>欄</span></button>
-            <button type="button" data-table-action="col-right" title="在目前儲存格右側新增一欄"><i class="fas fa-arrow-right"></i><i class="fas fa-plus"></i> <span>欄</span></button>
-            <button type="button" data-table-action="delete-col" title="刪除目前儲存格所在欄"><i class="fas fa-minus"></i> <span>欄</span></button>
-
-            <button type="button" data-table-action="merge-cells" title="合併選取的格子（文字都會保留）"><i class="fas fa-merge"></i> <span>合併</span></button>
-            <button type="button" data-table-action="split-cell" title="把合併過的格子拆開"><i class="fas fa-split"></i> <span>拆開</span></button>
-
-            <button type="button" data-table-action="toggle-header" title="切換第一列是否為標題列"><i class="fas fa-heading"></i> <span>標題列</span></button>
-            <button type="button" class="table-delete-button" data-table-action="delete-table" title="刪除整張表格"><i class="fas fa-trash"></i></button>
-        </div>`;
-    }
-
     function createEditableCell(tagName, content = '', contentIsHtml = false) {
         const cell = document.createElement(tagName);
         cell.contentEditable = 'true';
@@ -3953,8 +3930,6 @@ const noteActions = (() => {
         wrapper.className = 'note-table-block';
         wrapper.dataset.noteTable = '1';
         wrapper.contentEditable = 'false';
-
-        wrapper.insertAdjacentHTML('beforeend', tableControlsHtml());
 
         const scroll = document.createElement('div');
         scroll.className = 'note-table-scroll';
@@ -4048,12 +4023,11 @@ const noteActions = (() => {
 
         editor.querySelectorAll('[data-note-table="1"]').forEach(wrapper => {
             wrapper.classList.add('note-table-block');
-            if (!wrapper.classList.contains('controls-open')) wrapper.classList.remove('controls-below');
+            wrapper.classList.remove('controls-open', 'controls-below');   // (v55 and older)
             wrapper.contentEditable = 'false';
 
-            if (!wrapper.querySelector('.note-table-controls')) {
-                wrapper.insertAdjacentHTML('afterbegin', tableControlsHtml());
-            }
+            // The tools are in one shared bar now (33-object-tools.js).
+            wrapper.querySelectorAll('.note-table-controls').forEach(old => old.remove());
 
             // 舊版本曾加入表格小標題；新版進入編輯時會自動移除。
             wrapper.querySelectorAll('[data-table-caption="1"], .note-table-caption')
@@ -4231,8 +4205,6 @@ const noteActions = (() => {
 
         if (action === 'select-mode') {
             const enabled = wrapper.classList.toggle('cell-selection-mode');
-            const button = wrapper.querySelector('[data-table-action="select-mode"]');
-            button?.classList.toggle('active', enabled);
 
             if (enabled) {
                 const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
@@ -4242,6 +4214,7 @@ const noteActions = (() => {
                 const reference = getTableReferenceCell(wrapper) || table.rows[0].cells[0];
                 setTableActiveCell(reference);
             }
+            noteObjectTools.soon();
             return;
         }
 
@@ -4534,49 +4507,12 @@ const noteActions = (() => {
         selectTableCellRange(wrapper, startCell, focus || startCell);
     }
 
+    // (Not marked with an attribute: 復原 puts back a copy of the table, which would then look bound without being it.)
+    const boundNoteTables = new WeakSet();
     function bindNoteTableElement(wrapper) {
-        if (!wrapper || wrapper.dataset.tableBound === '1') return;
-        wrapper.dataset.tableBound = '1';
+        if (!wrapper || boundNoteTables.has(wrapper)) return;
+        boundNoteTables.add(wrapper);
         wrapper.contentEditable = 'false';
-
-        const controls = wrapper.querySelector('.note-table-controls');
-        const dragHandle = wrapper.querySelector('.table-drag-handle');
-        let hideTimer = null;
-
-        // 表格工具列浮在表格上方（上方太擠就放下方），不會把表格往下推；
-        // 只有點進表格（游標在儲存格裡）才出現，滑鼠只是經過不會跳出來。
-        const placeControls = () => {
-            if (!controls) return;
-            const editor = document.getElementById('modal-text');
-            let scroller = wrapper.parentElement;
-            while (scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-            const limit = Math.max(editor?.getBoundingClientRect().top ?? 0, scroller && scroller !== document.body ? scroller.getBoundingClientRect().top : 0, 0);
-            wrapper.classList.toggle('controls-below', wrapper.getBoundingClientRect().top - limit < controls.offsetHeight + 10);
-        };
-
-        const showControls = () => {
-            if (hideTimer) clearTimeout(hideTimer);
-            if (wrapper.classList.contains('controls-open')) return;
-            placeControls();
-            wrapper.classList.add('controls-open');
-        };
-
-        const scheduleHide = () => {
-            if (hideTimer) clearTimeout(hideTimer);
-            hideTimer = setTimeout(() => {
-                const anchor = window.getSelection()?.anchorNode;
-                if (!wrapper.contains(document.activeElement) && !(anchor && wrapper.contains(anchor))) {
-                    wrapper.classList.remove('controls-open', 'controls-below');
-                }
-            }, 200);
-        };
-
-        wrapper.addEventListener('click', event => {
-            if (!event.target.closest('.note-table-controls')) showControls();
-        });
-        wrapper.addEventListener('focusout', event => {
-            if (!wrapper.contains(event.relatedTarget)) scheduleHide();
-        });
 
         let touched = false;
         wrapper.addEventListener('pointerdown', event => {touched = event.pointerType === 'touch';}, true);
@@ -4627,37 +4563,11 @@ const noteActions = (() => {
         wrapper.addEventListener('focusin', event => {
             const cell = event.target.closest('th, td');
             if (!cell) return;
-            showControls();
 
             if (!applyingTableCellColor && !wrapper.classList.contains('cell-selection-mode')) {
                 clearTableCellSelection();
             }
             setTableActiveCell(cell);
-        });
-
-        controls?.addEventListener('mousedown', event => {
-            if (!event.target.closest('.table-drag-handle')) event.preventDefault();
-        });
-
-        controls?.addEventListener('click', event => {
-            const button = event.target.closest('[data-table-action]');
-            if (!button) return;
-            event.preventDefault();
-            event.stopPropagation();
-            handleNoteTableAction(wrapper, button.dataset.tableAction);
-        });
-
-        dragHandle?.addEventListener('dragstart', event => {
-            draggedNoteTable = wrapper;
-            wrapper.classList.add('note-table-dragging');
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', 'note-table');
-        });
-
-        dragHandle?.addEventListener('dragend', () => {
-            wrapper.classList.remove('note-table-dragging');
-            draggedNoteTable = null;
-            removeTableDropMarker();
         });
     }
 
@@ -4665,13 +4575,7 @@ const noteActions = (() => {
         if (setupNoteTableEditor.done) return;
         setupNoteTableEditor.done = true;
         noteTableWidths.start(); notePastedTables.start();
-        // 點到表格外面：收起表格工具列。
-        document.addEventListener('pointerdown', event => {
-            document.querySelectorAll('#modal-text .note-table-block.controls-open').forEach(block => {
-                if (!block.contains(event.target)) block.classList.remove('controls-open', 'controls-below');
-            });
-        }, true);
-
+        noteObjectTools.start();
         const editor = document.getElementById('modal-text');
 
         const stopTableSelection=()=>{tableSelectionState.dragging=false;};
@@ -4934,19 +4838,10 @@ const noteActions = (() => {
     }
 
 
-    // 圖片是一個可選取的內容單位；工具列不放進可編輯內容。
+    // 圖片是一個可選取的內容單位；工具列（33-object-tools.js）不放進可編輯內容。
     let selectedInlineImage = null;
     let inlineImageEditInProgress = false;
     let inlineImageInsertSequence = 0;
-
-    function inlineImageControlsHtml() {
-        return `<div id="inline-image-toolbar" role="toolbar" aria-label="圖片工具" hidden>
-            <button type="button" tabindex="-1" data-inline-action="edit" title="畫記、旋轉與裁切圖片">✎ 編輯／標記</button>
-            <button type="button" tabindex="-1" data-inline-action="larger" title="放大圖片">＋</button>
-            <button type="button" tabindex="-1" data-inline-action="smaller" title="縮小圖片">－</button>
-            <button type="button" tabindex="-1" data-inline-action="delete" title="刪除選取圖片（Backspace／Delete）">刪除</button>
-        </div>`;
-    }
 
     function inlineImageNode(element) {
         return element?.matches?.('img') ? element : element?.querySelector('img');
@@ -5006,16 +4901,7 @@ const noteActions = (() => {
     function clearInlineImageSelection() {
         selectedInlineImage?.classList.remove('image-selected');
         selectedInlineImage = null;
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (toolbar && !toolbar.hidden) toolbar.hidden = true;
-    }
-
-    function positionInlineImageToolbar() {
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (!toolbar || !selectedInlineImage?.isConnected || toolbar.hidden) return;
-        const rect = selectedInlineImage.getBoundingClientRect();
-        toolbar.style.left = Math.max(12, Math.min(rect.left, innerWidth - toolbar.offsetWidth - 12)) + 'px';
-        toolbar.style.top = Math.max(12, Math.min(rect.top - toolbar.offsetHeight - 8, innerHeight - toolbar.offsetHeight - 12)) + 'px';
+        noteObjectTools.soon();
     }
 
     function syncInlineImageSelection() {
@@ -5028,8 +4914,7 @@ const noteActions = (() => {
         if (selectedInlineImage !== wrapper) clearInlineImageSelection();
         selectedInlineImage = wrapper;
         if (!wrapper.classList.contains('image-selected')) wrapper.classList.add('image-selected');
-        const toolbar = document.getElementById('inline-image-toolbar');
-        if (toolbar) { toolbar.hidden = false; positionInlineImageToolbar(); }
+        noteObjectTools.soon();
     }
 
     function selectInlineImage(wrapper) {
@@ -5266,16 +5151,6 @@ const noteActions = (() => {
         editor.addEventListener('dragstart', event => {
             if (event.target.closest?.('img[data-inline-image="1"]')) event.preventDefault();
         }, true);
-        editor.addEventListener('load', event => {
-            if (event.target.matches?.('img[data-inline-image="1"]')) positionInlineImageToolbar();
-        }, true);
-        document.body.insertAdjacentHTML('beforeend', inlineImageControlsHtml());
-        const toolbar = document.getElementById('inline-image-toolbar');
-        toolbar.addEventListener('mousedown', event => event.preventDefault());
-        toolbar.addEventListener('click', event => {
-            const action = event.target.closest('[data-inline-action]')?.dataset.inlineAction;
-            if (action && selectedInlineImage) handleInlineImageAction(selectedInlineImage, action);
-        });
         document.addEventListener('selectionchange', syncInlineImageSelection);
         document.addEventListener('pointermove', updateInlineImagePointer, { passive: false });
         document.addEventListener('pointerup', finishInlineImagePointer);
@@ -5286,8 +5161,6 @@ const noteActions = (() => {
         document.addEventListener('pointercancel', event => {
             if (event.pointerId === inlineImagePointer?.id) resetInlineImageDrag();
         });
-        document.addEventListener('scroll', positionInlineImageToolbar, true);
-        window.addEventListener('resize', positionInlineImageToolbar);
         editor.addEventListener('beforeinput', handleInlineImageBeforeInput, true);
         editor.addEventListener('compositionstart', () => {
             const wrapper = imageSelectedByRange();
@@ -6911,6 +6784,133 @@ const noteFolds = (() => {
 })();
 function insertNoteFold() {noteFolds.insert();}
 noteFolds.start();
+/* Source: 33-object-tools.js */
+/* 圖片和表格的小工具列（v56）: one white bar for both, never on the words.
+ *  - Computer: upright in the empty margin left of the text, beside the picture or table that is being used. It follows
+ *    while the text scrolls. The text column keeps this margin at every window width.
+ *  - Phone: a row of its own on top of the toolbar (the text area gets a little lower; the lines do not move).
+ *  - The same tools are in the right-click bar (99-context-menu.js), so both lists live here.
+ * The buttons call handleInlineImageAction / handleNoteTableAction (30-rich-editor.js). */
+const noteObjectTools = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    // [action, name, icon, more about it]; null = a gap
+    const TOOLS = {
+        picture: [
+            ['edit', '編輯／標記', 'pen', '畫記、旋轉、裁切'],
+            ['larger', '放大圖片', 'expand', ''],
+            ['smaller', '縮小圖片', 'shrink', ''],
+            null,
+            ['delete', '刪除圖片', 'trash', 'Backspace 或 Delete 也可以']
+        ],
+        table: [
+            ['row-above', '上面加一列', 'row-above', ''],
+            ['row-below', '下面加一列', 'row-below', ''],
+            ['delete-row', '刪除這一列', 'row-delete', ''],
+            null,
+            ['col-left', '左邊加一欄', 'col-left', ''],
+            ['col-right', '右邊加一欄', 'col-right', ''],
+            ['delete-col', '刪除這一欄', 'col-delete', ''],
+            null,
+            ['select-mode', '選取好幾格', 'border-all', '按住滑鼠拖過要選的格子；也可以按 Shift 再點。選好可以上色、合併、複製、按 Delete 清空'],
+            ['merge-cells', '合併格子', 'merge', '字都會保留'],
+            ['split-cell', '拆開格子', 'split', '把合併過的格子拆開'],
+            ['toggle-header', '標題列', 'table-header', '第一列要不要當標題'],
+            null,
+            ['delete-table', '刪除整張表格', 'trash', '']
+        ]
+    };
+    const ATTRIBUTE = {picture: 'data-inline-action', table: 'data-table-action'};
+    const phone = window.matchMedia('(max-width: 650px)');
+    let bar = null, modal, editor, kind = '', object = null, frame = 0, margin = null;
+
+    const icon = name => '<i class="fas fa-' + name + '" aria-hidden="true"></i>';
+    const buttons = type => TOOLS[type].map(tool => tool
+        ? '<button type="button" tabindex="-1" ' + ATTRIBUTE[type] + '="' + tool[0] + '" data-tool-label="' + tool[1] + '" data-tool-detail="' + tool[3] + '" aria-label="' + tool[1] + '">' + icon(tool[2]) + '</button>'
+        : '<span class="object-split"></span>').join('');
+
+    /* ---------- which picture or table is being used ---------- */
+    function current() {
+        if (!modal.classList.contains('active') || noteImageEditor.isOpen()) return null;
+        if (selectedInlineImage?.isConnected) return ['picture', selectedInlineImage];
+        const focus = document.activeElement, anchor = getSelection()?.anchorNode;
+        if (!editor.contains(focus)) return kind === 'table' && object.isConnected && object.contains(anchor) ? ['table', object] : null;
+        const node = focus !== editor ? focus : anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
+        const table = node?.closest?.('[data-note-table="1"]');
+        return table && editor.contains(table) ? ['table', table] : null;
+    }
+    function update() {
+        frame = 0;
+        if (!bar) return;
+        const next = current();
+        if (!next) {if (!bar.hidden) {bar.hidden = true; kind = ''; object = null;} return;}
+        const changed = next[0] !== kind || next[1] !== object || bar.hidden;
+        if (next[0] !== kind) {
+            bar.innerHTML = (next[0] === 'table' ? '<button type="button" tabindex="-1" class="table-drag-handle" draggable="true" data-tool-label="搬動表格" data-tool-detail="抓住這裡，把整張表格拖到別的地方" aria-label="搬動表格">' + icon('grip-vertical') + '</button>' : '') + buttons(next[0]);
+            bar.className = 'object-' + next[0]; bar.setAttribute('aria-label', next[0] === 'picture' ? '圖片工具' : '表格工具');
+        }
+        [kind, object] = next;
+        if (kind === 'table') {
+            const on = object.classList.contains('cell-selection-mode'), button = bar.querySelector('[data-table-action="select-mode"]');
+            if (button.classList.contains('active') !== on) {button.classList.toggle('active', on); button.setAttribute('aria-pressed', String(on));}
+        }
+        if (changed) {bar.hidden = false; margin = null; if (phone.matches) reveal();}
+        place();
+    }
+    const soon = () => {if (!frame && (!bar?.hidden || selectedInlineImage || document.activeElement !== editor || getSelection()?.anchorNode?.parentElement?.closest?.('[data-note-table="1"]'))) frame = requestAnimationFrame(update);};
+
+    /* ---------- where: beside the text, never on it ---------- */
+    function place() {
+        if (!bar || bar.hidden || !object?.isConnected || phone.matches) return;
+        const area = editor.getBoundingClientRect(), box = object.getBoundingClientRect();
+        margin ??= parseFloat(getComputedStyle(editor).paddingLeft) || 0;
+        const height = bar.offsetHeight, low = area.top + 4, high = Math.max(low, area.bottom - height - 4);
+        bar.style.left = Math.round(Math.max(4, area.left + margin - bar.offsetWidth - 7)) + 'px';
+        bar.style.top = Math.round(Math.max(low, Math.min(box.top, high))) + 'px';
+        bar.style.visibility = box.bottom < area.top + 10 || box.top > area.bottom - 10 ? 'hidden' : '';
+    }
+    // Phone: the row takes some height from the text area; what was tapped stays in sight.
+    function reveal() {
+        const top = editor.getBoundingClientRect(), box = object.getBoundingClientRect(), over = Math.min(box.bottom, box.top + 70) - top.bottom + 6;
+        if (over > 0) editor.scrollTop += over;
+    }
+
+    function start() {
+        modal = $('noteModal'); editor = $('modal-text');
+        if (bar || !modal || !editor) return;
+        bar = document.createElement('div');
+        bar.id = 'object-tools'; bar.hidden = true; bar.setAttribute('role', 'toolbar');
+        editor.after(bar);
+        bar.addEventListener('mousedown', event => {if (!event.target.closest('.table-drag-handle')) event.preventDefault();});   // the caret stays where it is
+        bar.addEventListener('click', event => {
+            const picture = event.target.closest('[data-inline-action]')?.dataset.inlineAction, table = event.target.closest('[data-table-action]')?.dataset.tableAction;
+            if (picture && selectedInlineImage) handleInlineImageAction(selectedInlineImage, picture);
+            else if (table && object?.isConnected) handleNoteTableAction(object, table);
+            soon();
+        });
+        bar.addEventListener('dragstart', event => {
+            if (!event.target.closest?.('.table-drag-handle') || kind !== 'table') return;
+            draggedNoteTable = object;
+            object.classList.add('note-table-dragging');
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', 'note-table');
+        });
+        bar.addEventListener('dragend', () => {
+            document.querySelectorAll('#modal-text .note-table-dragging').forEach(table => table.classList.remove('note-table-dragging'));
+            draggedNoteTable = null;
+            removeTableDropMarker(); soon();
+        });
+        bindNoteToolbarTooltip(bar, undefined, {beside: true});
+        document.addEventListener('selectionchange', soon);
+        editor.addEventListener('focusin', soon); editor.addEventListener('focusout', soon);
+        editor.addEventListener('input', soon); editor.addEventListener('load', soon, true);
+        document.addEventListener('scroll', () => {if (!bar.hidden) place();}, {capture: true, passive: true});
+        window.addEventListener('resize', () => {margin = null; if (!bar.hidden) place();}, {passive: true});
+        // Closed (Esc, 完成): the bar goes too.
+        new MutationObserver(() => {if (!bar.hidden && !modal.classList.contains('active')) update();}).observe(modal, {attributes: true, attributeFilter: ['class']});
+    }
+    return {start, update, soon, place, TOOLS, state: () => ({kind, object})};
+})();
 /* Source: 40-cache.js */
     function createNoteReadCache(space) {
         let db = null, opening = null, writable = true;
@@ -8311,7 +8311,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                 recovered++;
             }
             upgradePending=false;
-            if(recovered)showPreviewModeToast('已保留 '+recovered+' 份更新前本機差異，可從「垃圾桶與版本 → 筆記版本」還原。');
+            if(recovered)showPreviewModeToast('已保留 '+recovered+' 份更新前本機差異，可從「紀錄與還原 → 筆記版本」還原。');
             return [...mergedMap.values()];
         }
         const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -8759,7 +8759,7 @@ const noteCloudNews = (() => {
         } else if (kind === 'busy' || kind === 'news') hide();
     }
     function clash(count) {
-        display('有 ' + count + ' 則兩邊改到同一段，另一份已保留', '查看', () => {hide(); noteRecovery.open('version');}, {seconds: 20, type: 'clash'});
+        display('有 ' + count + ' 則兩邊改到同一段，另一份已保留', '查看', () => {hide(); noteRecords.open('version');}, {seconds: 20, type: 'clash'});
     }
     /* This tab runs an older release than the one another device saved with. */
     let toldOutdated = false;
@@ -9668,12 +9668,13 @@ const noteSearchNavigation = (() => {
 })();
 
 /* Source: 86-recovery.js */
-/* Recovery entries are independent catalog records, so large libraries stay pageable. */
+/* 垃圾桶 and 筆記版本: two tabs of the window 紀錄與還原 (98-records.js).
+ * Recovery entries are independent catalog records, so large libraries stay pageable. */
 function isRecoveryCarrier(value) { return value?._type === 'system-recovery' && String(value.id || '').startsWith(NOTE_RECOVERY_ID + ':'); }
 
 const noteRecovery = (() => {
     const day = 86400000, trashDays = 30, tombstoneDays = 90, maxVersions = 200, perNote = 10, keepOtherDays = 60, maxOther = 100;
-    let entries = [], initialized = false, selected = null, tab = 'trash', busy = false, opener = null;
+    let entries = [], initialized = false, selected = null, tab = 'trash', only = null, busy = false, panel = null;
     const uid = () => crypto.randomUUID?.() || Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
     const time = entry => Date.parse(entry.updatedAt || entry.capturedAt) || 0;
     const copy = value => JSON.parse(JSON.stringify(value));
@@ -9720,20 +9721,24 @@ const noteRecovery = (() => {
     /* Both devices changed the same line of this note: keep the other device's whole note too. */
     function keepOther(note) {const entry=capture(note,'version','兩邊改到同一段：這是另一份，原筆記保留這台裝置的內容');entry.source='sync-conflict';return entry;}
     function trash(note) {return capture(note,'trash','刪除前的完整內容');}
+    const count = (kind, noteId = null) => entries.filter(entry => entry.kind === kind && !entry.removedAt && (noteId == null || String(entry.noteId) === String(noteId))).length;
     function updateBadge() {
-        const button=document.getElementById('note-recovery-open');
-        if(button){const count=entries.filter(entry=>entry.kind==='trash'&&!entry.removedAt).length;button.textContent='垃圾桶與版本'+(count?'（'+count+'）':'');}
+        const badge = document.getElementById('records-trash-count'), number = count('trash');
+        if (badge) badge.textContent = number ? '（' + number + '）' : '';
     }
-    function open(nextTab='trash') {
-        const dialog=document.getElementById('note-recovery-dialog');
-        if(!dialog)return;tab=nextTab;selected=null;opener=document.activeElement;
-        if(!dialog.open){dialog.classList.add('active');dialog.showModal();}render();
+    /* noteId: only the entries of this note (from 編輯紀錄). */
+    function show(nextTab, noteId = null) {
+        tab = nextTab; only = noteId; selected = null;
+        panel.querySelector('[data-recovery-filter]').value = ''; panel.querySelector('[data-recovery-message]').textContent = '';
+        render();
     }
     function render() {
-        const dialog=document.getElementById('note-recovery-dialog');if(!dialog?.open)return;
+        updateBadge();
+        const dialog=panel;if(!dialog||noteRecords.tab()!==tab)return;
         const term=normalizeSearchText(dialog.querySelector('[data-recovery-filter]').value);
-        const visible=entries.filter(entry=>!entry.removedAt&&entry.kind===tab&&(!term||normalizeSearchText((entry.snapshot?.title||'')+' '+notePlainText(entry.snapshot?.text||'')).includes(term)));
-        dialog.querySelectorAll('[data-recovery-tab]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.recoveryTab===tab));});
+        const chip=dialog.querySelector('[data-recovery-only]'),own=only==null?null:entries.find(entry=>!entry.removedAt&&entry.kind===tab&&String(entry.noteId)===String(only));
+        chip.hidden=only==null;if(only!=null)chip.textContent='只看「'+((own?.snapshot?.title||notePlainText(own?.snapshot?.text||'').trim()).slice(0,16)||'這則筆記')+'」 ✕';
+        const visible=entries.filter(entry=>!entry.removedAt&&entry.kind===tab&&(only==null||String(entry.noteId)===String(only))&&(!term||normalizeSearchText((entry.snapshot?.title||'')+' '+notePlainText(entry.snapshot?.text||'')).includes(term)));
         const list=dialog.querySelector('[data-recovery-list]');list.replaceChildren();
         for(const entry of visible){
             const button=document.createElement('button');button.type='button';button.className='note-recovery-entry';button.dataset.recoveryEntry=entry.id;
@@ -9756,14 +9761,13 @@ const noteRecovery = (() => {
             const gallery=entry.snapshot.images?.length||(entry.snapshot.image?1:0);
             if(gallery){const label=document.createElement('p');label.textContent='另有 '+gallery+' 張圖片會一併還原。';preview.append(label);}
         }
-        updateBadge();
     }
     async function restore(id=selected) {
         const entry=entries.find(item=>item.id===id&&!item.removedAt);if(!entry||busy)return false;
         if(previewModeBlocksEditing())return false;
         if(notePersistence.hasOpenEditor()){alert('請先儲存並關閉目前編輯的筆記，再進行還原。');return false;}
         busy=true;render();
-        const status=document.querySelector('[data-recovery-message]');if(status)status.textContent='正在準備完整內容與圖片…';
+        const status=panel.querySelector('[data-recovery-message]');if(status)status.textContent='正在準備完整內容與圖片…';
         try{
             const restored=await notePersistence.restoreSnapshot(entry.snapshot);
             for(const category of entry.categories||[])if(!getCategoryById(category.id))categoryDefinitions.push({id:String(category.id),name:String(category.name).slice(0,30),abbr:normalizeCategoryAbbr(category.abbr,category.name),color:normalizeCategoryColor(category.color)});
@@ -9786,18 +9790,12 @@ const noteRecovery = (() => {
     }
     function initialize() {
         if(initialized)return;initialized=true;
-        const button=document.createElement('button');button.id='note-recovery-open';button.type='button';button.textContent='垃圾桶與版本';button.addEventListener('click',()=>open());
-        document.querySelector('.drive-workspace-top').append(button);
-        const dialog=document.createElement('dialog');dialog.id='note-recovery-dialog';dialog.className='modal-overlay note-recovery-dialog';dialog.setAttribute('aria-labelledby','note-recovery-title');
-        dialog.innerHTML='<div class="note-recovery-header"><h2 id="note-recovery-title">垃圾桶與筆記版本</h2><button type="button" data-recovery-close aria-label="關閉垃圾桶與版本">關閉</button></div><p class="note-recovery-hint">垃圾桶保留 30 天。版本每篇最多 10 份、全科目最多 200 份；還原前會保留目前內容。</p><div class="note-recovery-tools"><button type="button" data-recovery-tab="trash" aria-pressed="true">垃圾桶</button><button type="button" data-recovery-tab="version" aria-pressed="false">筆記版本</button><input type="search" data-recovery-filter placeholder="搜尋標題或內文" aria-label="搜尋垃圾桶或版本"></div><div class="note-recovery-grid"><div data-recovery-list aria-label="可還原的項目"></div><section data-recovery-preview aria-label="版本內容預覽"></section></div><p data-recovery-message role="status"></p><div class="note-recovery-actions"><button type="button" data-recovery-remove>移除此項目</button><button type="button" data-recovery-restore>還原選取內容</button></div>';
-        document.body.append(dialog);
-        dialog.addEventListener('click',event=>{const target=event.target.closest('button');if(!target)return;if(target.hasAttribute('data-recovery-close')&&!busy)dialog.close();if(target.dataset.recoveryTab){tab=target.dataset.recoveryTab;selected=null;render();}if(target.dataset.recoveryEntry){selected=target.dataset.recoveryEntry;render();}if(target.hasAttribute('data-recovery-restore'))void restore();if(target.hasAttribute('data-recovery-remove'))remove();});
-        dialog.querySelector('[data-recovery-filter]').addEventListener('input',render);
-        dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-        dialog.addEventListener('close',()=>{dialog.classList.remove('active');opener?.focus?.({preventScroll:true});});
+        panel=document.getElementById('records-recovery');
+        panel.addEventListener('click',event=>{const target=event.target.closest('button');if(!target)return;if(target.hasAttribute('data-recovery-only')){only=null;render();}if(target.dataset.recoveryEntry){selected=target.dataset.recoveryEntry;render();}if(target.hasAttribute('data-recovery-restore'))void restore();if(target.hasAttribute('data-recovery-remove'))remove();});
+        panel.querySelector('[data-recovery-filter]').addEventListener('input',render);
         updateBadge();
     }
-    return {initialize,load,carriers,beforeEdit,keepOther,trash,open,restore,render,entries:()=>copy(entries)};
+    return {initialize,load,carriers,beforeEdit,keepOther,trash,show,count,restore,render,isBusy:()=>busy,entries:()=>copy(entries)};
 })();
 
 /* Source: 87-draw-log.js */
@@ -11180,7 +11178,6 @@ const noteImageEditor={
         else if (document.getElementById('categoryAssignModal').classList.contains('active')) closeCategoryAssignModal();
         else if (document.getElementById('categoryOverviewModal').classList.contains('active')) closeCategoryOverviewModal();
         else if (document.getElementById('imageViewer').classList.contains('active')) closeImageViewer();
-        else if (document.getElementById('historyModal').classList.contains('active')) closeHistoryModal();
     });
 
 
@@ -11625,7 +11622,7 @@ const noteFloatingKeyboard=(()=>{
         phoneticRows.forEach((values,i)=>{const row=document.createElement('div');row.className='nk-key-row nk-letter-row';values.forEach((c,j)=>{const key=button(c,{nkPhonetic:c},'注音 '+c);const hint=document.createElement('small');hint.textContent=phoneticHints[i][j];key.append(hint);row.append(key);});$('nk-phonetic-grid').append(row);});
         const tone=button('一聲',{nkPhonetic:'ˉ'},'注音一聲（ˉ）');tone.className='nk-command';$('nk-phonetic-grid').lastChild.prepend(tone);
         const spaceRow=document.createElement('div');spaceRow.className='nk-key-row nk-space-row';$('nk-phonetic-grid').append(spaceRow);
-        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按兩次右鍵'},'開啟／關閉浮動鍵盤（也可按兩次右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
+        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按兩次右鍵'},'開啟／關閉浮動鍵盤（也可按兩次右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.editor-more').before(trigger);
         trigger.addEventListener('pointerdown',event=>{if(event.button===0){captureTarget();event.preventDefault();}});trigger.addEventListener('click',()=>{if(shown&&!panel.hidden)hide();else show();});
         const toggleContext=event=>{if(event.shiftKey||!available()||panel.contains(event.target)&&event.target.closest('input,textarea,select'))return;event.preventDefault();if(shown&&!panel.hidden){captureTarget();hide();restoreTarget();}else show(event);};
         modal.addEventListener('contextmenu',toggleContext);panel.addEventListener('contextmenu',toggleContext);
@@ -11717,12 +11714,12 @@ const noteGalleryConverter = (() => {
                 await convertNote(note);
                 const saved = notesData.find(n => n.id === note.id);
                 if (!saved || collectLegacyGalleryImages(saved).length || inlineCount(saved.text) !== expectedAfter)
-                    throw new Error('轉換「' + (note.title || notePlainText(note.text).slice(0, 20)) + '」後圖片數不符，已停止；這則筆記可從「垃圾桶與版本」還原。');
+                    throw new Error('轉換「' + (note.title || notePlainText(note.text).slice(0, 20)) + '」後圖片數不符，已停止；這則筆記可從「紀錄與還原 → 筆記版本」還原。');
                 onProgress(++done, list.length);
             }
             await notePersistence.flush();
             const after = totals();
-            if (after.gallery !== 0 || after.all !== before.all) throw new Error('圖片總數不符（轉換前 ' + before.all + '、轉換後 ' + after.all + '），請從「垃圾桶與版本」還原並回報。');
+            if (after.gallery !== 0 || after.all !== before.all) throw new Error('圖片總數不符（轉換前 ' + before.all + '、轉換後 ' + after.all + '），請從「紀錄與還原 → 筆記版本」還原並回報。');
             return {notes: list.length, images: before.gallery, total: after.all};
         } finally {running = false;}
     }
@@ -11956,6 +11953,44 @@ const noteAppearance = (() => {
     }
     return {initialize, apply, showTopBar};
 })();
+/* Source: 98-records.js */
+/* 紀錄與還原 (v56): one window for everything that brings earlier content back. It used to be three windows.
+ *  編輯紀錄 (10-notes-and-filters.js) · 垃圾桶 and 筆記版本 (86-recovery.js) · 每週備份 (99-backups.js)
+ * From an entry in 編輯紀錄 there is a direct way to the versions of that note, or to the trash when it was deleted. */
+const noteRecords = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const PANEL = {history: 'records-history', trash: 'records-recovery', version: 'records-recovery', backup: 'records-backup'};
+    const ABOUT = {
+        history: '哪一天改了哪幾則筆記（保留 90 天）。',
+        trash: '刪掉的筆記保留 30 天，選一則按「還原」就回來。',
+        version: '每則筆記修改前的樣子，每則最多留 10 份。還原前會先把現在的內容也留一份。',
+        backup: '整個科目每週自動備份一次，保留最近 8 份。還原會讓整個科目回到那一天；還原前會先備份現在的內容，所以還可以再回來。'
+    };
+    let current = '', opener = null;
+    const isOpen = () => $('recordsModal').classList.contains('active');
+    function show(tab, noteId = null) {
+        current = PANEL[tab] ? tab : 'history';
+        for (const button of document.querySelectorAll('[data-records-tab]')) button.setAttribute('aria-selected', String(button.dataset.recordsTab === current));
+        for (const id of new Set(Object.values(PANEL))) $(id).hidden = id !== PANEL[current];
+        $('records-about').textContent = ABOUT[current];
+        if (current === 'history') renderHistory(); else if (current === 'backup') noteBackups.show(); else noteRecovery.show(current, noteId);
+    }
+    function open(tab = 'history', noteId = null) {
+        if (!isOpen()) {opener = document.activeElement; $('recordsModal').classList.add('active');}
+        show(tab, noteId);
+    }
+    function close() {
+        if (noteRecovery.isBusy()) return;   // (a note is being put back)
+        $('recordsModal').classList.remove('active'); current = '';
+        opener?.focus?.({preventScroll: true}); opener = null;
+    }
+    function start() {for (const button of document.querySelectorAll('[data-records-tab]')) button.addEventListener('click', () => show(button.dataset.recordsTab));}
+    return {start, open, close, tab: () => isOpen() ? current : ''};
+})();
+function openRecords(tab, noteId) {noteRecords.open(tab, noteId);}
+function closeRecords() {noteRecords.close();}
+noteRecords.start();
 /* Source: 99-ask-inbox.js */
 /* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
  * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
@@ -12402,7 +12437,7 @@ function openAskModal() {noteAskInbox.open();}
 function closeAskModal() {noteAskInbox.close();}
 noteAskInbox.start();
 /* Source: 99-backups.js */
-/* Weekly backups, restore, and tidying old version files.
+/* Weekly backups (a tab of 紀錄與還原, 98-records.js), restore, and tidying old version files.
  * - Once a week (checked when the site opens) the current version of this subject is
  *   copied to Drive folder 每週備份. The newest 8 are kept.
  * - Restore makes the chosen backup the current version again. The current content is
@@ -12429,8 +12464,7 @@ const noteBackups = (() => {
                 '<button type="button" data-on-click="noteRestoreBackup" data-args="' + escapeHtml(JSON.stringify([b.id, when(b.createdTime)])) + '">還原這份</button></div>').join('');
         } catch (error) {list.innerHTML = '<p class="backup-empty">' + escapeHtml(error.message) + '</p>';}
     }
-    function open() {$('backupModal').classList.add('active'); say(''); void render();}
-    function close() {$('backupModal').classList.remove('active');}
+    function show() {if (!busy) say(''); void render();}
 
     async function backupNow() {
         if (busy) return; busy = true; $('backup-now').disabled = true; say('正在備份…');
@@ -12486,22 +12520,23 @@ const noteBackups = (() => {
         } catch (_) {}
     }
     function start() {
-        $('drive-backups')?.addEventListener('click', open);
+        $('drive-backups')?.addEventListener('click', () => noteRecords.open('backup'));
         $('drive-tidy')?.addEventListener('click', () => void tidy());
         window.addEventListener('note-drive-state', event => {if (event.detail?.loaded) void weekly();});
     }
-    return {start, open, close, backupNow, restore, tidy};
+    return {start, show, backupNow, restore, tidy};
 })();
-function closeBackupModal() {noteBackups.close();}
 function noteBackupNow() {void noteBackups.backupNow();}
 function noteRestoreBackup(fileId, label) {void noteBackups.restore(fileId, label);}
 noteBackups.start();
 /* Source: 99-context-menu.js */
-/* 右鍵小工具列 (v52): everything for editing with one hand on the mouse.
+/* 右鍵小工具列 (v52, by what was clicked since v56): everything for editing with one hand on the mouse.
  *  - Right-click in the text of the note editor: a small bar with icons — bold, underline, size, arrow notes, 摺疊區,
  *    text colour and highlighter (the fixed colours; ▾ = all the others), cut / copy / paste. It never lies on the
  *    selected words: above them, or below them when that is nearer. It stays open, so several things can be done to the
  *    same words; a click or a key elsewhere closes it.
+ *  - On a picture: 編輯／標記, larger, smaller, cut, copy, delete. In a table without selected words: rows, columns, merge …
+ *    With several cells selected: the table tools on top of the normal bar. (Tools and names: 33-object-tools.js)
  *  - Right-click again while it is open = the symbol keyboard (95-note-keyboard.js), and once more closes that.
  *  - Reading: right-click on selected words = 查結構 / 複製. Right-click again = the browser's own menu.
  *  - Shift + right-click is always the browser's own menu. Touch screens keep their own menu.
@@ -12513,7 +12548,7 @@ const noteQuickMenu = (() => {
     const COLOURS = {textColor: {command: 'foreColor', icon: 'font', label: '文字色', clear: '清除文字色'}, bgColor: {command: 'backColor', icon: 'highlighter', label: '螢光筆', clear: '清除螢光筆'}};
     const icon = name => '<i class="fas fa-' + name + '" aria-hidden="true"></i>';
     const button = (action, label, inner, extra = '') => '<button type="button" data-quick="' + action + '" title="' + label + '" aria-label="' + label + '"' + extra + '>' + inner + '</button>';
-    let menu = null, kind = '', context = null, pressed = null, more = '', edge = null, actedAt = 0, lastPointer = 'mouse', waiting = '';
+    let menu = null, kind = '', target = 'words', object = null, context = null, pressed = null, more = '', edge = null, actedAt = 0, lastPointer = 'mouse', waiting = '';
 
     const editor = () => $('modal-text');
     const editing = () => !!$('noteModal')?.classList.contains('active');
@@ -12523,8 +12558,18 @@ const noteQuickMenu = (() => {
     const near = (range, x, y) => boxes(range).some(r => x >= r.left - NEAR && x <= r.right + NEAR && y >= r.top - NEAR && y <= r.bottom + NEAR);
     const hasTarget = () => {const range = editorRange(); return getBulkFormatTableCells().length > 0 || !!range && !range.collapsed;};
 
+    /* What the bar is for: 'picture', 'cells' (several table cells), 'table' (caret in a table) or 'words'. */
+    function find(node) {
+        const picture = node?.closest?.('img[data-inline-image="1"]'), table = node?.closest?.('[data-note-table="1"]');
+        if (picture) return ['picture', picture];
+        if (table && getSelectedTableCells().length > 1) return ['cells', table];
+        const range = editorRange();
+        return table && (!range || range.collapsed) ? ['table', table] : ['words', null];
+    }
+
     /* ---------- where the bar goes: never on the words ---------- */
     function wordsBox(x, y) {
+        if (target === 'picture') return {top: y - 6, bottom: y + 6};   // on the picture itself, not on the lines around it
         const cells = kind === 'edit' ? getBulkFormatTableCells() : [], range = kind === 'edit' ? editorRange() : getSelection()?.getRangeAt(0);
         const rects = cells.length ? cells.map(cell => cell.getBoundingClientRect()) : range && !range.collapsed ? boxes(range) : [];
         if (!rects.length) {
@@ -12537,7 +12582,7 @@ const noteQuickMenu = (() => {
     }
     function place(x, y) {
         const w = menu.offsetWidth, h = menu.offsetHeight, words = wordsBox(x, y), low = 6, high = innerHeight - 6;
-        const above = words.top - GAP - h >= low, below = words.bottom + GAP + h <= high;
+        const above = words.top - GAP - h >= (target === 'picture' ? Math.max(low, object.getBoundingClientRect().top - 4) : low), below = words.bottom + GAP + h <= high;
         // Above (what comes next stays readable), unless below is clearly nearer to the pointer.
         const up = above && (!below || (y - words.top) <= (words.bottom - y) + 60);
         edge = up ? {bottom: words.top - GAP} : below ? {top: words.bottom + GAP} : {top: Math.min(y + 26, high - h)};   // (a selection taller than the window)
@@ -12567,33 +12612,54 @@ const noteQuickMenu = (() => {
         const {rows} = editorColorPalette(more, ''), rest = rows.slice(1).flat().filter(Boolean);
         return '<div class="quick-row quick-extra" data-needs="words">' + rest.map(colour => swatch(more, colour)).join('') + button('custom:' + more, '自選顏色', icon('plus')) + '</div>';
     }
+    const split = '<span class="quick-split"></span>';
+    const undoButtons = () => button('undo', '復原上一步（Ctrl+Z）', icon('rotate-left')) + button('redo', '重做下一步（Ctrl+Y）', icon('rotate-right'));
+    // The same tools as in the bar beside a picture or table; `only` / `not` = which of them.
+    function objectTools(type, {only = null, not = [], names = []} = {}) {
+        const html = noteObjectTools.TOOLS[type].filter(tool => !tool || (!only || only.includes(tool[0])) && !not.includes(tool[0])).map(tool => !tool ? split
+            : button(type + ':' + tool[0], tool[1] + (tool[3] ? '（' + tool[3] + '）' : ''), icon(tool[2]) + (names.includes(tool[0]) ? '<span>' + tool[1] + '</span>' : ''), ' class="' + (/^delete(-table)?$/.test(tool[0]) ? 'quick-danger' : names.includes(tool[0]) ? 'quick-named' : '') + '"')).join('');
+        return html.replaceAll(split + split, split).replace(new RegExp('^' + split + '|' + split + '$', 'g'), '');
+    }
+    const levels = () => button('out', '減少一層（Shift+Tab 或 Alt+Q）', icon('outdent')) + button('in', '增加一層（Tab 或 Alt+E）', icon('indent'));
+    const arrow = () => button('arrow', '箭頭筆記：新增或取消（Alt+A）', '<b class="quick-arrow">↳</b>');
+    const keyboardButton = () => button('keyboard', '符號鍵盤（在空白處再按一次右鍵也可以）', icon('keyboard'));
+    function objectRows() {
+        if (target === 'picture') return '<div class="quick-row">' + objectTools('picture', {not: ['delete'], names: ['edit']}) + split + button('cut', '剪下圖片（再到別的地方貼上）', icon('scissors')) + button('copy', '複製圖片', icon('copy')) + split + undoButtons() + split + objectTools('picture', {only: ['delete']}) + '</div>';
+        if (target === 'cells') return '<div class="quick-row">' + objectTools('table', {not: ['select-mode']}) + '</div>';
+        if (target !== 'table') return '';
+        const later = ['select-mode', 'merge-cells', 'split-cell', 'toggle-header'];
+        return '<div class="quick-row">' + undoButtons() + split + objectTools('table', {not: later}) + '</div>' +
+            '<div class="quick-row">' + objectTools('table', {only: later}) + split + button('paste', '貼上', icon('paste')) + button('list', '項目符號', icon('list-ul')) + arrow() + levels() + split + keyboardButton() + '</div>';
+    }
     function draw() {
-        const split = '<span class="quick-split"></span>';
+        if (kind === 'edit' && (target === 'picture' || target === 'table')) {menu.innerHTML = objectRows(); refresh(); return;}
         menu.innerHTML = kind === 'read'
             ? '<div class="quick-row">' + button('structure', '查結構圖（PubChem）', icon('hexagon') + '<span>查結構</span>') + button('copy', '複製', icon('copy') + '<span>複製</span>') + '</div>'
-            : '<div class="quick-row">' + button('undo', '復原上一步（Ctrl+Z）', icon('rotate-left')) + button('redo', '重做下一步（Ctrl+Y）', icon('rotate-right')) + split +
+            : objectRows() + '<div class="quick-row">' + undoButtons() + split +
                 button('bold', '粗體', icon('bold')) + button('underline', '底線', icon('underline')) +
                 button('bigger', '字放大', icon('font') + '<sup>+</sup>') + button('smaller', '字縮小', icon('font') + '<sup>−</sup>') + split +
-                button('arrow', '箭頭筆記：新增或取消（Alt+A）', '<b class="quick-arrow">↳</b>') + button('out', '箭頭往外一層', icon('outdent')) + button('in', '箭頭往內一層', icon('indent')) + split +
-                button('fold', '摺疊區：把選取的行收進去；沒選字就新增一個', icon('fold')) + button('keyboard', '符號鍵盤（在空白處再按一次右鍵也可以）', icon('keyboard')) + '</div>' +
+                arrow() + levels() + split +
+                button('fold', '摺疊區：把選取的行收進去；沒選字就新增一個', icon('fold')) + keyboardButton() + '</div>' +
               '<div class="quick-row">' + colourRow('textColor') + split + button('cut', '剪下', icon('scissors')) + button('copy', '複製', icon('copy')) + button('paste', '貼上', icon('paste')) + '</div>' +
               '<div class="quick-row">' + colourRow('bgColor') + split + button('list', '項目符號', icon('list-ul')) + button('plain', '清除格式', icon('eraser')) + button('structure', '查結構圖（PubChem）', icon('hexagon')) + '</div>' + moreRow();
         refresh();
     }
     function refresh() {
         if (!menu || kind !== 'edit') return;
-        const words = hasTarget(), arrow = getArrowNoteContext(), set = (action, on) => {const b = menu.querySelector('[data-quick="' + action + '"]'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));};
-        const disable = (action, off) => {menu.querySelector('[data-quick="' + action + '"]').disabled = off;};
-        set('bold', document.queryCommandState('bold')); set('underline', document.queryCommandState('underline')); set('arrow', !!arrow?.arrow);
-        for (const action of ['in', 'out']) disable(action, !arrow?.item);
+        const words = hasTarget(), line = getArrowNoteContext(), of = action => menu.querySelector('[data-quick="' + action + '"]');
+        const set = (action, on) => {const b = of(action); if (b) {b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));}};
+        const disable = (action, off) => {const b = of(action); if (b) b.disabled = off;};
+        set('bold', document.queryCommandState('bold')); set('underline', document.queryCommandState('underline')); set('arrow', !!line?.arrow);
+        if (of('table:select-mode')) set('table:select-mode', !!object?.classList.contains('cell-selection-mode'));
+        for (const action of ['in', 'out']) disable(action, !line?.item);
         for (const action of ['cut', 'copy', 'plain', 'structure']) disable(action, !words);
         for (const b of menu.querySelectorAll('[data-needs="words"] button')) if (!/^more:/.test(b.dataset.quick || '')) b.disabled = !words;
         disable('undo', $('editor-undo').disabled); disable('redo', $('editor-redo').disabled);
     }
-    function close() {menu?.remove(); menu = null; kind = ''; more = ''; context = null;}
-    function open(nextKind, x, y) {
+    function close() {menu?.remove(); menu = null; kind = ''; more = ''; context = null; target = 'words'; object = null;}
+    function open(nextKind, x, y, what = ['words', null]) {
         close();
-        kind = nextKind;
+        kind = nextKind; [target, object] = what;
         menu = document.createElement('div');
         menu.id = 'quick-menu'; menu.className = 'quick-' + kind; menu.setAttribute('role', 'toolbar'); menu.setAttribute('aria-label', kind === 'edit' ? '編輯工具' : '選取的文字');
         menu.addEventListener('mousedown', event => event.preventDefault());   // the words stay selected
@@ -12621,7 +12687,12 @@ const noteQuickMenu = (() => {
         actedAt = performance.now();
         const restoreScroll = editorColorScrollSnapshot();   // (putting the selection back must not move the text)
         work(); restoreScroll(); step();
-        if (menu) {if (more || menu.querySelector('.quick-last')) draw(); settle();}
+        if (!menu) return;
+        // (a larger picture is a new element, a deleted table is gone)
+        if (target === 'picture') object = selectedInlineImage;
+        if (target !== 'words' && !object?.isConnected) {close(); return;}
+        if (target === 'cells' && getSelectedTableCells().length < 2) target = 'table';
+        if (more || target !== 'words' || menu.querySelector('.quick-last')) draw(); settle();
     }
     function clearColour(id) {
         const cells = getBulkFormatTableCells(), {command} = COLOURS[id];
@@ -12660,7 +12731,14 @@ const noteQuickMenu = (() => {
             const input = $(id); rememberEditorSelection(); waiting = id;
             try {input.showPicker();} catch (_) {input.click();}
         } else if (name === 'undo' || name === 'redo') {actedAt = performance.now(); $('editor-' + name).click(); refresh();}
-        else if (name === 'bold' || name === 'underline') change(() => applyEditorCommand(name));
+        else if (name === 'picture') {
+            const picture = object;
+            if (id === 'edit') {close(); handleInlineImageAction(picture, id);} else change(() => handleInlineImageAction(picture, id));
+        } else if (name === 'table') {
+            const table = object;
+            if (id === 'select-mode' || id === 'merge-cells' && getSelectedTableCells().length < 2) {close(); handleNoteTableAction(table, id);}   // (now the cells are chosen with the mouse)
+            else change(() => handleNoteTableAction(table, id));
+        } else if (name === 'bold' || name === 'underline') change(() => applyEditorCommand(name));
         else if (name === 'bigger' || name === 'smaller') change(() => changeFontSize(name === 'bigger' ? 1 : -1));
         else if (name === 'arrow') change(addArrowNoteLine);
         else if (name === 'in' || name === 'out') change(() => changeArrowNoteIndent(name === 'in' ? 1 : -1));
@@ -12692,10 +12770,12 @@ const noteQuickMenu = (() => {
             if (kept && !kept.collapsed && editor().contains(kept.commonAncestorContainer) && near(kept, event.clientX, event.clientY) && (!range || range.collapsed)) {
                 const selection = getSelection(); selection.removeAllRanges(); selection.addRange(kept);
             }
+            const picture = event.target.closest('img[data-inline-image="1"]');
+            if (picture) selectInlineImage(picture);
             if (keyboardOpen() && !hasTarget()) return;                               // a click on an empty spot closes the keyboard
             event.preventDefault(); event.stopPropagation();
             rememberEditorSelection();
-            open('edit', event.clientX, event.clientY);
+            open('edit', event.clientX, event.clientY, find(event.target));
             return;
         }
         if (editing() && $('noteModal').contains(event.target)) return;               // beside the text: the symbol keyboard, as before
@@ -12736,7 +12816,7 @@ const noteQuickMenu = (() => {
         const modal = $('noteModal');
         if (modal) new MutationObserver(() => {if (menu && kind === 'edit' && !editing()) close();}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, close, isOpen: () => !!menu, state: () => ({kind, more})};
+    return {start, close, isOpen: () => !!menu, state: () => ({kind, target, more})};
 })();
 noteQuickMenu.start();
 /* Source: 99-editor-history.js */
@@ -12932,6 +13012,8 @@ noteEditorHistory.start();
  *    stays put while the text scrolls; the window starts at the same height every time, so the buttons never move.
  *  - Phone (up to 650 px): the whole screen above the on-screen keyboard; the toolbar sits right on top of the
  *    keyboard with the 8 buttons used most, ⋯ opens the others.
+ *  - ⋯ on the computer (v56): a small list under the button with the tools that are rarely used (斜體、數字編號、連結筆記、
+ *    公式) and the way to the shortcuts, which are explained in one place only: 使用說明書 (assets/manual.json).
  *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
  *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
  * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
@@ -12986,10 +13068,29 @@ const noteEditorLayout = (() => {
         if (before !== height + 'px') {placePalette(); requestAnimationFrame(keepCaretVisible);}
     }
     const fitSoon = () => {cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fit);};
+    // Phone: the other buttons stay open until ⋯ is tapped again (remembered). Computer: a small list that closes by itself.
     function setMore(open) {
-        modal.classList.toggle('more-tools', open); $('editor-more-tools').setAttribute('aria-expanded', String(open));
+        modal.classList.toggle('more-tools', open);
         try {localStorage.setItem('nd-editor-more', open ? '1' : '0');} catch (_) {}
-        requestAnimationFrame(keepCaretVisible); placePalette();
+        requestAnimationFrame(keepCaretVisible); placePalette(); markMore();
+    }
+    function setList(open) {if (modal.classList.contains('more-list') !== open) {modal.classList.toggle('more-list', open); markMore();}}
+    const markMore = () => $('editor-more-tools').setAttribute('aria-expanded', String(modal.classList.contains(phone.matches ? 'more-tools' : 'more-list')));
+    function setupMore() {
+        const button = $('editor-more-tools'), list = $('editor-more-list');
+        for (const el of [button, list]) el.addEventListener('mousedown', event => event.preventDefault());   // the caret stays where it is
+        button.addEventListener('click', () => {if (phone.matches) setMore(!modal.classList.contains('more-tools')); else {hidePalette(); setList(!modal.classList.contains('more-list'));}});
+        list.addEventListener('click', event => {if (event.target.closest('button')) setList(false);});
+        $('editor-help').addEventListener('click', () => {rememberEditorSelection(); void noteManual.open('features', {section: '編輯快捷鍵'});});
+        window.addEventListener('pointerdown', event => {if (!event.target.closest?.('.editor-more')) setList(false);}, true);
+        window.addEventListener('keydown', event => {
+            if (!modal.classList.contains('more-list')) return;
+            if (event.key === 'Escape') {event.preventDefault(); event.stopImmediatePropagation();}
+            setList(false);
+        }, true);
+        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        phone.addEventListener?.('change', () => {setList(false); markMore();});
+        markMore();
     }
 
     /* ---------- palette ---------- */
@@ -13067,17 +13168,14 @@ const noteEditorLayout = (() => {
         bindNoteToolbarTooltip(modal.querySelector('.editor-toolbar'));
         setupPalette();
         editor.addEventListener('input', checkTallSoon); editor.addEventListener('load', checkTallSoon, true);
-        $('note-hints-toggle')?.addEventListener('click', checkTallSoon);
-        $('editor-more-tools').addEventListener('mousedown', event => event.preventDefault());
-        $('editor-more-tools').addEventListener('click', () => setMore(!modal.classList.contains('more-tools')));
-        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        setupMore();
         window.visualViewport?.addEventListener('resize', fitSoon); window.visualViewport?.addEventListener('scroll', fitSoon);
         window.addEventListener('resize', () => {if (isOpen()) {matchReading(); fitSoon();}}, {passive: true});
         // Only when the window opens or closes: this code changes other classes of the same element itself.
         let wasOpen = isOpen();
         new MutationObserver(() => {
             const open = isOpen(); if (open === wasOpen) return;
-            wasOpen = open; if (open) {matchReading(); fit();} else hidePalette();
+            wasOpen = open; if (open) {matchReading(); fit();} else {hidePalette(); setList(false);}
         }).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
     return {start, matchReading, fit, hidePalette, isPhone: () => phone.matches};
@@ -13158,7 +13256,7 @@ const noteManual = (() => {
     const release = String(window.NOTE_SITE_CONFIG?.release || '');
     const number = (/pages-(v\d+)/.exec(release) || [])[1] || '';
     const date = release.slice(0, 10);
-    let data = null, tab = 'features';
+    let data = null, tab = 'features', back = null;
 
     async function load() {
         if (data) return data;
@@ -13197,21 +13295,33 @@ const noteManual = (() => {
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.manualTab === tab)));
         render();
     }
-    async function open(startTab = 'features') {
+    /* section: the heading to start at (the note editor's 快捷鍵和滑鼠用法 opens 編輯快捷鍵). */
+    async function open(startTab = 'features', {section = ''} = {}) {
+        const from = document.activeElement;
+        back = from && from !== document.body ? from : null;
+        if (section) $('manual-search').value = '';
         $('manualModal').classList.add('active');
         $('manual-version').textContent = number ? number + '（' + date + '）' : '';
         setTab(startTab);
         try {await load(); render();} catch (error) {$('manual-body').innerHTML = '<p class="manual-empty">' + escapeHtml(error.message) + '</p>';}
+        const body = $('manual-body'), heading = section && [...body.querySelectorAll('h4')].find(h => h.textContent === section);
+        body.scrollTop = 0;
+        if (heading) body.scrollTop = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
         setTimeout(() => $('manual-search').focus({preventScroll: true}), 30);
     }
-    function close() {$('manualModal').classList.remove('active');}
+    function close() {
+        $('manualModal').classList.remove('active');
+        // Opened while writing: back to the same place in the note.
+        if (back?.closest?.('#modal-text') && document.getElementById('noteModal').classList.contains('active')) {back.focus({preventScroll: true}); restoreEditorSelection();}
+        back = null;
+    }
     function start() {
         const button = $('drive-manual');
         if (button && number) button.textContent = number + '・使用說明書';
         button?.addEventListener('click', () => void open());
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.manualTab)));
         $('manual-search')?.addEventListener('input', render);
-        $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') close();});
+        $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault(); close();}});
     }
     return {start, open, close, version: number};
 })();
@@ -13949,14 +14059,13 @@ noteMouseShortcuts.start();
  *    The note editor only closes with Esc or 完成 (never by an outside click), and Esc
  *    first closes anything open inside it (keyboard, colour palette, picture selection).
  *  - Ctrl+S saves to the cloud right away (instead of the browser's "save page").
- *  - The editor's shortcut list can be folded away (remembered).
  */
 const notePolish = (() => {
     'use strict';
     const NO_OUTSIDE_CLOSE = new Set(['noteModal', 'noteImageEditModal', 'imageViewer']);
     const OWN_KEYS = new Set(['noteImageEditModal', 'imageViewer']);   // these handle Esc themselves
     function openWindows() {
-        return [...document.querySelectorAll('.modal-overlay.active, dialog.modal-overlay[open]')]
+        return [...document.querySelectorAll('.modal-overlay.active')]
             .filter(el => !el.hidden && getComputedStyle(el).display !== 'none');
     }
     function topWindow() {
@@ -13968,7 +14077,6 @@ const notePolish = (() => {
         return best;
     }
     function closeWindow(el) {
-        if (el.tagName === 'DIALOG') {el.querySelector('[data-recovery-close]')?.click(); return;}
         if (el.id === 'noteModal') {closeModal(); return;}
         const button = el.querySelector('[data-on-click^="close"]') || el.querySelector('.btn-cancel');
         if (button) button.click(); else el.classList.remove('active');
@@ -13987,7 +14095,7 @@ const notePolish = (() => {
         if (!document.getElementById('sync-details')?.hidden) return;              // the sync panel closes itself
         if (document.querySelector('#structure-panel:not([hidden])')?.contains(document.activeElement)) return;
         const top = topWindow();
-        if (!top || OWN_KEYS.has(top.id) || top.tagName === 'DIALOG') return;    // native dialogs close on Esc already
+        if (!top || OWN_KEYS.has(top.id)) return;
         if (top.id === 'noteModal' && noteImageEditor.isOpen()) return;
         event.preventDefault();
         closeWindow(top);
@@ -13996,34 +14104,20 @@ const notePolish = (() => {
         let pressed = null;
         document.addEventListener('pointerdown', event => {
             const el = event.target;
-            pressed = event.button === 0 && el instanceof Element && (el.matches('.modal-overlay.active') || el.matches('dialog.modal-overlay[open]')) ? {el, x: event.clientX, y: event.clientY} : null;
+            pressed = event.button === 0 && el instanceof Element && el.matches('.modal-overlay.active') ? {el, x: event.clientX, y: event.clientY} : null;
         }, true);
         document.addEventListener('pointerup', event => {
             const start = pressed; pressed = null;
             if (!start || event.target !== start.el || NO_OUTSIDE_CLOSE.has(start.el.id) || start.el.id === 'categoryOverviewModal' || start.el.id === 'moveModal' || start.el.id === 'randomDrawModal') return;
-            if (start.el.tagName === 'DIALOG') {   // a click on the dialog box itself also targets it: only close when outside its box
-                const r = start.el.getBoundingClientRect();
-                if (event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom) return;
-            }
             if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) return;   // a drag, not a tap
             if (start.el !== topWindow()) return;
             closeWindow(start.el);
         }, true);
     }
-    function hintsToggle() {
-        const modal = document.getElementById('noteModal'), button = document.getElementById('note-hints-toggle');
-        if (!modal || !button) return;
-        const apply = open => {modal.classList.toggle('show-hints', open); button.setAttribute('aria-expanded', String(open)); button.textContent = open ? '⌨ 收起快捷鍵' : '⌨ 快捷鍵';};
-        let open = false;
-        try {open = localStorage.getItem('nd-editor-hints') === '1';} catch (_) {}
-        apply(open);
-        button.addEventListener('mousedown', event => event.preventDefault());   // keep the caret in the note
-        button.addEventListener('click', () => {open = !open; apply(open); try {localStorage.setItem('nd-editor-hints', open ? '1' : '0');} catch (_) {}});
-    }
     function start() {
         document.addEventListener('keydown', onKey);
         outsideClose();
-        hintsToggle();
+        try {localStorage.removeItem('nd-editor-hints');} catch (_) {}   // (the folded shortcut list of v55 and older)
         // Saved editor colours: share them between computer and phone once the notes are open.
         const syncColors = () => setTimeout(() => void window.noteColorSync?.start(), 2500);
         if (window.noteDriveStartupComplete) syncColors();

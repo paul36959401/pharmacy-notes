@@ -80,8 +80,14 @@
 - 右鍵小工具列 (`src/app/99-context-menu.js`, `#quick-menu`): the owner wants to edit with one hand on the mouse. Right-click
   in `#modal-text` = small icon bar (keep it small, icons only, about 297 × 80 px: he found the old text menu in the way);
   `place()` never puts it on the selected words; it stays open for several actions; ▾ grows away from the words. Second
-  right-click = symbol keyboard, third = closed. Reading: 查結構／複製 only. Every button calls the toolbar's own function
+  right-click = symbol keyboard, third = closed. By what was clicked (`find()`, v56): a picture = picture tools, a table without
+  selected words = table tools (two rows), several cells = table tools on top of the normal bar, words = the normal bar. Reading: 查結構／複製 only. Every button calls the toolbar's own function
   through `change()` (selection kept, one undo step, no scrolling). Test: `node test/harness.mjs test/quick-menu.js`.
+- Picture and table tools (`src/app/33-object-tools.js`, v56): one bar `#object-tools` for both, same look as the right-click bar.
+  It must never lie on text (the owner's complaint about the old bars): computer = upright in the empty margin left of the text
+  column; phone = a row of its own on top of the toolbar. The list of tools and their names (`TOOLS`) is also what the right-click
+  bar shows. Tables have no controls of their own in the editor any more; `bindNoteTableElement` keeps a WeakSet, not an attribute
+  (undo puts back copies, whose tools were dead before v56). Tests: the "pictures and tables" block of `test/quick-menu.js`.
 - 查結構 (`src/app/99-structure.js`): PubChem by English name, Chinese names through Wikidata (`haswbstatement:P662`, exact label or
   alias only, otherwise similar names as buttons). No AI and no key: the built-in 問 AI (Gemini) was removed in v52 at the
   owner's request, do not bring it back. The same file shows the old 便條紙 (`nd-ai-notes-<book>.json`, stars on paragraphs).
@@ -114,9 +120,19 @@
   reading (`--note-text-width`, same font size, so lines wrap the same), one toolbar row, only `#modal-text` scrolls, window
   starts at a fixed height. Up to 650 px = full screen sized by `visualViewport` (`--editor-top/-height`), toolbar at the
   bottom above the keyboard: `data-phone="1…8"` = always visible, the rest behind ⋯. Buttons are icons with
-  `data-tool-label` / `data-tool-detail` (tooltip), no `title`. `#editor-palette` = colour palette for mouse and finger.
+  `data-tool-label` / `data-tool-detail` (tooltip), no `title`. The owner chose what stays visible on the computer (v56): 復原 重做
+  粗體 底線 放大 縮小 項目符號 箭頭 減少一層 增加一層 圖片 表格 摺疊區 文字色 螢光筆 清除格式 符號鍵盤; ⋯ (`#editor-more-list`) = 斜體 數字編號
+  連結筆記 公式 + 快捷鍵和滑鼠用法. 減少一層 comes before 增加一層 everywhere. 文字色／螢光筆 = one control each (the bar under the icon is
+  the colour; the `<input type=color>` is hidden, 自選顏色 in the palette opens it). Shortcuts are explained in ONE place: the
+  sections 編輯快捷鍵 and 滑鼠快捷鍵 of `assets/manual.json` (`noteManual.open('features', {section})`); no hint lines in the editor.
+  The save status (`#note-autosave-hint`) stands beside 完成. `#editor-palette` = colour palette for mouse and finger.
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
+- 紀錄與還原 (`#recordsModal`, `src/app/98-records.js`, v56): one window with four tabs for 編輯紀錄, 垃圾桶, 筆記版本, 每週備份 (three windows
+  before). Fixed size on every tab. Open it with `noteRecords.open('history' | 'trash' | 'version' | 'backup', noteId?)`. Entries: the first
+  button of the top toolbar, and 每週備份 in the settings.
+- The owner wants these left as they are: the category is chosen after the note is finished, outside the editor; 科目／搜尋／新增／分類
+  exist at the top AND in the bottom bar (he uses whichever is nearer to the mouse).
 - Font of the notes: the system font stack in `css/app.css` (body). v53 tried Noto Sans TC (500 / 800) because he found the text
   thin; he could not get used to it and asked for the old font back (v55). Do not change the font again unless he asks.
 - Every opening starts with 1 note per page on every device (the owner's choice); a change lasts for that visit (`keepSizeForNextSubject`

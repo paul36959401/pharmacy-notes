@@ -59,7 +59,7 @@ const noteCloudNews = (() => {
         } else if (kind === 'busy' || kind === 'news') hide();
     }
     function clash(count) {
-        display('有 ' + count + ' 則兩邊改到同一段，另一份已保留', '查看', () => {hide(); noteRecovery.open('version');}, {seconds: 20, type: 'clash'});
+        display('有 ' + count + ' 則兩邊改到同一段，另一份已保留', '查看', () => {hide(); noteRecords.open('version');}, {seconds: 20, type: 'clash'});
     }
     /* This tab runs an older release than the one another device saved with. */
     let toldOutdated = false;

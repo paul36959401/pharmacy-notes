@@ -4,6 +4,8 @@
  *    stays put while the text scrolls; the window starts at the same height every time, so the buttons never move.
  *  - Phone (up to 650 px): the whole screen above the on-screen keyboard; the toolbar sits right on top of the
  *    keyboard with the 8 buttons used most, ⋯ opens the others.
+ *  - ⋯ on the computer (v56): a small list under the button with the tools that are rarely used (斜體、數字編號、連結筆記、
+ *    公式) and the way to the shortcuts, which are explained in one place only: 使用說明書 (assets/manual.json).
  *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
  *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
  * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
@@ -58,10 +60,29 @@ const noteEditorLayout = (() => {
         if (before !== height + 'px') {placePalette(); requestAnimationFrame(keepCaretVisible);}
     }
     const fitSoon = () => {cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fit);};
+    // Phone: the other buttons stay open until ⋯ is tapped again (remembered). Computer: a small list that closes by itself.
     function setMore(open) {
-        modal.classList.toggle('more-tools', open); $('editor-more-tools').setAttribute('aria-expanded', String(open));
+        modal.classList.toggle('more-tools', open);
         try {localStorage.setItem('nd-editor-more', open ? '1' : '0');} catch (_) {}
-        requestAnimationFrame(keepCaretVisible); placePalette();
+        requestAnimationFrame(keepCaretVisible); placePalette(); markMore();
+    }
+    function setList(open) {if (modal.classList.contains('more-list') !== open) {modal.classList.toggle('more-list', open); markMore();}}
+    const markMore = () => $('editor-more-tools').setAttribute('aria-expanded', String(modal.classList.contains(phone.matches ? 'more-tools' : 'more-list')));
+    function setupMore() {
+        const button = $('editor-more-tools'), list = $('editor-more-list');
+        for (const el of [button, list]) el.addEventListener('mousedown', event => event.preventDefault());   // the caret stays where it is
+        button.addEventListener('click', () => {if (phone.matches) setMore(!modal.classList.contains('more-tools')); else {hidePalette(); setList(!modal.classList.contains('more-list'));}});
+        list.addEventListener('click', event => {if (event.target.closest('button')) setList(false);});
+        $('editor-help').addEventListener('click', () => {rememberEditorSelection(); void noteManual.open('features', {section: '編輯快捷鍵'});});
+        window.addEventListener('pointerdown', event => {if (!event.target.closest?.('.editor-more')) setList(false);}, true);
+        window.addEventListener('keydown', event => {
+            if (!modal.classList.contains('more-list')) return;
+            if (event.key === 'Escape') {event.preventDefault(); event.stopImmediatePropagation();}
+            setList(false);
+        }, true);
+        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        phone.addEventListener?.('change', () => {setList(false); markMore();});
+        markMore();
     }
 
     /* ---------- palette ---------- */
@@ -139,17 +160,14 @@ const noteEditorLayout = (() => {
         bindNoteToolbarTooltip(modal.querySelector('.editor-toolbar'));
         setupPalette();
         editor.addEventListener('input', checkTallSoon); editor.addEventListener('load', checkTallSoon, true);
-        $('note-hints-toggle')?.addEventListener('click', checkTallSoon);
-        $('editor-more-tools').addEventListener('mousedown', event => event.preventDefault());
-        $('editor-more-tools').addEventListener('click', () => setMore(!modal.classList.contains('more-tools')));
-        try {if (localStorage.getItem('nd-editor-more') === '1') setMore(true);} catch (_) {}
+        setupMore();
         window.visualViewport?.addEventListener('resize', fitSoon); window.visualViewport?.addEventListener('scroll', fitSoon);
         window.addEventListener('resize', () => {if (isOpen()) {matchReading(); fitSoon();}}, {passive: true});
         // Only when the window opens or closes: this code changes other classes of the same element itself.
         let wasOpen = isOpen();
         new MutationObserver(() => {
             const open = isOpen(); if (open === wasOpen) return;
-            wasOpen = open; if (open) {matchReading(); fit();} else hidePalette();
+            wasOpen = open; if (open) {matchReading(); fit();} else {hidePalette(); setList(false);}
         }).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
     return {start, matchReading, fit, hidePalette, isPhone: () => phone.matches};

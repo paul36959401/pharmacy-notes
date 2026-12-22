@@ -1,10 +1,11 @@
 /* Source: 86-recovery.js */
-/* Recovery entries are independent catalog records, so large libraries stay pageable. */
+/* 垃圾桶 and 筆記版本: two tabs of the window 紀錄與還原 (98-records.js).
+ * Recovery entries are independent catalog records, so large libraries stay pageable. */
 function isRecoveryCarrier(value) { return value?._type === 'system-recovery' && String(value.id || '').startsWith(NOTE_RECOVERY_ID + ':'); }
 
 const noteRecovery = (() => {
     const day = 86400000, trashDays = 30, tombstoneDays = 90, maxVersions = 200, perNote = 10, keepOtherDays = 60, maxOther = 100;
-    let entries = [], initialized = false, selected = null, tab = 'trash', busy = false, opener = null;
+    let entries = [], initialized = false, selected = null, tab = 'trash', only = null, busy = false, panel = null;
     const uid = () => crypto.randomUUID?.() || Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
     const time = entry => Date.parse(entry.updatedAt || entry.capturedAt) || 0;
     const copy = value => JSON.parse(JSON.stringify(value));
@@ -51,20 +52,24 @@ const noteRecovery = (() => {
     /* Both devices changed the same line of this note: keep the other device's whole note too. */
     function keepOther(note) {const entry=capture(note,'version','兩邊改到同一段：這是另一份，原筆記保留這台裝置的內容');entry.source='sync-conflict';return entry;}
     function trash(note) {return capture(note,'trash','刪除前的完整內容');}
+    const count = (kind, noteId = null) => entries.filter(entry => entry.kind === kind && !entry.removedAt && (noteId == null || String(entry.noteId) === String(noteId))).length;
     function updateBadge() {
-        const button=document.getElementById('note-recovery-open');
-        if(button){const count=entries.filter(entry=>entry.kind==='trash'&&!entry.removedAt).length;button.textContent='垃圾桶與版本'+(count?'（'+count+'）':'');}
+        const badge = document.getElementById('records-trash-count'), number = count('trash');
+        if (badge) badge.textContent = number ? '（' + number + '）' : '';
     }
-    function open(nextTab='trash') {
-        const dialog=document.getElementById('note-recovery-dialog');
-        if(!dialog)return;tab=nextTab;selected=null;opener=document.activeElement;
-        if(!dialog.open){dialog.classList.add('active');dialog.showModal();}render();
+    /* noteId: only the entries of this note (from 編輯紀錄). */
+    function show(nextTab, noteId = null) {
+        tab = nextTab; only = noteId; selected = null;
+        panel.querySelector('[data-recovery-filter]').value = ''; panel.querySelector('[data-recovery-message]').textContent = '';
+        render();
     }
     function render() {
-        const dialog=document.getElementById('note-recovery-dialog');if(!dialog?.open)return;
+        updateBadge();
+        const dialog=panel;if(!dialog||noteRecords.tab()!==tab)return;
         const term=normalizeSearchText(dialog.querySelector('[data-recovery-filter]').value);
-        const visible=entries.filter(entry=>!entry.removedAt&&entry.kind===tab&&(!term||normalizeSearchText((entry.snapshot?.title||'')+' '+notePlainText(entry.snapshot?.text||'')).includes(term)));
-        dialog.querySelectorAll('[data-recovery-tab]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.recoveryTab===tab));});
+        const chip=dialog.querySelector('[data-recovery-only]'),own=only==null?null:entries.find(entry=>!entry.removedAt&&entry.kind===tab&&String(entry.noteId)===String(only));
+        chip.hidden=only==null;if(only!=null)chip.textContent='只看「'+((own?.snapshot?.title||notePlainText(own?.snapshot?.text||'').trim()).slice(0,16)||'這則筆記')+'」 ✕';
+        const visible=entries.filter(entry=>!entry.removedAt&&entry.kind===tab&&(only==null||String(entry.noteId)===String(only))&&(!term||normalizeSearchText((entry.snapshot?.title||'')+' '+notePlainText(entry.snapshot?.text||'')).includes(term)));
         const list=dialog.querySelector('[data-recovery-list]');list.replaceChildren();
         for(const entry of visible){
             const button=document.createElement('button');button.type='button';button.className='note-recovery-entry';button.dataset.recoveryEntry=entry.id;
@@ -87,14 +92,13 @@ const noteRecovery = (() => {
             const gallery=entry.snapshot.images?.length||(entry.snapshot.image?1:0);
             if(gallery){const label=document.createElement('p');label.textContent='另有 '+gallery+' 張圖片會一併還原。';preview.append(label);}
         }
-        updateBadge();
     }
     async function restore(id=selected) {
         const entry=entries.find(item=>item.id===id&&!item.removedAt);if(!entry||busy)return false;
         if(previewModeBlocksEditing())return false;
         if(notePersistence.hasOpenEditor()){alert('請先儲存並關閉目前編輯的筆記，再進行還原。');return false;}
         busy=true;render();
-        const status=document.querySelector('[data-recovery-message]');if(status)status.textContent='正在準備完整內容與圖片…';
+        const status=panel.querySelector('[data-recovery-message]');if(status)status.textContent='正在準備完整內容與圖片…';
         try{
             const restored=await notePersistence.restoreSnapshot(entry.snapshot);
             for(const category of entry.categories||[])if(!getCategoryById(category.id))categoryDefinitions.push({id:String(category.id),name:String(category.name).slice(0,30),abbr:normalizeCategoryAbbr(category.abbr,category.name),color:normalizeCategoryColor(category.color)});
@@ -117,17 +121,11 @@ const noteRecovery = (() => {
     }
     function initialize() {
         if(initialized)return;initialized=true;
-        const button=document.createElement('button');button.id='note-recovery-open';button.type='button';button.textContent='垃圾桶與版本';button.addEventListener('click',()=>open());
-        document.querySelector('.drive-workspace-top').append(button);
-        const dialog=document.createElement('dialog');dialog.id='note-recovery-dialog';dialog.className='modal-overlay note-recovery-dialog';dialog.setAttribute('aria-labelledby','note-recovery-title');
-        dialog.innerHTML='<div class="note-recovery-header"><h2 id="note-recovery-title">垃圾桶與筆記版本</h2><button type="button" data-recovery-close aria-label="關閉垃圾桶與版本">關閉</button></div><p class="note-recovery-hint">垃圾桶保留 30 天。版本每篇最多 10 份、全科目最多 200 份；還原前會保留目前內容。</p><div class="note-recovery-tools"><button type="button" data-recovery-tab="trash" aria-pressed="true">垃圾桶</button><button type="button" data-recovery-tab="version" aria-pressed="false">筆記版本</button><input type="search" data-recovery-filter placeholder="搜尋標題或內文" aria-label="搜尋垃圾桶或版本"></div><div class="note-recovery-grid"><div data-recovery-list aria-label="可還原的項目"></div><section data-recovery-preview aria-label="版本內容預覽"></section></div><p data-recovery-message role="status"></p><div class="note-recovery-actions"><button type="button" data-recovery-remove>移除此項目</button><button type="button" data-recovery-restore>還原選取內容</button></div>';
-        document.body.append(dialog);
-        dialog.addEventListener('click',event=>{const target=event.target.closest('button');if(!target)return;if(target.hasAttribute('data-recovery-close')&&!busy)dialog.close();if(target.dataset.recoveryTab){tab=target.dataset.recoveryTab;selected=null;render();}if(target.dataset.recoveryEntry){selected=target.dataset.recoveryEntry;render();}if(target.hasAttribute('data-recovery-restore'))void restore();if(target.hasAttribute('data-recovery-remove'))remove();});
-        dialog.querySelector('[data-recovery-filter]').addEventListener('input',render);
-        dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-        dialog.addEventListener('close',()=>{dialog.classList.remove('active');opener?.focus?.({preventScroll:true});});
+        panel=document.getElementById('records-recovery');
+        panel.addEventListener('click',event=>{const target=event.target.closest('button');if(!target)return;if(target.hasAttribute('data-recovery-only')){only=null;render();}if(target.dataset.recoveryEntry){selected=target.dataset.recoveryEntry;render();}if(target.hasAttribute('data-recovery-restore'))void restore();if(target.hasAttribute('data-recovery-remove'))remove();});
+        panel.querySelector('[data-recovery-filter]').addEventListener('input',render);
         updateBadge();
     }
-    return {initialize,load,carriers,beforeEdit,keepOther,trash,open,restore,render,entries:()=>copy(entries)};
+    return {initialize,load,carriers,beforeEdit,keepOther,trash,show,count,restore,render,isBusy:()=>busy,entries:()=>copy(entries)};
 })();
 
