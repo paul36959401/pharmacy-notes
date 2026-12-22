@@ -1,4 +1,4 @@
-// v53: one note per page on every opening, the font of the notes, the bottom bar on an iPhone. Run: node test/harness.mjs test/reading.js
+// One note per page on every opening, the original font, the bottom bar on an iPhone (v53, v55). Run: node test/harness.mjs test/reading.js
 const browser = page.context().browser(), SHOTS = '/tmp/shots';
 const fresh = async (options = {}) => {const context = await browser.newContext({viewport: {width: 1100, height: 900}, serviceWorkers: 'block', ...options}); await drive.install(context); return context;};
 const openSite = async (context, book = 'pharmacology') => {const p = await context.newPage(); p.on('dialog', d => d.accept()); await p.goto('http://localhost:8766/pharmacy-notes/?book=' + book); await signInAndWait(p); await p.waitForFunction(() => document.querySelector('#note-list .note-item'), null, {timeout: 30000}); return p;};
@@ -16,34 +16,11 @@ await a.waitForURL(/book=herbal/); await signInAndWait(a); const s3 = await stat
 check(s3.size === 3 && s4.size === 1, 'another subject in the same visit keeps his number; opened again: one', JSON.stringify([s3.size, s4.size]));
 await a.close();
 
-/* font */
-const b = await openSite(pc); await b.waitForTimeout(800);
-await b.evaluate(() => {notesData.unshift({...notesData[0], id: 'font-1', title: '', text: '<div><b>Warfarin</b>：抑制 <b>VKORC1</b>，使凝血因子無法活化。</div><div><span style="font-family: Arial; font-weight: 400">β₂-agonist、K⁺ 5.5 mEq/L</span>，<span style="font-weight: 700">治療指數窄</span></div>'}); filterNotes(); locateNote('font-1');});
-await b.waitForTimeout(1200);
-const cdp = await pc.newCDPSession(b); await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
-const {root} = await cdp.send('DOM.getDocument', {depth: 0}), {nodeIds} = await cdp.send('DOM.querySelectorAll', {nodeId: root.nodeId, selector: '.note-item[data-id="font-1"] .note-text :is(div, b, span)'}), used = [];
-for (const nodeId of nodeIds) used.push(...(await cdp.send('CSS.getPlatformFontsForNode', {nodeId})).fonts);
-check(used.length > 4 && used.every(f => f.isCustomFont) && used.some(f => /Source ?Sans/.test(f.familyName)), 'every letter of a note uses the new font, also Greek, small numbers and pasted text with another font', JSON.stringify(used.map(f => f.familyName + ' ' + f.isCustomFont + ' ' + f.glyphCount)));
-const weights = await b.evaluate(() => {const w = q => getComputedStyle(document.querySelector('.note-item[data-id="font-1"] .note-text ' + q)).fontWeight; return [getComputedStyle(document.querySelector('.note-item[data-id="font-1"] .note-text')).fontWeight, w('b'), w('span'), w('span:nth-of-type(2)')];});
-check(weights.join() === '500,800,500,800', 'ordinary text is medium, bold is clearly heavier', weights.join());
-await b.screenshot({path: SHOTS + '/font-reading.png'});
-await b.evaluate(() => openEditModal('font-1')); await b.waitForSelector('#noteModal.active'); await b.waitForTimeout(500);
-const bold = () => b.evaluate(() => {const w = document.createTreeWalker(document.querySelector('#modal-text div'), NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data.includes('凝血因子')) break; return [getComputedStyle(n.parentElement).fontWeight, document.queryCommandState('bold')].join();});
-// selected with the mouse, as he does it
-const spot = await b.evaluate(() => {const w = document.createTreeWalker(document.querySelector('#modal-text div'), NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data.includes('凝血因子')) break; const r = document.createRange(), i = n.data.indexOf('凝血因子'); r.setStart(n, i); r.setEnd(n, i + 4); const q = r.getBoundingClientRect(); return {l: q.left + 1, r: q.right - 1, y: q.top + q.height / 2};});
-await b.mouse.move(spot.l, spot.y); await b.mouse.down(); await b.mouse.move(spot.r, spot.y, {steps: 6}); await b.mouse.up(); await b.waitForTimeout(150);
-const w0 = await bold(); await b.keyboard.press('Control+b'); await b.waitForTimeout(100); const w1 = await bold(), h1 = await b.evaluate(() => document.querySelector('#modal-text div').innerHTML); await b.screenshot({path: SHOTS + '/font-editing.png'});
-await b.keyboard.press('Control+b'); await b.waitForTimeout(100); const w2 = await bold(), h2 = await b.evaluate(() => document.querySelector('#modal-text div').innerHTML);
-check(w0 === '500,false' && w1 === '800,true' && w2 === '500,false' && /<b>凝血因子<\/b>/.test(h1) && !/凝血因子<\/b>/.test(h2), 'Ctrl+B in the editor: heavier, and back again', JSON.stringify([w0, w1, w2, h1, h2]));
-await b.evaluate(() => {closeModal(); notesData = notesData.filter(n => n.id !== 'font-1'); filterNotes();}); await b.waitForTimeout(6500);
-await b.waitForFunction(() => [...document.fonts].filter(f => /NotesTC/.test(f.family)).every(f => f.status === 'loaded'), null, {timeout: 60000});
-check(!!(await b.evaluate(() => localStorage.getItem('nd-font-first'))), 'the rest of the font is read quietly afterwards');
+/* font: the one from before v53 */
+const b = await openSite(pc);
+const font = await b.evaluate(() => {const t = getComputedStyle(document.querySelector('#note-list .note-text')); return [t.fontFamily, t.fontWeight, [...document.fonts].some(f => /NotesTC/.test(f.family))];});
+check(/^"Helvetica Neue", Helvetica, Arial, "PingFang TC", 微軟正黑體|^"Helvetica Neue", Helvetica, Arial, "PingFang TC", "微軟正黑體"/.test(font[0]) && font[1] === '400' && !font[2], 'notes use the original system font again', JSON.stringify(font));
 await b.close();
-// second opening: does the first note ever show other letters?
-const c = await pc.newPage(); await c.addInitScript(() => {window.__frames = []; const look = () => {const t = document.querySelector('#note-list .note-text')?.textContent; if (t) window.__frames.push(document.fonts.check('500 17px NotesTC', t)); if (window.__frames.length < 60) requestAnimationFrame(look);}; requestAnimationFrame(look);});
-await c.goto('http://localhost:8766/pharmacy-notes/?book=pharmacology'); await signInAndWait(c); await c.waitForFunction(() => window.__frames.length >= 60);
-const wrong = await c.evaluate(() => window.__frames.filter(ok => !ok).length); check(wrong <= 1, 'opened again: the first note is drawn with the right letters at once', wrong + ' of 60 frames');
-await c.close();
 
 /* iPhone */
 const phone = await fresh({viewport: {width: 402, height: 780}, hasTouch: true, isMobile: true, deviceScaleFactor: 2}), d = await openSite(phone); await d.waitForTimeout(900);

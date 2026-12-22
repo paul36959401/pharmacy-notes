@@ -2,7 +2,7 @@
  * the device so the site opens without internet. Notes themselves are already kept on the
  * device by the app (IndexedDB); Google sign-in and Drive requests are never cached here.
  *  - The page itself: network first (so updates arrive at once), the saved copy when offline.
- *  - Files with ?v=<release> and fonts: saved copy first (the version number changes on every release).
+ *  - Files with ?v=<release>: saved copy first (the version number changes on every release).
  */
 const CACHE = 'nd-shell-v2';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png'];
@@ -13,6 +13,8 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
     event.waitUntil((async () => {
         for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
+        const cache = await caches.open(CACHE);   // the notes font of v53 and v54 (4 MB) is not used any more
+        for (const request of await cache.keys()) if (request.url.includes('/assets/fonts/notes/')) await cache.delete(request);
         await self.clients.claim();
     })());
 });
@@ -39,7 +41,7 @@ self.addEventListener('fetch', event => {
     }
     event.respondWith((async () => {
         const cached = await caches.match(request);
-        if (cached && (url.searchParams.has('v') || url.pathname.includes('/assets/fonts/'))) return cached;   // fonts never change
+        if (cached && url.searchParams.has('v')) return cached;
         if (cached) {event.waitUntil(fromNetwork(request).catch(() => {})); return cached;}
         return fromNetwork(request);
     })());

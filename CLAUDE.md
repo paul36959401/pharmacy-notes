@@ -25,7 +25,8 @@
     appProperties: `ndKey` (same conversation = same key; `askKey` in save.js and `keyOf` in ask-box.js must stay the same),
     `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
   - Pictures straight from the iPhone's photo album (v53): 捷徑「丟進暫存區」 → `tools/photo-inbox.gs` (the owner's own Apps Script web
-    app; its address is the key, so never put it in this public repo) → files `photo-<group>-<number>.<ext>` in the same Drive
+    app; its address, `script.google.com/macros/s/…/exec`, is the key, so never put it in this public repo; garbled notification = Google's
+    「無法開啟這個檔案」 page read as Big5 = wrong address in the shortcut, e.g. the googleusercontent.com one from the address bar) → files `photo-<group>-<number>.<ext>` in the same Drive
     folder. Shared together = one group = one question (owner's choice). `photoGroups` (drive-server.js) makes list entries with
     `photos: [ids]`; nothing is written until `mark` (ndDone on every picture) or delete. Any other picture put into that folder
     by hand shows up as its own question. HEIC → full-size JPEG in `showable()` (ask-box.js; `js/heic-worker.js` + `assets/heif`,
@@ -116,13 +117,10 @@
   `data-tool-label` / `data-tool-detail` (tooltip), no `title`. `#editor-palette` = colour palette for mouse and finger.
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
-- Font of the notes (v53; `--note-font` at the end of `css/theme.css`, only note text, titles and the editor, not buttons): Noto Sans TC
-  variable from this site (`assets/fonts/notes`, `css/notes-font.css`, OFL), text 500, bold 800: the owner found the system font too
-  thin. About 100 slices by unicode-range + `greek.woff2` (Source Sans 3) for Greek and small numbers; all faces must have the same
-  `font-weight` range or the browser ignores the odd one. `97-note-font.js` reads the rest quietly after start and remembers the
-  slices of the first screen (`nd-font-first`, asked for in the head of index.html), so letters do not change shape while he looks.
+- Font of the notes: the system font stack in `css/app.css` (body). v53 tried Noto Sans TC (500 / 800) because he found the text
+  thin; he could not get used to it and asked for the old font back (v55). Do not change the font again unless he asks.
 - Every opening starts with 1 note per page on every device (the owner's choice); a change lasts for that visit (`keepSizeForNextSubject`
-  carries it over a change of subject). Older tests set 5 with an init script. Test for this, the font and the phone bar:
+  carries it over a change of subject). Older tests set 5 with an init script. Test for this and the phone bar:
   `node test/harness.mjs test/reading.js` (all must PASS).
 - Phone bottom bar: page buttons on the TOP row and `--dock-gap` (30 px or more) under the bar, because he kept hitting the iPhone's
   home line. It hides only while a finger scrolls the note (`setupDock`), never when a page is turned.

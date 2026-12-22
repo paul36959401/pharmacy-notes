@@ -13,14 +13,17 @@
 var WORKSPACE_NAME = '藥學筆記雲端工作台', INBOX_NAME = '題目暫存區';
 var MAX_BYTES = 30 * 1024 * 1024, MAX_PER_DAY = 300;
 
-/* 打開網址時看到的字：確認小程式可以用。 */
+/* 打開網址時看到的字：確認小程式可以用。
+   HtmlService on purpose: a ContentService answer moves the browser to script.googleusercontent.com/macros/echo…, and that
+   address, copied from the address bar, does not take pictures (it happened to the owner). */
 function doGet() {
   var text;
   try {
     inbox_();
-    text = '✅ 小程式可以用了。\n\n下一步：把這一頁的網址傳到 iPhone（例如用 LINE 傳給自己），貼進捷徑「丟進暫存區」。\n這個網址就像鑰匙，請不要給別人。';
+    text = '✅ 小程式可以用了。\n\n捷徑裡要貼的是「部署」視窗裡的網址：開頭是 https://script.google.com/macros/s/，結尾是 /exec。\n這個網址就像鑰匙，請不要給別人。';
   } catch (err) {text = '❌ ' + message_(err);}
-  return ContentService.createTextOutput(text);
+  var safe = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return HtmlService.createHtmlOutput('<p style="font:18px/1.7 sans-serif;white-space:pre-line">' + safe + '</p>').setTitle('丟進暫存區');
 }
 
 /* 捷徑每一張圖片送一次：n = 第幾張、image = 圖片（Base64）。回覆的字會顯示在 iPhone 的通知。 */

@@ -22,7 +22,8 @@ export async function createPhotoInbox(drive) {
         CacheService: {getScriptCache: () => ({get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v)})},
         PropertiesService: {getScriptProperties: () => ({getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v)})},
         LockService: {getScriptLock: () => ({waitLock() {}, releaseLock() {}})},
-        ContentService: {createTextOutput: text => ({text})}
+        ContentService: {createTextOutput: text => ({text})},
+        HtmlService: {createHtmlOutput: html => ({text: html.replace(/<[^>]*>/g, ''), setTitle() {return this;}})}
     });
     runInContext(await readFile(new URL('../tools/photo-inbox.gs', import.meta.url), 'utf8'), context);
     const raw = contents => context.doPost({postData: {contents}, parameter: {}}).text;
