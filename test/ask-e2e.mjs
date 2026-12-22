@@ -149,7 +149,10 @@ try {
     check('the answers are AI 便條紙 of that note', stickies.items.length === 2 && stickies.items.every(i => i.noteId === note.id && i.html), JSON.stringify(stickies).slice(0, 300));
     // into an existing note, answer in the text
     await card.locator('.ask-head').click();
-    await card.locator('[data-ask-answer="none"]').click(); await card.locator('[data-ask-answer="text"]').click();
+    check('action row: one line, one coloured button', await card.evaluate(n => {const row = n.querySelector('.ask-actions'), tops = [...row.children].filter(c => c.offsetWidth).map(c => c.offsetTop + c.offsetHeight / 2); return Math.max(...tops) - Math.min(...tops) < 4 && row.querySelectorAll('.ask-main').length === 1;}));
+    await card.locator('[data-ask="menu"]').click(); await shot(page, 'pc-menu'); await page.keyboard.press('Escape');
+    check('Esc closes only the ⋯ menu', !(await page.locator('.ask-menu').count()) && await page.locator('#askModal.active').count() === 1);
+    await card.locator('[data-ask="menu"]').click(); await page.click('.ask-menu [data-ask-answer="text"]'); await page.waitForFunction(() => !document.querySelector('.ask-menu'));
     await card.locator('[data-ask="append"]').click(); await page.fill('#ask-find', '我的重點'); await page.waitForSelector('#ask-found button');
     await shot(page, 'pc-find');
     await page.click('#ask-found button'); await page.waitForSelector('#noteModal.active'); await page.waitForTimeout(300);
@@ -175,10 +178,10 @@ try {
     const pasted = json(inboxFiles().find(f => /自己貼的題目/.test(f.content.toString())));
     check('paste form: text, picture and a clean answer (no colours from the dark page)', pasted.turns[0].images.length === 1 && /<h4>重點<\/h4>/.test(pasted.turns[0].a) && /<b>抑制<\/b> COX/.test(pasted.turns[0].a) && !/style|script|font/.test(pasted.turns[0].a), pasted.turns[0].a);
     await page.click('[data-ask="show-done"]'); await page.waitForSelector('.ask-done .ask-item:not(.ask-loading) .ask-title');
-    const done = page.locator('.ask-done .ask-item').first(); await done.locator('.ask-head').click(); await page.locator('.ask-done .ask-open [data-ask="undone"]').click();
+    const done = page.locator('.ask-done .ask-item').first(); await done.locator('.ask-head').click(); await page.locator('.ask-done .ask-open [data-ask="menu"]').click(); await page.click('.ask-menu [data-ask="undone"]');
     await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count')?.textContent === '2');
     check('已整理 → 放回暫存區', true);
-    const before = inboxFiles().length; await page.locator('.ask-item', {hasText: '自己貼的題目'}).locator('.ask-head').click(); await page.locator('.ask-open [data-ask="delete"]').click();
+    const before = inboxFiles().length; await page.locator('.ask-item', {hasText: '自己貼的題目'}).locator('.ask-head').click(); await page.locator('.ask-open [data-ask="menu"]').click(); await page.click('.ask-menu [data-ask="delete"]');
     await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count')?.textContent === '1');
     check('delete: the file goes to the Drive bin', inboxFiles().length === before - 1);
     await page.keyboard.press('Escape'); check('Esc closes the window', !(await page.locator('#askModal.active').count()));
@@ -207,6 +210,13 @@ try {
     await small.locator('.ask-done .ask-head').first().tap(); await small.waitForTimeout(500);
     await shot(small, 'phone-window');
     check('phone: the window fills the screen, nothing sticks out sideways', await small.evaluate(() => {const c = document.querySelector('.ask-content').getBoundingClientRect(), l = document.getElementById('ask-list'); return Math.round(c.width) === innerWidth && Math.round(c.height) === innerHeight && l.scrollWidth <= l.clientWidth + 1;}));
+    for (const width of [402, 375, 360]) {
+        await small.setViewportSize({width, height: 874}); await small.waitForTimeout(150);
+        check('phone ' + width + ': action row stays on one line', await small.evaluate(() => {const row = document.querySelector('.ask-open .ask-actions'), tops = [...row.children].filter(c => c.offsetWidth).map(c => c.offsetTop + c.offsetHeight / 2); return Math.max(...tops) - Math.min(...tops) < 4 && row.scrollWidth <= row.clientWidth;}));
+    }
+    await small.setViewportSize({width: 402, height: 874}); await small.locator('.ask-open [data-ask="menu"]').tap(); await shot(small, 'phone-menu');
+    check('phone: the ⋯ menu is inside the screen', await small.evaluate(() => {const r = document.querySelector('.ask-menu').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;}));
+    await small.touchscreen.tap(60, 60); check('tap outside closes the menu', !(await small.locator('.ask-menu').count()));
     await small.locator('#ask-helper').tap(); await shot(small, 'phone-help');
 } catch (error) {check('test ran to the end', false, String(error.stack || error).slice(0, 900));}
 if (problems.length) {check('no script errors', false, problems.join(' | '));} else check('no script errors', true);

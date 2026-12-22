@@ -26,6 +26,8 @@
     `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
   - Nothing goes into a note by itself: it fills the normal editor; `note-editor-closed` (60-persistence.js) then marks it done
     and puts the answer into an AI 便條紙 (`noteAi.attach`, `html` field), the owner's default: AI text apart from his own.
+  - The row under an open question stays quiet (the owner found the first version too busy): one line, one coloured button; new
+    options go into the ⋯ menu (`openMenu`), not into the row.
   - Google changes its page: `ask.js` relies on `data-subtree="aimc"`, `data-container-id="main-col"`, `span.VndcI`,
     `data-xpm-latex`; without them it saves the whole text (`rough`). `test/google-ai-page.html` imitates the page.
     Test: `node test/ask-e2e.mjs` (all must PASS; `SHOTS=/tmp/x` keeps screenshots).

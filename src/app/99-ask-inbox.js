@@ -97,12 +97,10 @@ const noteAskInbox = (() => {
         html += '<div class="ask-actions">';
         if (picking === file.fileId) html += '<div class="ask-picker"><label class="ask-label" for="ask-find">加到哪一則筆記？</label><input type="search" id="ask-find" placeholder="輸入筆記裡的字" autocomplete="off"><div class="ask-found" id="ask-found"></div>' +
             '<div class="ask-buttons"><button type="button" class="ask-button" data-ask="pick-cancel">取消</button></div></div>';
-        else html += (answered(item) ? '<div class="ask-choice" role="radiogroup" aria-label="AI 的回答要放哪裡"><span>AI 的回答</span>' +
-                [['sticky', '便條紙'], ['text', '放進筆記'], ['none', '不要帶']].map(([value, name]) => '<button type="button" role="radio" data-ask-answer="' + value + '" aria-checked="' + (answerMode() === value) + '">' + name + '</button>').join('') + '</div>' : '') +
-            '<label class="ask-choice"><span>科目</span><select data-ask-book>' + books.map(b => '<option value="' + escapeAttribute(b.id) + '"' + (b.id === currentBook() ? ' selected' : '') + '>' + escapeHtml(b.title) + '</option>').join('') + '</select></label>' +
-            '<div class="ask-buttons"><button type="button" class="ask-button ask-main" data-ask="new">變成新筆記</button><button type="button" class="ask-button" data-ask="append">加到現有的筆記</button>' +
-            (isDone(file) ? '<button type="button" class="ask-button" data-ask="undone">放回暫存區</button>' : '<button type="button" class="ask-button" data-ask="done">整理好了</button>') +
-            '<button type="button" class="ask-button ask-danger" data-ask="delete">刪除</button>' + (item.url ? '<a class="ask-source" href="' + escapeAttribute(noteSafeContent.url(item.url)) + '" target="_blank" rel="noopener noreferrer">原本的 Google 頁面</a>' : '') + '</div>';
+        // One quiet row: a single coloured button; everything that is not needed each time is behind ⋯ (openMenu).
+        else html += '<button type="button" class="ask-button ask-main" data-ask="new">變成新筆記</button><button type="button" class="ask-plain" data-ask="append">加到<span class="ask-long">現有的</span>筆記</button><span class="ask-space"></span>' +
+            '<select class="ask-book" data-ask-book aria-label="放到哪個科目">' + books.map(b => '<option value="' + escapeAttribute(b.id) + '"' + (b.id === currentBook() ? ' selected' : '') + '>' + escapeHtml(b.title) + '</option>').join('') + '</select>' +
+            '<button type="button" class="ask-plain ask-dots" data-ask="menu" aria-label="更多" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg></button>';
         return html + '</div>';
     }
     function itemHtml(file) {
@@ -115,6 +113,7 @@ const noteAskInbox = (() => {
         '<button type="button" class="ask-button ask-danger" data-ask="drop">刪除</button></div></li>';
     function render() {
         const list = $('ask-list'); if (!list || view !== 'list') return;
+        closeMenu();
         const top = list.scrollTop, fresh = files.filter(f => !isDone(f)), done = files.filter(isDone);
         list.innerHTML = (fresh.length || waiting.length ? '<ul>' + waiting.map(waitingHtml).join('') + fresh.map(itemHtml).join('') + '</ul>' : emptyHtml()) +
             (done.length ? '<div class="ask-done"><button type="button" class="ask-done-toggle" data-ask="show-done" aria-expanded="' + showDone + '">已整理（' + done.length + '）</button>' +
@@ -169,7 +168,7 @@ const noteAskInbox = (() => {
     }
     function close() {
         if (!isOpen()) return;
-        $('askModal').classList.remove('active'); picking = '';
+        closeMenu(); $('askModal').classList.remove('active'); picking = '';
         if (document.activeElement?.closest?.('#askModal')) document.activeElement.blur();
     }
 
@@ -317,10 +316,51 @@ const noteAskInbox = (() => {
         out.scrollIntoView({block: 'nearest'});
     }
 
+    /* ---------- ⋯: where the AI's answer goes, and what is used less often ---------- */
+    let menu = null;
+    function closeMenu(focus = false) {
+        if (!menu) return;
+        const {box: panel, button} = menu; menu = null; panel.remove();
+        button.setAttribute('aria-expanded', 'false'); if (focus && button.isConnected) button.focus({preventScroll: true});
+    }
+    function openMenu(file, node, button) {
+        if (menu) {const same = menu.button === button; closeMenu(); if (same) return;}
+        const item = items.get(file.fileId), panel = document.createElement('div'), done = isDone(file);
+        panel.className = 'ask-menu'; panel.setAttribute('role', 'menu'); panel.setAttribute('aria-label', '更多');
+        panel.innerHTML = (answered(item) ? '<p>AI 的回答</p>' + [['sticky', '放成便條紙'], ['text', '放進筆記'], ['none', '不要帶']].map(([value, name]) =>
+                '<button type="button" role="menuitemradio" data-ask-answer="' + value + '" aria-checked="' + (answerMode() === value) + '">' + name + '</button>').join('') + '<hr>' : '') +
+            (done ? '<button type="button" role="menuitem" data-ask="undone">放回暫存區</button>' : '<button type="button" role="menuitem" data-ask="done">不做筆記，移到已整理</button>') +
+            (item.url ? '<a role="menuitem" href="' + escapeAttribute(noteSafeContent.url(item.url)) + '" target="_blank" rel="noopener noreferrer">打開原本的 Google 頁面</a>' : '') +
+            '<button type="button" role="menuitem" class="ask-menu-danger" data-ask="delete">刪除</button>';
+        $('askModal').append(panel);
+        const r = button.getBoundingClientRect(), h = panel.offsetHeight, w = panel.offsetWidth;
+        panel.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+        panel.style.top = Math.max(8, r.top - h - 6 >= 8 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
+        button.setAttribute('aria-expanded', 'true'); menu = {box: panel, button};
+        panel.addEventListener('click', event => {
+            const answer = event.target.closest('[data-ask-answer]'), action = event.target.closest('[data-ask]')?.dataset.ask;
+            if (answer) {
+                try {localStorage.setItem(ANSWER, answer.dataset.askAnswer);} catch (_) {}
+                panel.querySelectorAll('[data-ask-answer]').forEach(b => b.setAttribute('aria-checked', String(b === answer)));
+                setTimeout(() => closeMenu(), 160);   // long enough to see the tick move
+                return;
+            }
+            if (event.target.closest('a')) {closeMenu(); return;}
+            if (action) {closeMenu(); void act(file, action).catch(report);}
+        });
+        if (matchMedia('(pointer: fine)').matches) panel.querySelector('button').focus({preventScroll: true});
+    }
+    const report = error => {problem = error.message; status(); showPreviewModeToast(error.message);};
+    async function act(file, action) {
+        if (action === 'done') {opened = ''; await mark(file, file.turns);}
+        if (action === 'undone') await mark(file, 0);
+        if (action === 'delete') await remove([file], '要刪除這一題嗎？\n（30 天內可以在 Google 雲端硬碟的垃圾桶找回來）');
+    }
+
     /* ---------- clicks ---------- */
     async function onClick(event) {
         const node = event.target.closest('[data-ask-id]'), file = node && files.find(f => f.fileId === node.dataset.askId), action = event.target.closest('[data-ask]')?.dataset.ask;
-        const picture = event.target.closest('[data-ask-picture]'), answer = event.target.closest('[data-ask-answer]'), target = event.target.closest('[data-ask-note]');
+        const picture = event.target.closest('[data-ask-picture]'), target = event.target.closest('[data-ask-note]');
         if (action === 'show-done') {showDone = !showDone; render(); void fill(); return;}
         if (action === 'clear-done') {const done = files.filter(isDone); await remove(done, '要刪除「已整理」裡的 ' + done.length + ' 題嗎？\n（已經存成的筆記不會受影響；30 天內可以在 Google 雲端硬碟的垃圾桶找回來）'); return;}
         if (action === 'drop') {
@@ -342,7 +382,7 @@ const noteAskInbox = (() => {
             const [i, n] = picture.dataset.askPicture.split(',').map(Number), p = items.get(file.fileId)?.turns[i]?.images[n]; if (!p) return;
             openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await noteDriveServer.ask.picture(p.file));} catch (_) {return p.src;}} : p.src); return;
         }
-        if (answer) {try {localStorage.setItem(ANSWER, answer.dataset.askAnswer);} catch (_) {} node.querySelectorAll('[data-ask-answer]').forEach(b => b.setAttribute('aria-checked', String(b === answer))); return;}
+        if (action === 'menu') {openMenu(file, node, event.target.closest('[data-ask]')); return;}
         if (target) {await toNote(file, {noteId: target.dataset.askNote, turnNumbers: pickedTurns}); return;}
         const book = node.querySelector('[data-ask-book]')?.value || currentBook();
         if (action === 'new' || action === 'append') {
@@ -352,14 +392,14 @@ const noteAskInbox = (() => {
             pickedTurns = turns; picking = file.fileId; paintItem(file.fileId); return;
         }
         if (action === 'pick-cancel') {picking = ''; paintItem(file.fileId); return;}
-        if (action === 'done') {opened = ''; await mark(file, file.turns); return;}
-        if (action === 'undone') {await mark(file, 0); return;}
-        if (action === 'delete') await remove([file], '要刪除這一題嗎？\n（30 天內可以在 Google 雲端硬碟的垃圾桶找回來）');
     }
     let pickedTurns = null;
     function start() {
         const modal = $('askModal'); if (!modal || !box) return;
-        $('ask-list').addEventListener('click', event => void onClick(event).catch(error => {problem = error.message; status(); showPreviewModeToast(error.message);}));
+        $('ask-list').addEventListener('click', event => void onClick(event).catch(report));
+        $('ask-list').addEventListener('scroll', () => closeMenu(), {passive: true});
+        window.addEventListener('resize', () => closeMenu());
+        document.addEventListener('pointerdown', event => {if (menu && !menu.box.contains(event.target) && !menu.button.contains(event.target)) closeMenu();}, true);
         $('ask-add').addEventListener('click', () => setView('paste'));
         $('ask-back').addEventListener('click', () => setView('list'));
         $('ask-helper').addEventListener('click', () => setView('help'));
@@ -367,7 +407,7 @@ const noteAskInbox = (() => {
         $('ask-bookmark').addEventListener('click', event => {event.preventDefault(); showPreviewModeToast('請用滑鼠按住這顆按鈕，拖到瀏覽器上面的書籤列。');});
         try {new BroadcastChannel('nd-ask').onmessage = () => void pull({force: true});} catch (_) {}
         $('ask-reconnect').addEventListener('click', () => noteAuth.request('').then(() => pull({force: true}), () => {}));
-        document.addEventListener('keydown', event => {if (event.key === 'Escape' && isOpen() && !event.isComposing && !$('imageViewer')?.classList.contains('active')) {event.preventDefault(); if (view !== 'list') setView('list'); else close();}});
+        document.addEventListener('keydown', event => {if (event.key === 'Escape' && isOpen() && !event.isComposing && !$('imageViewer')?.classList.contains('active')) {event.preventDefault(); if (menu) closeMenu(true); else if (view !== 'list') setView('list'); else close();}});
         window.addEventListener('note-editor-closed', event => void editorClosed(event));
         window.addEventListener('nd-ask-saved', () => void pull({force: true}));
         window.addEventListener('focus', () => void pull());
