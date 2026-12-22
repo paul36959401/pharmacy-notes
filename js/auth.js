@@ -81,12 +81,13 @@ const noteAuth = (() => {
     }
     /* Renew before the hour runs out. Browsers only allow the Google window during a click,
        so when less than 10 minutes are left (or it already ran out), the next click on a
-       button renews it. Clicks inside the note text are skipped so typing is never interrupted. */
+       button renews it. Clicks inside the note text are skipped so typing is never interrupted; so are the setup steps
+       (data-no-renew): they need no sign-in, and a window that opens takes the focus away, so copying would fail. */
     let lastRenew = 0;
     document.addEventListener('click', event => {
         if (!window.google?.accounts?.oauth2) return;
         const target = event.target instanceof Element ? event.target : null;
-        if (!target || target.closest('[contenteditable="true"], input, textarea, select, #auth-reconnect')) return;
+        if (!target || target.closest('[contenteditable="true"], input, textarea, select, #auth-reconnect, [data-no-renew]')) return;
         if (!target.closest('button, a, summary, label, [role="button"], [data-on-click]')) return;
         const left = expiresAt - Date.now();
         if (left > 10 * 60000 || Date.now() - lastRenew < 60000) return;

@@ -268,6 +268,9 @@ try {
     await page.goto(BASE + 'ask.html?setup=photos'); await pc.context.grantPermissions(['clipboard-read', 'clipboard-write']);
     check('setup page: the steps for the photo album are open', await page.locator('#photo-setup[open]').count() === 1); await page.waitForTimeout(300); await page.click('#photo-copy'); await page.waitForFunction(() => /已複製/.test(document.getElementById('photo-copied').textContent));
     check('setup page: one press copies the whole 小程式', (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r/g, '') === await readFile(join(SITE, 'tools/photo-inbox.gs'), 'utf8')); if (SHOTS) await page.screenshot({path: SHOTS + '/pc-photo-setup.png', fullPage: true});
+    const guest = await device('guest'); await guest.context.grantPermissions(['clipboard-read', 'clipboard-write']); await guest.page.goto(BASE + 'ask.html?setup=photos'); await guest.page.waitForFunction(() => window.google?.accounts?.oauth2);
+    await guest.page.click('#photo-copy'); await guest.page.waitForFunction(() => /已複製/.test(document.getElementById('photo-copied').textContent)); await guest.page.click('#ask-setup summary'); await guest.page.click('#ask-copy'); await guest.page.waitForTimeout(300);
+    check('setup page without a sign-in: copying works and no Google window opens', !(await guest.page.evaluate(() => window.__tokenRequests))); await guest.context.close();
     await small.goto(BASE + 'ask.html?setup=photos'); await small.waitForTimeout(300); if (SHOTS) await small.screenshot({path: SHOTS + '/phone-photo-setup.png', fullPage: true});
     check('setup page on the phone: nothing sticks out sideways', await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 } catch (error) {check('test ran to the end', false, String(error.stack || error).slice(0, 900));}
