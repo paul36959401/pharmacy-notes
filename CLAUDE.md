@@ -26,7 +26,7 @@
     `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
   - Nothing goes into a note by itself: 放成摺疊筆記 fills the normal editor (question + pictures, the answer inside a 摺疊區
     「AI 回答（待確認）」, so AI text stays apart from his own); `note-editor-closed` (60-persistence.js) then marks it done. The
-    便條紙 made by v48–v50 (`html` field) are still shown by `99-ai-assistant.js`.
+    便條紙 made by v48–v50 (`html` field) are still shown by `99-structure.js`.
   - The row under an open question stays quiet (the owner found the first version too busy): one line, one coloured button; new
     options go into the ⋯ menu (`openMenu`), not into the row.
   - Google changes its page: `ask.js` relies on `data-subtree="aimc"`, `data-container-id="main-col"`, `span.VndcI`,
@@ -35,7 +35,8 @@
 - 摺疊區 (`src/app/32-note-folds.js`): saved as plain `<details><summary>`; while editing they are `.note-fold` boxes (`toEditor` /
   `toSaved`, untouched ones round-trip exactly) because browsers cannot edit a `<summary>` properly. Keys go through one
   `beforeinput` handler: a single Backspace/Delete never removes or joins a fold. When you write notes for the owner he likes
-  these for original questions and answers. Test: `node test/harness.mjs test/folds.js` (all must PASS).
+  these for original questions and answers. `follow()`: a fold opened by hand scrolls into view 0.22 s later (reading and
+  editing; later than a double press, and never when it can all be seen). Test: `node test/harness.mjs test/folds.js` (all must PASS).
 - localStorage is small (5 MB for the whole site) and must stay nearly empty: the emergency copy of a subject (`<scope>:draft`,
   `writeTail`) is removed by `dropTail` / `dropOtherTails` once IndexedDB has it. When it was full, every setting silently failed.
 - Copies in the browser: `tidyCache()` (50-drive-transport.js, called by `tidyThisDevice` in 60-persistence.js 40 s after start
@@ -66,8 +67,16 @@
   actions run on mouseup with preventDefault (no auto-scroll, no paste). Side buttons unchanged (`10-notes-and-filters.js`).
   Right button held on the selected text in the editor + wheel = mouse palette (`startMouseColorChord`, same palette as
   Alt+F, or Alt+H if the last mouse action on that selection was the highlighter); let go = `finishEditorColorChord()`.
-  Right-click menu in the editor has 清除文字色／清除螢光筆 (`clearEditorSelectionColor`; turns <mark> into pale-yellow
+  The crossed-out dots in 右鍵小工具列 = `clearEditorSelectionColor` (turns <mark> into pale-yellow
   spans first so only the selected part loses its highlight; one undo step).
+- 右鍵小工具列 (`src/app/99-context-menu.js`, `#quick-menu`): the owner wants to edit with one hand on the mouse. Right-click
+  in `#modal-text` = small icon bar (keep it small, icons only, about 297 × 80 px: he found the old text menu in the way);
+  `place()` never puts it on the selected words; it stays open for several actions; ▾ grows away from the words. Second
+  right-click = symbol keyboard, third = closed. Reading: 查結構／複製 only. Every button calls the toolbar's own function
+  through `change()` (selection kept, one undo step, no scrolling). Test: `node test/harness.mjs test/quick-menu.js`.
+- 查結構 (`src/app/99-structure.js`): PubChem by English name, Chinese names through Wikidata (`haswbstatement:P662`, exact label or
+  alias only, otherwise similar names as buttons). No AI and no key: the built-in 問 AI (Gemini) was removed in v52 at the
+  owner's request, do not bring it back. The same file shows the old 便條紙 (`nd-ai-notes-<book>.json`, stars on paragraphs).
 - Tag (分類) windows have a search box (`applyCategorySearch` in `10-notes-and-filters.js`, re-applied after every redraw).
   The window must not change size while searching (the owner finds it flashy): `lockCategoryWindowSize` sets min-heights
   on open from the layout size (offsetHeight minus padding; not getBoundingClientRect, the opening zoom animation would

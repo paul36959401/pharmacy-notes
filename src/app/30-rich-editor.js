@@ -816,6 +816,8 @@
         wrapper.addEventListener('mousedown', event => {
             const cell = event.target.closest('th, td');
             if (!cell || !wrapper.contains(cell)) return;
+            // Right-click on cells that are selected: they stay selected (右鍵小工具列 works on all of them).
+            if (event.button === 2 && getSelectedTableCells().includes(cell) && getBulkFormatTableCells().length) {event.preventDefault(); return;}
 
             const selectionMode = wrapper.classList.contains('cell-selection-mode');
 

@@ -322,28 +322,58 @@ html[data-theme="dark"] ::selection {
 .backup-row span {color: #78716c; font-size: .85rem;}
 .backup-empty {color: #78716c;}
 
-/* ---------- 問 AI ---------- */
-.ai-menu {position: fixed; z-index: 4400; display: flex; flex-direction: column; min-width: 150px; padding: 5px; border: 1px solid #d6d3d1; border-radius: 12px; background: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.18); font-size: .92rem;}
-.ai-menu button {padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: #1c1917; font: inherit; text-align: left; cursor: pointer;}
-.ai-menu button:hover, .ai-menu button:focus-visible {background: #f0fdfa; color: #0f766e;}
-.ai-menu button[data-ai-menu="ask"] {font-weight: 700; color: #0f766e;}
-.ai-menu small {padding: 4px 12px 2px; color: #a8a29e; font-size: .75rem;}
-.ai-panel {position: fixed; z-index: 4300; top: 76px; right: 18px; width: min(440px, calc(100vw - 24px)); max-height: min(78vh, 760px); display: flex; flex-direction: column; border: 1px solid #99f6e4; border-radius: 16px; background: #fff; box-shadow: 0 18px 50px rgba(15,118,110,.22); font-size: .95rem; color: #1c1917;}
-.ai-panel[hidden] {display: none;}
-.ai-head {display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid #ccfbf1; cursor: move; user-select: none;}
-.ai-head b {color: #0f766e;}
-.ai-sub-title {margin-right: auto; color: #a8a29e; font-size: .8rem;}
-.ai-head button {padding: 4px 10px; border: 1px solid #e7e5e4; border-radius: 999px; background: #fff; color: #57534e; font: inherit; font-size: .82rem; cursor: pointer;}
-.ai-topic {display: flex; gap: 8px; align-items: baseline; padding: 8px 12px 2px;}
-.ai-topic span {flex: none; color: #78716c; font-size: .8rem;}
-.ai-topic b {overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;}
-.ai-quick {display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px;}
-.ai-quick button, .ai-actions button, .ai-note button {padding: 5px 11px; border: 1px solid #5eead4; border-radius: 999px; background: #f0fdfa; color: #0f766e; font: inherit; font-size: .85rem; cursor: pointer;}
-.ai-actions button:disabled {opacity: .7; cursor: default;}
-.ai-thread {position: relative; flex: 1; min-height: 80px; overflow: auto; padding: 4px 12px 8px; overscroll-behavior: contain;}
-.ai-msg {margin: 8px 0;}
-.ai-user .ai-body {margin-left: auto; width: fit-content; max-width: 90%; padding: 6px 11px; border-radius: 12px 12px 4px 12px; background: #e0f2fe; color: #0c4a6e;}
-.ai-bot .ai-body {padding: 8px 11px; border-radius: 12px; background: #fafaf9; border: 1px solid #f5f5f4; line-height: 1.6; overflow-x: auto;}
+/* ---------- 右鍵小工具列（99-context-menu.js） ---------- */
+#quick-menu {position: fixed; z-index: 4400; box-sizing: border-box; display: grid; gap: 2px; max-width: calc(100vw - 12px); padding: 4px; border: 1px solid #d3dcd7; border-radius: 9px; background: #fff; box-shadow: 0 6px 20px rgba(15,23,42,.16); color: #334155; font-size: 12px; line-height: 1; user-select: none; -webkit-user-select: none; cursor: move;}
+#quick-menu .quick-row, #quick-menu .quick-group {display: flex; align-items: center; gap: 1px;}
+#quick-menu button {display: inline-flex; align-items: center; justify-content: center; flex: none; width: 23px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer;}
+#quick-menu button:hover {background: #edf3f0;}
+#quick-menu button.on {background: #dcefe5; color: #1f6b45;}
+#quick-menu button:disabled {opacity: .32; background: none; cursor: default;}
+#quick-menu button sup {margin: -5px 0 0 -1px; font-size: 10px; font-weight: 700; line-height: 1;}
+#quick-menu .quick-arrow {font-size: 14px; font-weight: 600;}
+#quick-menu .quick-split {flex: none; width: 1px; height: 14px; margin: 0 3px; background: #e2e8e5;}
+#quick-menu .quick-last {display: grid; gap: 1px; justify-items: center;}
+#quick-menu .quick-last::after {content: ""; width: 14px; height: 3px; border-radius: 2px; background: var(--colour); box-shadow: 0 0 0 .5px rgba(15,23,42,.25);}
+#quick-menu .quick-last .fas {font-size: 12px;}
+#quick-menu .quick-swatch {width: 15px; height: 15px; margin: 0 1.5px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15,23,42,.14);}
+#quick-menu .quick-swatch:hover {box-shadow: 0 0 0 2px #94a3b8;}
+#quick-menu .quick-swatch.active {box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #2563eb;}
+#quick-menu .quick-none {background: linear-gradient(to top right, transparent 45%, #dc2626 45%, #dc2626 55%, transparent 55%), #fff;}
+#quick-menu .quick-none:hover {background: linear-gradient(to top right, transparent 45%, #dc2626 45%, #dc2626 55%, transparent 55%), #fff;}
+#quick-menu .quick-swatch:disabled {background-image: none;}
+#quick-menu .quick-more {width: 17px; font-size: 10px;}
+#quick-menu .quick-more[aria-expanded="true"] {background: #edf3f0;}
+#quick-menu .quick-extra {flex-wrap: wrap; row-gap: 4px; width: 0; min-width: 100%; box-sizing: border-box; padding: 4px 3px 1px; border-top: 1px solid #edf1ef;}
+#quick-menu.quick-up .quick-extra {order: -1; padding: 1px 3px 4px; border-top: 0; border-bottom: 1px solid #edf1ef;}
+#quick-menu.quick-read button {width: auto; gap: 5px; padding: 0 8px; font-size: 12.5px;}
+
+/* ---------- 查結構圖（99-structure.js） ---------- */
+.structure-panel {position: fixed; z-index: 4300; top: 76px; right: 18px; width: min(320px, calc(100vw - 24px)); max-height: min(78vh, 640px); display: flex; flex-direction: column; border: 1px solid #b9d6c7; border-radius: 14px; background: #fff; box-shadow: 0 14px 40px rgba(15,23,42,.2); font-size: .92rem; color: #1c1917;}
+.structure-panel[hidden] {display: none;}
+.structure-panel header {display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid #e3ece7; color: #2f6f4c; cursor: move; user-select: none; -webkit-user-select: none;}
+.structure-panel header button {padding: 2px 6px; border: 0; background: none; color: #78716c; font: inherit; cursor: pointer;}
+.structure-panel form {display: flex; gap: 6px; padding: 10px 12px 4px;}
+.structure-panel input {flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid #d6d3d1; border-radius: 9px; background: #fff; color: inherit; font: inherit;}
+.structure-panel form button {flex: none; padding: 0 14px; border: 0; border-radius: 9px; background: #2f6f4c; color: #fff; font: inherit; cursor: pointer;}
+#structure-result {overflow: auto; padding: 6px 12px 12px; line-height: 1.6;}
+#structure-result p {margin: .3em 0;}
+#structure-result > button, .structure-near button {margin-top: 8px; padding: 5px 12px; border: 1px solid #b9d6c7; border-radius: 999px; background: #fff; color: #2f6f4c; font: inherit; font-size: .86rem; cursor: pointer;}
+#structure-result > button:disabled {opacity: .7; cursor: default;}
+.structure-near {display: flex; flex-wrap: wrap; gap: 0 6px;}
+.structure-wait {color: #a8a29e;}
+.structure-error {color: #b91c1c;}
+.ai-structure {margin: 0; text-align: center;}
+.ai-structure img {max-width: 100%; width: 260px; height: auto; background: #fff;}
+.ai-structure figcaption {font-size: .85rem; color: #57534e;}
+.ai-structure a {color: #0f766e;}
+@media (max-width: 700px) {
+  .structure-panel {top: auto !important; left: 0 !important; right: 0 !important; bottom: 0; width: 100%; max-height: 72vh; border-radius: 16px 16px 0 0;}
+  .structure-panel header {cursor: default;}
+  .structure-panel input {font-size: 16px;}
+}
+@media (min-width: 651px) {#noteModal .phone-only-tool {display: none;}}
+
+/* The text of old AI answers (便條紙) */
 .ai-body p {margin: .3em 0;}
 .ai-body h4 {margin: .6em 0 .2em; color: #0f766e; font-size: .98rem;}
 .ai-body ul, .ai-body ol {margin: .2em 0; padding-left: 1.3em;}
@@ -352,29 +382,7 @@ html[data-theme="dark"] ::selection {
 .ai-body th, .ai-body td {padding: 4px 7px; border: 1px solid #e7e5e4; vertical-align: top;}
 .ai-body th {background: #f0fdfa;}
 .ai-body code {padding: 0 4px; border-radius: 4px; background: #f5f5f4;}
-.ai-actions {display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;}
 .ai-note {margin: 6px 0 0; color: #78716c; font-size: .82rem;}
-.ai-note button {margin-left: 6px; padding: 2px 9px; font-size: .78rem;}
-.ai-wait {color: #a8a29e;}
-.ai-error {color: #b91c1c;}
-.ai-history {padding-left: 1em;}
-.ai-history button {padding: 2px 0; border: 0; background: none; color: #0f766e; font: inherit; text-align: left; cursor: pointer;}
-.ai-settings label {display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: .88rem; color: #57534e;}
-.ai-settings input {padding: 7px 9px; border: 1px solid #d6d3d1; border-radius: 8px; font: inherit;}
-.ai-form {display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #ccfbf1;}
-.ai-form textarea {flex: 1; resize: none; padding: 7px 9px; border: 1px solid #d6d3d1; border-radius: 10px; font: inherit;}
-.ai-form button {padding: 0 14px; border: 0; border-radius: 10px; background: #0f766e; color: #fff; font: inherit; cursor: pointer;}
-.ai-foot {padding: 0 12px 9px; color: #a8a29e; font-size: .75rem;}
-.ai-structure {margin: 0; text-align: center;}
-.ai-structure img {max-width: 100%; width: 260px; height: auto; background: #fff;}
-.ai-structure figcaption {font-size: .85rem; color: #57534e;}
-.ai-structure a {color: #0f766e;}
-@media (max-width: 700px) {
-  .ai-panel {top: auto !important; left: 0 !important; right: 0 !important; bottom: 0; width: 100%; max-height: 72vh; border-radius: 16px 16px 0 0;}
-  .ai-head {cursor: default;}
-}
-.ai-dock-button {font-weight: 700; color: #0f766e !important;}
-@media (pointer: fine) {.ai-dock-button {display: none !important;}}
 
 /* AI 便條紙: a star on the paragraph; the note's own text is unchanged. */
 .ai-sticky-anchor {position: relative;}

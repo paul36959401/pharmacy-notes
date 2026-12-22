@@ -12,11 +12,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v51">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v51">
-<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v51">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v51">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v51">
+<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v52">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v52">
+<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v52">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v52">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v52">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -142,6 +142,7 @@
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="insertNoteFold" data-tool-label="摺疊區" data-tool-detail="把選取的行收進可以打開／收起的摺疊區；沒選取就新增一個" aria-label="摺疊區"><i class="fas fa-fold" aria-hidden="true"></i></button>
                 <button type="button" data-on-mousedown="rememberEditorSelection" data-prevent data-on-click="openNoteLinkModal" data-tool-label="連結筆記" data-tool-detail="連到網站裡的另一則筆記" aria-label="連結筆記"><i class="fas fa-link" aria-hidden="true"></i></button>
                 <button type="button" id="editor-math" class="editor-math-button" data-tool-label="公式" data-tool-detail="分數、根號、上下標、化學式；也可以打 $$公式$$" aria-label="公式"><span class="editor-math-icon" aria-hidden="true">∑</span></button>
+                <button type="button" id="editor-structure" class="phone-only-tool" data-tool-label="查結構圖" data-tool-detail="選取藥名再按" aria-label="查結構圖"><i class="fas fa-hexagon" aria-hidden="true"></i></button>
                 <div class="toolbar-divider"></div>
                 <div class="color-memory-group" data-phone="3">
                     <div class="color-control">
@@ -497,10 +498,10 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-22-pages-v51"></script>
-<script src="js/auth.js?v=2026-12-22-pages-v51"></script>
-<script src="js/drive-server.js?v=2026-12-22-pages-v51"></script>
-<script src="js/ask-box.js?v=2026-12-22-pages-v51"></script>
-<script src="js/boot.js?v=2026-12-22-pages-v51"></script>
+<script src="js/config.js?v=2026-12-22-pages-v52"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v52"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v52"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v52"></script>
+<script src="js/boot.js?v=2026-12-22-pages-v52"></script>
 </body>
 </html>

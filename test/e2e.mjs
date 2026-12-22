@@ -374,62 +374,33 @@ try {
         check(offline.banner && !offline.gate && offline.notes === notesOnline && notesOnline > 0, 'opens offline from this device, without sign-in: ' + JSON.stringify({...offline, notesOnline}));
         await pwa.context.close();
     }
-    // 問 AI: right-click menu, Gemini answer, remembered answers, PubChem structure, sticky notes.
+    // 便條紙 (structures, and the AI answers kept from before v52): star on the paragraph, drag, popover, moved text, delete.
+    // (右鍵小工具列 and 查結構 themselves: test/quick-menu.js)
     {
-        const geminiBodies = [];
         const cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
-        await context.route('https://generativelanguage.googleapis.com/**', async route => {
-            const r = route.request();
-            if (r.method() === 'OPTIONS') return route.fulfill({status: 204, headers: cors});
-            if (r.headers()['x-goog-api-key'] !== 'test-gemini-key') return route.fulfill({status: 400, headers: {...cors, 'content-type': 'application/json'}, body: JSON.stringify({error: {message: 'API key not valid. Please pass a valid API key.'}})});
-            if (r.method() === 'GET') return route.fulfill({status: 200, headers: {...cors, 'content-type': 'application/json'}, body: JSON.stringify({models: [{name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent']}]})});
-            const body = r.postData(); geminiBodies.push(body);
-            if (r.url().includes(':generateContent')) return route.fulfill({status: 200, headers: {...cors, 'content-type': 'application/json'}, body: JSON.stringify({candidates: [{content: {parts: [{text: '{"name":"Omeprazole","single":true}'}]}}]})});
-            const chunk = text => 'data: ' + JSON.stringify({candidates: [{content: {parts: [{text}]}}]}) + '\r\n\r\n';
-            return route.fulfill({status: 200, headers: {...cors, 'content-type': 'text/event-stream'}, body: chunk('## 分類\n- **PPI**（質子幫浦抑制劑）\n') + chunk('## 機轉\n- 不可逆抑制 H+/K+ ATPase\n\n| 項目 | 內容 |\n|---|---|\n| 前驅藥 | 是 |\n')});
-        });
         await context.route('https://pubchem.ncbi.nlm.nih.gov/**', async route => {
             const url = route.request().url();
             if (url.includes('/PNG')) return route.fulfill({status: 200, headers: {...cors, 'content-type': 'image/png'}, body: Buffer.from(inlineImg.split(',')[1], 'base64')});
             if (/name\/Omeprazole\//i.test(url)) return route.fulfill({status: 200, headers: {...cors, 'content-type': 'application/json'}, body: JSON.stringify({PropertyTable: {Properties: [{CID: 4594, Title: 'Omeprazole', MolecularFormula: 'C17H19N3O3S'}]}})});
             return route.fulfill({status: 404, headers: cors, body: 'not found'});
         });
+        // An answer kept by the old 問 AI.
+        const rootId = [...drive.files.values()].find(f => f.name === '藥學筆記雲端工作台').id;
+        drive.add({name: 'nd-ai-notes-pharmacology.json', mimeType: 'application/json', parents: [rootId], content: JSON.stringify({schema: 1, book: 'pharmacology', items: [{id: 'old-1', noteId: 'n1', quote: 'Omeprazole', prefix: '', suffix: '', question: '重點整理', answer: '## 分類\n- **PPI**（質子幫浦抑制劑）\n\n| 項目 | 內容 |\n|---|---|\n| 前驅藥 | 是 |', model: 'gemini', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z'}]})});
         await page.reload(); await signInAndWait(page);
         await page.waitForFunction(() => noteDriveCloud.state().loaded, null, {timeout: 60000});
         if (!await page.$('#text-n1')) {await page.fill('#search-input', 'Omeprazole'); await page.waitForTimeout(800);}
         const before = await page.evaluate(() => notesData.find(x => x.id === 'n1').text);
-        // Right-click without a selection: no AI menu (the browser's own menu).
-        await page.click('#text-n1', {button: 'right', position: {x: 3, y: 3}});
-        check(!await page.$('.ai-menu'), 'right-click without selecting text shows no AI menu');
-        await page.evaluate(() => {const b = document.querySelector('#text-n1 b'); const r = document.createRange(); r.selectNodeContents(b); getSelection().removeAllRanges(); getSelection().addRange(r);});
-        const box = await (await page.$('#text-n1 b')).boundingBox();
-        await page.mouse.click(box.x + 5, box.y + 5, {button: 'right'});
-        await page.waitForSelector('.ai-menu', {timeout: 3000});
-        await page.screenshot({path: '/tmp/ai-menu.png'});
-        check(await page.$$eval('.ai-menu button', b => b.map(x => x.textContent).join('|')).then(s => /問 AI/.test(s) && /結構圖/.test(s)), 'select text + right-click shows the 問 AI menu');
-        await page.click('[data-ai-menu="ask"]');
-        await page.waitForSelector('#ai-panel:not([hidden]) #ai-key', {timeout: 10000});
-        check(await page.textContent('#ai-topic') === 'Omeprazole', 'AI window opens with the selected words as the topic');
-        await page.fill('#ai-key', 'test-gemini-key');
-        await page.click('#ai-save');
-        await page.waitForFunction(() => /已儲存/.test(document.getElementById('ai-settings-msg')?.textContent || ''), null, {timeout: 10000});
-        const settingsFile = [...drive.files.values()].find(f => f.name === 'nd-ai-settings.json');
-        check(settingsFile && JSON.parse(settingsFile.content).key === 'test-gemini-key', 'Gemini key is saved in the owner\'s Drive (not in the site code)');
-        await page.click('[data-ai-quick="0"]');
-        await page.waitForSelector('.ai-bot [data-ai-answer="stick"]', {timeout: 15000});
-        const answerHtml = await page.$eval('.ai-bot:last-child .ai-body', el => el.innerHTML);
-        check(/<h4>分類<\/h4>/.test(answerHtml) && /<table>/.test(answerHtml) && /<b>PPI<\/b>/.test(answerHtml), 'streamed answer is shown with headings, lists and a table');
-        check(geminiBodies.length === 1 && /Omeprazole/.test(geminiBodies[0]) && !/Prodrug|弱鹼性/.test(geminiBodies[0]), 'only the selected words go to Gemini, not the note');
-        await page.screenshot({path: '/tmp/ai-panel.png'});
-        await page.click('.ai-bot:last-child [data-ai-answer="stick"]');
-        await page.waitForFunction(() => /已貼到筆記/.test(document.querySelector('.ai-bot:last-child [data-ai-answer="stick"]')?.textContent || ''), null, {timeout: 15000});
         const stickyFile = () => JSON.parse([...drive.files.values()].find(f => f.name === 'nd-ai-notes-pharmacology.json').content);
-        const after = await page.evaluate(() => notesData.find(x => x.id === 'n1').text);
-        const star = await page.evaluate(() => {const s = document.querySelector('#text-n1 .ai-sticky-star'); return s ? s.parentElement.tagName : null;});
-        check(stickyFile().items.length === 1 && stickyFile().items[0].quote === 'Omeprazole' && after === before && star === 'P', 'sticky note saved separately; star on the paragraph; note text unchanged (' + star + ')');
+        await page.waitForSelector('#text-n1 .ai-sticky-star', {timeout: 30000});
+        const star = await page.evaluate(() => document.querySelector('#text-n1 .ai-sticky-star').parentElement.tagName);
+        await page.$eval('#text-n1 .ai-sticky-star', el => el.scrollIntoView({block: 'center'})); await page.waitForTimeout(200);
+        await page.click('#text-n1 .ai-sticky-star'); await page.waitForSelector('.ai-pop');
+        const answerHtml = await page.$eval('.ai-pop', el => el.innerHTML); await page.keyboard.press('Escape');
+        check(star === 'P' && /AI 便條紙/.test(answerHtml) && /<h4>分類<\/h4>/.test(answerHtml) && /<table>/.test(answerHtml) && /<b>PPI<\/b>/.test(answerHtml), 'an old AI answer is still there: star on the paragraph, opens with headings and table');
         // Stars can be dragged (saved with the sticky); a plain click still opens it; the popover can be moved; 星星歸位 resets.
         {
-            await page.evaluate(() => noteAi.close());
+            await page.evaluate(() => noteStructure.close());
             await page.$eval('#text-n1 .ai-sticky-star', el => el.scrollIntoView({block: 'center'})); await page.waitForTimeout(200);
             await page.waitForSelector('#text-n1 .ai-sticky-star', {state: 'visible'}); await page.waitForTimeout(300);
             const s = await page.locator('#text-n1 .ai-sticky-star').boundingBox();
@@ -456,22 +427,20 @@ try {
             const home = await page.$eval('#text-n1 .ai-sticky-star', el => el.style.translate);
             check(kept === moved.translate && Math.round(before.x - after.x) === 150 && Math.round(after.y - before.y) === 80 && home === '' && stickyFile().items[0].pos === null,
                 'moved star stays after reopening; popover drags by its title; 星星歸位 resets: ' + JSON.stringify({kept, dx: before.x - after.x, home}));
-            await page.evaluate(() => noteAi.open({text: 'Omeprazole', noteId: 'n1', quote: 'Omeprazole', prefix: '', suffix: ''}));
         }
-        // Same question again: remembered, no new request.
-        await page.click('[data-ai-quick="0"]');
-        await page.waitForSelector('.ai-bot:last-child .ai-note', {timeout: 5000});
-        check(geminiBodies.length === 1, 'asking the same question again shows the remembered answer (no new request)');
-        // Structure from PubChem.
-        await page.click('#ai-panel [data-ai="structure"]');
-        await page.waitForSelector('.ai-structure img', {timeout: 10000});
-        await page.waitForTimeout(300); await page.screenshot({path: '/tmp/ai-structure.png'});
-        await page.click('#ai-panel [data-ai="close"]');
-        await page.screenshot({path: '/tmp/ai-star.png'});
-        await page.click('#text-n1 .ai-sticky-star'); await page.waitForSelector('.ai-pop'); await page.screenshot({path: '/tmp/ai-pop.png'}); await page.keyboard.press('Escape');
-        const img = await page.$eval('.ai-structure img', i => i.src);
-        check(/pubchem\.ncbi\.nlm\.nih\.gov\/rest\/pug\/compound\/cid\/4594\/PNG/.test(img) && /PubChem（CID 4594）/.test(await page.textContent('.ai-structure figcaption')), 'structure image comes from PubChem: ' + img);
-        await page.evaluate(() => noteAi.close());
+        // A structure from PubChem joins it.
+        await page.evaluate(() => {const b = document.querySelector('#text-n1 b'), r = document.createRange(); r.selectNodeContents(b); getSelection().removeAllRanges(); getSelection().addRange(r);});
+        const box = await (await page.$('#text-n1 b')).boundingBox();
+        await page.mouse.click(box.x + 5, box.y + 5, {button: 'right'});
+        await page.click('#quick-menu [data-quick="structure"]');
+        await page.waitForSelector('#structure-panel .ai-structure img', {timeout: 10000});
+        const img = await page.$eval('#structure-panel .ai-structure img', i => i.src);
+        check(/pubchem\.ncbi\.nlm\.nih\.gov\/rest\/pug\/compound\/cid\/4594\/PNG/.test(img) && /PubChem（CID 4594）/.test(await page.textContent('#structure-panel figcaption')), 'structure image comes from PubChem: ' + img);
+        await page.click('[data-structure="stick"]');
+        await page.waitForFunction(() => /已貼到筆記/.test(document.querySelector('[data-structure="stick"]')?.textContent || ''), null, {timeout: 15000});
+        const after = await page.evaluate(() => notesData.find(x => x.id === 'n1').text);
+        check(stickyFile().items.length === 2 && stickyFile().items[1].quote === 'Omeprazole' && after === before, 'the structure is kept as a sticky note, note text unchanged');
+        await page.evaluate(() => noteStructure.close());
         // Text changed → the star moves to the note's top-right corner; it can be deleted.
         await page.evaluate(() => {const n = notesData.find(x => x.id === 'n1'); n.text = n.text.replace('Omeprazole', 'Esomeprazole 改寫'); filterNotes();});
         await page.waitForTimeout(300);
@@ -479,13 +448,11 @@ try {
         await page.click('.note-item[data-id="n1"] .ai-sticky-star');
         await page.waitForSelector('.ai-pop [data-pop="delete"]');
         check(await page.evaluate(() => !document.getElementById('noteModal').classList.contains('active')), 'clicking the star opens the sticky note, not the editor');
-        await page.click('.ai-pop [data-pop="delete"]');
+        for (let i = 0; i < 2; i++) {await page.click('.ai-pop [data-pop="delete"]'); await page.waitForTimeout(1200);}
         await page.waitForFunction(() => !document.querySelector('.note-item[data-id="n1"] .ai-sticky-star'), null, {timeout: 15000});
-        check(stickyFile().items[0].deleted === true, 'a sticky note can be deleted');
+        check(stickyFile().items.every(item => item.deleted === true), 'a sticky note can be deleted');
         await page.evaluate(n1 => {notesData.find(x => x.id === 'n1').text = n1; filterNotes();}, before);
         await page.fill('#search-input', ''); await page.evaluate(() => filterNotes()); await page.waitForTimeout(500);
-        await page.setViewportSize({width: 390, height: 800}); await page.evaluate(() => {noteAi.open({text: 'Omeprazole', noteId: 'n1', quote: 'Omeprazole', prefix: '', suffix: ''}); noteAi.ask('「Omeprazole」：請條列說明分類、作用機轉、主要用途、重要副作用與交互作用，以及國考常考點。', 'quick');});
-        await page.waitForTimeout(800); await page.screenshot({path: '/tmp/ai-phone.png'}); await page.evaluate(() => noteAi.close()); await page.setViewportSize({width: 1100, height: 900});
     }
     // 使用說明書: version in the header, features/shortcuts, Q&A, update history, search.
     {
@@ -1046,7 +1013,7 @@ try {
         const select = (from, to) => page.evaluate(([from, to]) => {const ed = document.getElementById('modal-text'); ed.focus(); const p = ed.querySelector('p'); const r = document.createRange();
             if (from === null) r.selectNodeContents(p); else {const t = p.querySelector('mark').firstChild; r.setStart(t, from); r.setEnd(t, to);}
             const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection(); const b = r.getClientRects()[0]; return {x: b.left + Math.min(10, b.width / 2), y: b.top + b.height / 2};}, [from, to]);
-        const menu = async (at, label) => {await page.mouse.click(at.x, at.y, {button: 'right'}); await page.waitForTimeout(200); const items = await page.evaluate(() => [...document.querySelectorAll('.ai-menu [data-ai-menu]')].map(b => b.textContent)); await page.click('.ai-menu button:has-text("' + label + '")'); await page.waitForTimeout(300); return items;};
+        const menu = async (at, label) => {await page.mouse.click(at.x, at.y, {button: 'right'}); await page.waitForTimeout(200); const items = await page.evaluate(() => [...document.querySelectorAll('#quick-menu button')].map(b => b.title)); await page.click('#quick-menu button[title="' + label + '"]'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); return items;};
         const items = await menu(await select(1, 2), '清除螢光筆');
         const part = await html();
         check(items.includes('清除文字色') && items.includes('清除螢光筆') && /<span style="background-color: rgb\(254, 240, 138\);">舊<\/span>黃<span style="background-color: rgb\(254, 240, 138\);">色<\/span>/.test(part), 'right-click menu in the editor: 清除螢光筆 on part of an old <mark> clears only that part (the rest stays pale yellow): ' + part);
@@ -1062,7 +1029,7 @@ try {
         const saved = await page.evaluate(() => [...editorColorMemory.textColor]);
         const at = await page.evaluate(() => {const ed = document.getElementById('modal-text'); ed.focus(); const t = ed.querySelector('p').firstChild; const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); const s = getSelection(); s.removeAllRanges(); s.addRange(r); rememberEditorSelection(); const b = r.getBoundingClientRect(); return {x: b.left + b.width / 2, y: b.top + b.height / 2};});
         await page.mouse.move(at.x, at.y); await page.mouse.down({button: 'right'});
-        await page.evaluate(() => document.querySelector('.ai-menu')?.remove());   // this test browser opens the menu on press; Windows only after letting go
+        await page.evaluate(() => noteQuickMenu.close());   // this test browser opens the menu on press; Windows only after letting go
         await page.mouse.wheel(0, 120); await page.waitForTimeout(250);
         const hint = await page.evaluate(() => {const h = document.getElementById('editor-color-cycle-hint'); return {shown: !h.hidden, label: h.querySelector('strong').textContent, color: h.dataset.color};});
         await page.mouse.up({button: 'right'}); await page.waitForTimeout(300);

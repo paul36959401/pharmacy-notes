@@ -354,7 +354,22 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
         const newSize = Math.max(1, Math.min(7, currentSize + step));
         document.execCommand('fontSize', false, String(newSize));
+        if (newSize === 3) dropNormalFontSize();
         rememberEditorSelection();
+    }
+    /* Size 3 is the browser's 16 px, a little smaller than the notes' own text: larger + smaller must give back exactly
+       the normal text, so the size is taken off instead (unless it sits inside other text with a size of its own). */
+    function dropNormalFontSize() {
+        const editor = document.getElementById('modal-text'), selection = getSelection();
+        if (!selection?.rangeCount || !editor.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+        const range = selection.getRangeAt(0), plain = [...editor.querySelectorAll('font[size="3"]')].filter(font => range.intersectsNode(font) && !font.parentElement.closest('font[size], [style*="font-size"]'));
+        if (!plain.length || range.collapsed) return;
+        const bookmark = createEditorSelectionBookmark(editor, range);
+        for (const font of plain) {
+            font.removeAttribute('size'); if (!font.getAttribute('style')) font.removeAttribute('style');
+            if (!font.attributes.length) font.replaceWith(...font.childNodes);
+        }
+        if (bookmark) removeEditorSelectionBookmark(bookmark, true);
     }
 
     function toggleUnorderedList() {

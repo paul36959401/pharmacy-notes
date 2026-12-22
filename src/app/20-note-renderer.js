@@ -227,7 +227,7 @@
         // 文字裡寫成 $$…$$ 的公式在畫面上直接排版（只影響顯示，不改存檔）；要在搜尋標示之前做。
         if (typeof noteMath !== 'undefined') list.querySelectorAll('.note-text').forEach(text => noteMath.convertDelimiters(text));
         noteSearchNavigation.decorate(list,{preserveViewport:options.background});
-        window.noteAiDecorate?.(list);
+        window.noteStickiesDecorate?.(list);
     }
 
     function openGalleryImageViewer(index) {

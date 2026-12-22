@@ -646,6 +646,14 @@ const noteDriveServer = (() => {
         });
     }
 
+    /* A small file that is not used any more: to the Drive trash (recoverable for 30 days). */
+    async function rootJsonTrash(name) {
+        guardWrite(); await ready();
+        const id = await rootJsonFile(name, false);
+        if (id) {await trashFile(id); rootFileIds.delete(name);}
+        return !!id;
+    }
+
     /* ---------- 題目暫存區 (questions asked to an AI, waiting to be turned into notes) ----------
        Folder 題目暫存區 in the workspace: one file per item (ask-<id>.json), written by the 小幫手 extension or by this
        site, so devices never overwrite each other. Marks that change later are outside the text, in appProperties:
@@ -1024,6 +1032,6 @@ const noteDriveServer = (() => {
         return root;
     }
     function setReadOnly(value) {readOnly = !!value;}
-    return {initialize, call, uploadBlob, downloadBlob, setReadOnly, isReadOnly: () => readOnly, rootJsonRead, rootJsonUpdate, ask,
+    return {initialize, call, uploadBlob, downloadBlob, setReadOnly, isReadOnly: () => readOnly, rootJsonRead, rootJsonUpdate, rootJsonTrash, ask,
         forgetPages: keys => keys.length ? pageCache.forget(keys) : Promise.resolve()};   // copies on this device only
 })();

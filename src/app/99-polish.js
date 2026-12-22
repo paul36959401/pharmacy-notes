@@ -40,7 +40,7 @@ const notePolish = (() => {
         }
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         if (!document.getElementById('sync-details')?.hidden) return;              // the sync panel closes itself
-        if (document.querySelector('#ai-panel:not([hidden])')?.contains(document.activeElement)) return;
+        if (document.querySelector('#structure-panel:not([hidden])')?.contains(document.activeElement)) return;
         const top = topWindow();
         if (!top || OWN_KEYS.has(top.id) || top.tagName === 'DIALOG') return;    // native dialogs close on Esc already
         if (top.id === 'noteModal' && noteImageEditor.isOpen()) return;

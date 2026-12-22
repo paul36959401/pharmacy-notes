@@ -5,7 +5,7 @@
 const noteSwipe = (() => {
     'use strict';
     let start = null, toastTimer = 0;
-    const blocked = target => target.closest?.('input, textarea, select, [contenteditable="true"], .ai-panel, .ai-pop, .note-category-stack, button, a');
+    const blocked = target => target.closest?.('input, textarea, select, [contenteditable="true"], .structure-panel, .ai-pop, .note-category-stack, button, a');
     function scrollsSideways(node, list) {
         for (let el = node instanceof Element ? node : node?.parentElement; el && el !== list; el = el.parentElement) {
             if (el.scrollWidth > el.clientWidth + 2 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;

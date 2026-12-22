@@ -2,12 +2,12 @@
 /* 滑鼠快捷鍵 — the owner likes to use the site with the mouse in one hand.
  * - Reading: hold the right button and turn the wheel = previous / next page (while searching:
  *   previous / next hit, like F3). Only then is the right-click menu skipped; a plain right-click
- *   still opens it (問 AI).
+ *   still opens it (查結構／複製, 99-context-menu.js).
  * - Note editor, text selected: left click on the selection = text colour, middle click on it =
  *   highlighter (both the colour used last). The same click again takes that colour off.
  *   Right button held on the selection + wheel = change the colour through the same palette as
  *   Alt+F (or Alt+H, when the last mouse action on that selection was the highlighter); let go = done.
- *   A plain right-click there has 清除文字色／清除螢光筆 in its menu (99-ai-assistant.js).
+ *   A plain right-click there opens the small tool bar (99-context-menu.js).
  * - Outside the editor: middle click = open / close 備忘錄 (a link keeps its own middle click).
  * Side buttons stay as they were (front = 新增／儲存, back = 返回一步). */
 const noteMouseShortcuts = (() => {

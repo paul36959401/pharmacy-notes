@@ -135,6 +135,27 @@ const noteFolds = (() => {
         if (open) noteMath.refit(fold);
         placeTools();
     }
+    /* A fold just opened by hand: what came out of it moves into view (at the end of the page it used to stay below the
+       screen). If everything fits: just far enough. Taller than the screen: its title goes to the top. Never moves when
+       it can all be seen already, and never against the finger. */
+    function follow(fold, room, scroller) {
+        const move = () => {
+            if (!fold.isConnected) return;
+            const box = fold.getBoundingClientRect(), {top, bottom} = room(), by = Math.min(box.bottom + 10 - bottom, box.top - top);
+            if (by > 4) scroller.scrollBy({top: by, behavior: 'smooth'});
+        };
+        // A moment later, so that a second press right after the first still lands on the title.
+        const timers = [setTimeout(move, 220), setTimeout(() => {stop(); move();}, 950)];   // again: pictures and formulas inside may have grown meanwhile
+        const keys = ['touchstart', 'wheel', 'pointerdown', 'keydown'], stop = () => {timers.forEach(clearTimeout); for (const type of keys) window.removeEventListener(type, stop, true);};
+        for (const type of keys) window.addEventListener(type, stop, {capture: true, passive: true});
+    }
+    const readingRoom = () => ({top: savedNoteStickyTopInset(), bottom: innerHeight - noteBrowse.bottomInset()});
+    const editorRoom = () => {const box = editor().getBoundingClientRect(); return {top: box.top + 6, bottom: box.bottom - 6};};
+    function onReadingClick(event) {
+        const details = event.target.closest?.('#note-list .note-text summary')?.parentElement;
+        if (details?.localName !== 'details' || details.open) return;   // (still folded now: it opens after this click)
+        setTimeout(() => {if (details.open) follow(details, readingRoom, window);}, 0);
+    }
     /* Make the place where this node is visible. */
     function reveal(node) {
         for (let fold = up(node, FOLD); fold; fold = fold.parentElement?.closest(FOLD)) if (bodyOf(fold)?.contains(node)) setOpen(fold, true);
@@ -381,7 +402,8 @@ const noteFolds = (() => {
         });
         root.addEventListener('compositionend', () => setTimeout(repair, 0));
         root.addEventListener('mousedown', event => {if (event.button === 0 && onMarker(event)) event.preventDefault();});
-        root.addEventListener('click', event => {const fold = event.button === 0 && onMarker(event); if (fold) {event.preventDefault(); setOpen(fold, !isOpen(fold));}});
+        root.addEventListener('click', event => {const fold = event.button === 0 && onMarker(event); if (fold) {event.preventDefault(); setOpen(fold, !isOpen(fold)); if (isOpen(fold)) follow(fold, editorRoom, root);}});
+        document.addEventListener('click', onReadingClick);
         tools = document.createElement('div'); tools.id = 'fold-tools'; tools.hidden = true;
         tools.innerHTML = '<button type="button" data-fold-action="open">拆開</button><button type="button" data-fold-action="delete">刪除</button>';
         tools.addEventListener('mousedown', event => event.preventDefault());   // the caret stays where it is

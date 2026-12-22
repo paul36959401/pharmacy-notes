@@ -355,7 +355,22 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
         const newSize = Math.max(1, Math.min(7, currentSize + step));
         document.execCommand('fontSize', false, String(newSize));
+        if (newSize === 3) dropNormalFontSize();
         rememberEditorSelection();
+    }
+    /* Size 3 is the browser's 16 px, a little smaller than the notes' own text: larger + smaller must give back exactly
+       the normal text, so the size is taken off instead (unless it sits inside other text with a size of its own). */
+    function dropNormalFontSize() {
+        const editor = document.getElementById('modal-text'), selection = getSelection();
+        if (!selection?.rangeCount || !editor.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+        const range = selection.getRangeAt(0), plain = [...editor.querySelectorAll('font[size="3"]')].filter(font => range.intersectsNode(font) && !font.parentElement.closest('font[size], [style*="font-size"]'));
+        if (!plain.length || range.collapsed) return;
+        const bookmark = createEditorSelectionBookmark(editor, range);
+        for (const font of plain) {
+            font.removeAttribute('size'); if (!font.getAttribute('style')) font.removeAttribute('style');
+            if (!font.attributes.length) font.replaceWith(...font.childNodes);
+        }
+        if (bookmark) removeEditorSelectionBookmark(bookmark, true);
     }
 
     function toggleUnorderedList() {
@@ -3617,7 +3632,7 @@ const noteActions = (() => {
         // 文字裡寫成 $$…$$ 的公式在畫面上直接排版（只影響顯示，不改存檔）；要在搜尋標示之前做。
         if (typeof noteMath !== 'undefined') list.querySelectorAll('.note-text').forEach(text => noteMath.convertDelimiters(text));
         noteSearchNavigation.decorate(list,{preserveViewport:options.background});
-        window.noteAiDecorate?.(list);
+        window.noteStickiesDecorate?.(list);
     }
 
     function openGalleryImageViewer(index) {
@@ -4568,6 +4583,8 @@ const noteActions = (() => {
         wrapper.addEventListener('mousedown', event => {
             const cell = event.target.closest('th, td');
             if (!cell || !wrapper.contains(cell)) return;
+            // Right-click on cells that are selected: they stay selected (右鍵小工具列 works on all of them).
+            if (event.button === 2 && getSelectedTableCells().includes(cell) && getBulkFormatTableCells().length) {event.preventDefault(); return;}
 
             const selectionMode = wrapper.classList.contains('cell-selection-mode');
 
@@ -6611,6 +6628,27 @@ const noteFolds = (() => {
         if (open) noteMath.refit(fold);
         placeTools();
     }
+    /* A fold just opened by hand: what came out of it moves into view (at the end of the page it used to stay below the
+       screen). If everything fits: just far enough. Taller than the screen: its title goes to the top. Never moves when
+       it can all be seen already, and never against the finger. */
+    function follow(fold, room, scroller) {
+        const move = () => {
+            if (!fold.isConnected) return;
+            const box = fold.getBoundingClientRect(), {top, bottom} = room(), by = Math.min(box.bottom + 10 - bottom, box.top - top);
+            if (by > 4) scroller.scrollBy({top: by, behavior: 'smooth'});
+        };
+        // A moment later, so that a second press right after the first still lands on the title.
+        const timers = [setTimeout(move, 220), setTimeout(() => {stop(); move();}, 950)];   // again: pictures and formulas inside may have grown meanwhile
+        const keys = ['touchstart', 'wheel', 'pointerdown', 'keydown'], stop = () => {timers.forEach(clearTimeout); for (const type of keys) window.removeEventListener(type, stop, true);};
+        for (const type of keys) window.addEventListener(type, stop, {capture: true, passive: true});
+    }
+    const readingRoom = () => ({top: savedNoteStickyTopInset(), bottom: innerHeight - noteBrowse.bottomInset()});
+    const editorRoom = () => {const box = editor().getBoundingClientRect(); return {top: box.top + 6, bottom: box.bottom - 6};};
+    function onReadingClick(event) {
+        const details = event.target.closest?.('#note-list .note-text summary')?.parentElement;
+        if (details?.localName !== 'details' || details.open) return;   // (still folded now: it opens after this click)
+        setTimeout(() => {if (details.open) follow(details, readingRoom, window);}, 0);
+    }
     /* Make the place where this node is visible. */
     function reveal(node) {
         for (let fold = up(node, FOLD); fold; fold = fold.parentElement?.closest(FOLD)) if (bodyOf(fold)?.contains(node)) setOpen(fold, true);
@@ -6857,7 +6895,8 @@ const noteFolds = (() => {
         });
         root.addEventListener('compositionend', () => setTimeout(repair, 0));
         root.addEventListener('mousedown', event => {if (event.button === 0 && onMarker(event)) event.preventDefault();});
-        root.addEventListener('click', event => {const fold = event.button === 0 && onMarker(event); if (fold) {event.preventDefault(); setOpen(fold, !isOpen(fold));}});
+        root.addEventListener('click', event => {const fold = event.button === 0 && onMarker(event); if (fold) {event.preventDefault(); setOpen(fold, !isOpen(fold)); if (isOpen(fold)) follow(fold, editorRoom, root);}});
+        document.addEventListener('click', onReadingClick);
         tools = document.createElement('div'); tools.id = 'fold-tools'; tools.hidden = true;
         tools.innerHTML = '<button type="button" data-fold-action="open">拆開</button><button type="button" data-fold-action="delete">刪除</button>';
         tools.addEventListener('mousedown', event => event.preventDefault());   // the caret stays where it is
@@ -11577,7 +11616,7 @@ const noteFloatingKeyboard=(()=>{
         phoneticRows.forEach((values,i)=>{const row=document.createElement('div');row.className='nk-key-row nk-letter-row';values.forEach((c,j)=>{const key=button(c,{nkPhonetic:c},'注音 '+c);const hint=document.createElement('small');hint.textContent=phoneticHints[i][j];key.append(hint);row.append(key);});$('nk-phonetic-grid').append(row);});
         const tone=button('一聲',{nkPhonetic:'ˉ'},'注音一聲（ˉ）');tone.className='nk-command';$('nk-phonetic-grid').lastChild.prepend(tone);
         const spaceRow=document.createElement('div');spaceRow.className='nk-key-row nk-space-row';$('nk-phonetic-grid').append(spaceRow);
-        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按右鍵'},'開啟／關閉浮動鍵盤（也可按右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
+        trigger=button('',{toolLabel:'注音／符號鍵盤',toolDetail:'也可以在編輯區按兩次右鍵'},'開啟／關閉浮動鍵盤（也可按兩次右鍵）');trigger.innerHTML='<i class="fas fa-keyboard" aria-hidden="true"></i>';trigger.removeAttribute('title');trigger.id='note-keyboard-toggle';trigger.setAttribute('aria-controls',panel.id);trigger.setAttribute('aria-expanded','false');modal.querySelector('.toolbar-row-main').append(trigger);
         trigger.addEventListener('pointerdown',event=>{if(event.button===0){captureTarget();event.preventDefault();}});trigger.addEventListener('click',()=>{if(shown&&!panel.hidden)hide();else show();});
         const toggleContext=event=>{if(event.shiftKey||!available()||panel.contains(event.target)&&event.target.closest('input,textarea,select'))return;event.preventDefault();if(shown&&!panel.hidden){captureTarget();hide();restoreTarget();}else show(event);};
         modal.addEventListener('contextmenu',toggleContext);panel.addEventListener('contextmenu',toggleContext);
@@ -11902,708 +11941,6 @@ const noteAppearance = (() => {
     }
     return {initialize, apply, showTopBar};
 })();
-/* Source: 99-ai-assistant.js */
-/* 問 AI (Gemini) and AI 便條紙.
- *  - Select text, right-click → small menu → 問 AI opens the AI window. Nothing pops up
- *    while just selecting text. Shift+right-click, or a second right-click, gives the
- *    browser's own menu. On phones, the 問 AI button in the bottom bar does the same.
- *  - The AI only receives the selected words and the question, never the note itself.
- *  - Answers can be kept as 便條紙 (sticky notes). They never change the note's own
- *    content: they are stored in a separate Drive file (nd-ai-notes-<subject>.json) and
- *    shown as a small star at the top-right of the paragraph they belong to. If that
- *    text is later changed, the star moves to the note's top-right corner.
- *  - Structures come from PubChem (U.S. National Institutes of Health), never from AI
- *    drawing. The AI is only used to turn a Chinese name into the English name.
- *  - The Gemini key is kept in the owner's own Drive (nd-ai-settings.json), never in the
- *    site's public code.
- */
-const noteAi = (() => {
-    'use strict';
-    const API = 'https://generativelanguage.googleapis.com/v1beta';
-    const DEFAULT_MODELS = {quick: 'gemini-3.5-flash-lite', detail: 'gemini-3.8-flash'};
-    const SETTINGS_FILE = 'nd-ai-settings.json';
-    const DEFAULT_LIMIT = 1500;
-    const SYSTEM = [
-        '你是台灣藥學系學生的讀書助理，使用者正在準備藥師國考。',
-        '一律用繁體中文（台灣用語）回答，藥名、受體、酵素等專有名詞附上英文。',
-        '回答精簡、條列、重點在前，可用 Markdown 的標題、條列和表格；不要寒暄，不要重複題目。',
-        '若資料不確定或有爭議，直接寫「不確定」並說明，不可編造。',
-        '不要用文字或符號畫化學結構；結構圖由網站另外從 PubChem 資料庫顯示。'
-    ].join('\n');
-    const QUICK = [
-        ['重點整理', t => '「' + t + '」：請條列說明分類、作用機轉、主要用途、重要副作用與交互作用，以及國考常考點。'],
-        ['機轉', t => '「' + t + '」的作用機轉：作用標的、訊息路徑與最後的生理效果。'],
-        ['同類比較', t => '「' + t + '」屬於哪一類？列出同類代表藥，並用表格比較差異。'],
-        ['副作用', t => '「' + t + '」的重要副作用、禁忌與交互作用。']
-    ];
-    const $ = id => document.getElementById(id);
-    const book = () => noteDriveBoot.book;
-    const notesFile = () => 'nd-ai-notes-' + book() + '.json';
-    const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
-    const monthKey = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
-
-    let key = '', limit = DEFAULT_LIMIT, settingsLoaded = false;
-    let models = (() => {try {return {...DEFAULT_MODELS, ...JSON.parse(localStorage.getItem('nd-ai-models') || '{}')};} catch (_) {return {...DEFAULT_MODELS};}})();
-    let stickies = new Map(), stickiesLoaded = false, stickiesAt = 0;
-    let context = null;          // {text, noteId, quote, prefix, suffix}
-    let thread = [];             // Gemini conversation (contents) for follow-up questions
-    let lastSelection = null, menu = null, panel = null, pop = null, busy = null;
-
-    /* ---------- settings (key + monthly limit) ---------- */
-    try {key = localStorage.getItem('nd-ai-key') || ''; limit = Number(localStorage.getItem('nd-ai-limit')) || DEFAULT_LIMIT;} catch (_) {}
-    async function loadSettings() {
-        if (settingsLoaded) return;
-        try {
-            const value = await noteDriveServer.rootJsonRead(SETTINGS_FILE);
-            if (value?.key) {key = value.key; localStorage.setItem('nd-ai-key', key);}
-            if (value?.monthlyLimit) {limit = Number(value.monthlyLimit) || DEFAULT_LIMIT; localStorage.setItem('nd-ai-limit', String(limit));}
-            settingsLoaded = true;
-        } catch (_) {}
-    }
-    async function saveSettings(nextKey, nextLimit) {
-        await noteDriveServer.rootJsonUpdate(SETTINGS_FILE, current => ({...(current || {}), key: nextKey, monthlyLimit: nextLimit, updatedAt: new Date().toISOString()}));
-        key = nextKey; limit = nextLimit; settingsLoaded = true;
-        localStorage.setItem('nd-ai-key', key); localStorage.setItem('nd-ai-limit', String(limit));
-    }
-    function usage() {
-        try {const u = JSON.parse(localStorage.getItem('nd-ai-usage') || '{}'); return u.month === monthKey() ? u.count || 0 : 0;} catch (_) {return 0;}
-    }
-    function countUse() {localStorage.setItem('nd-ai-usage', JSON.stringify({month: monthKey(), count: usage() + 1})); footer();}
-
-    /* ---------- Gemini ---------- */
-    function aiError(status, message) {
-        if (status === 400 && /api key/i.test(message)) return new Error('Gemini 金鑰不正確，請到「AI 設定」重新貼上。');
-        if (status === 403) return new Error('這個 Gemini 金鑰沒有權限（可能已停用），請到「AI 設定」更換。');
-        if (status === 429) return new Error('Gemini 暫時達到次數上限，請過一分鐘再試；若常發生，可改用付費版金鑰。');
-        if (status >= 500) return new Error('Gemini 暫時忙碌，請稍後再試。');
-        return new Error('Gemini 回覆 ' + status + '：' + String(message || '').slice(0, 160));
-    }
-    async function pickModel(kind) {
-        // The model name stored here is no longer offered: choose the newest stable one of the same kind.
-        const response = await fetch(API + '/models?pageSize=200', {headers: {'x-goog-api-key': key}});
-        if (!response.ok) throw aiError(response.status, '');
-        const names = ((await response.json()).models || [])
-            .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-            .map(m => m.name.replace(/^models\//, ''))
-            .filter(n => /^gemini-[\d.]+-flash(-lite)?$/.test(n) && (kind === 'quick') === /-lite$/.test(n));
-        names.sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)));
-        if (!names[0]) throw new Error('找不到可用的 Gemini 模型。');
-        models[kind] = names[0];
-        localStorage.setItem('nd-ai-models', JSON.stringify(models));
-        return names[0];
-    }
-    async function post(kind, path, body, signal, retried = false) {
-        if (!key) throw new Error('還沒有設定 Gemini 金鑰。');
-        if (usage() >= limit) throw new Error('本月已用 ' + usage() + ' 次，達到你設定的上限 ' + limit + ' 次。可以在「AI 設定」調高。');
-        let response;
-        try {
-            response = await fetch(API + '/models/' + models[kind] + path, {method: 'POST', signal,
-                headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(body)});
-        } catch (error) {
-            if (error.name === 'AbortError') throw error;
-            throw new Error(navigator.onLine === false ? '目前沒有網路，連上網路後再問。' : '連不到 Gemini，請檢查網路。');
-        }
-        if (response.status === 404 && !retried) {await pickModel(kind); return post(kind, path, body, signal, true);}
-        if (!response.ok) {
-            let message = '';
-            try {message = (await response.json()).error?.message || '';} catch (_) {}
-            throw aiError(response.status, message);
-        }
-        countUse();
-        return response;
-    }
-    const partsText = candidate => (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    async function streamAnswer(kind, contents, onText, signal) {
-        const response = await post(kind, ':streamGenerateContent?alt=sse', {
-            systemInstruction: {parts: [{text: SYSTEM}]}, contents,
-            generationConfig: {temperature: 0.3, maxOutputTokens: kind === 'detail' ? 8192 : 4096}
-        }, signal);
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-        let buffer = '', text = '', blocked = '';
-        for (;;) {
-            const {value, done} = await reader.read();
-            if (done) break;
-            buffer += value;
-            let cut;
-            while ((cut = buffer.indexOf('\n')) >= 0) {
-                const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
-                if (!line.startsWith('data:')) continue;
-                try {
-                    const data = JSON.parse(line.slice(5));
-                    if (data.promptFeedback?.blockReason) blocked = data.promptFeedback.blockReason;
-                    const piece = partsText(data.candidates?.[0]);
-                    if (piece) {text += piece; onText(text);}
-                } catch (_) {}
-            }
-        }
-        if (!text) throw new Error(blocked ? 'Gemini 拒絕回答這個問題（' + blocked + '）。' : 'Gemini 沒有回覆內容，請再試一次。');
-        return text;
-    }
-    async function englishName(term) {
-        const response = await post('quick', ':generateContent', {
-            contents: [{role: 'user', parts: [{text: '把「' + term + '」轉成 PubChem 可以查詢的英文化合物名稱（藥物用 INN 學名，鹽類可省略）。如果它不是單一化合物（例如藥物類別、受體、結構片段名稱或多種成分的混合物），single 設為 false。'}]}],
-            generationConfig: {temperature: 0, responseMimeType: 'application/json',
-                responseSchema: {type: 'OBJECT', properties: {name: {type: 'STRING'}, single: {type: 'BOOLEAN'}}, required: ['name', 'single']}}
-        });
-        const data = await response.json();
-        try {return JSON.parse(partsText(data.candidates?.[0]));} catch (_) {return {name: '', single: false};}
-    }
-
-    /* ---------- PubChem structures ---------- */
-    async function pubchem(name) {
-        const url = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/' + encodeURIComponent(name) + '/property/Title,MolecularFormula/JSON';
-        let response;
-        try {response = await fetch(url);} catch (_) {throw new Error('連不到 PubChem 資料庫，請檢查網路。');}
-        if (response.status === 404 || response.status === 400) return null;
-        if (!response.ok) throw new Error('PubChem 資料庫暫時無法使用（' + response.status + '）。');
-        const p = (await response.json()).PropertyTable?.Properties?.[0];
-        return p ? {cid: p.CID, title: p.Title || name, formula: p.MolecularFormula || '', image: 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/' + p.CID + '/PNG?image_size=500x500'} : null;
-    }
-    async function structure(term) {
-        const plain = norm(term);
-        let found = /^[\x20-\x7e]{2,80}$/.test(plain) ? await pubchem(plain) : null;
-        if (found) return found;
-        const english = await englishName(plain);
-        if (!english.single || !english.name) return {notSingle: true, name: english.name};
-        found = await pubchem(english.name);
-        return found || {missing: true, name: english.name};
-    }
-    async function imageData(url) {
-        try {
-            const blob = await (await fetch(url)).blob();
-            return await new Promise(resolve => {const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => resolve(url); reader.readAsDataURL(blob);});
-        } catch (_) {return url;}
-    }
-
-    /* ---------- small, safe Markdown → HTML ---------- */
-    function inline(text) {
-        return escapeHtml(text)
-            .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-            .replace(/`([^`]+)`/g, '<code>$1</code>')
-            .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<i>$2</i>');
-    }
-    function markdown(source) {
-        const lines = String(source || '').replace(/\r/g, '').split('\n'), out = [];
-        let list = null;
-        const closeList = () => {if (list) {out.push('</' + list + '>'); list = null;}};
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
-                closeList();
-                const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
-                out.push('<table><thead><tr>' + cells(line).map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>');
-                i += 2;
-                for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) out.push('<tr>' + cells(lines[i]).map(c => '<td>' + c + '</td>').join('') + '</tr>');
-                i--; out.push('</tbody></table>'); continue;
-            }
-            let m;
-            if ((m = /^\s*#{1,6}\s+(.*)$/.exec(line))) {closeList(); out.push('<h4>' + inline(m[1]) + '</h4>'); continue;}
-            if ((m = /^(\s*)[-*•]\s+(.*)$/.exec(line)) || (m = /^(\s*)\d+[.)]\s+(.*)$/.exec(line))) {
-                const type = /^\s*\d/.test(line) ? 'ol' : 'ul';
-                if (list !== type) {closeList(); out.push('<' + type + '>'); list = type;}
-                out.push('<li' + (m[1].length >= 2 ? ' class="ai-sub"' : '') + '>' + inline(m[2]) + '</li>'); continue;
-            }
-            closeList();
-            if (line.trim()) out.push('<p>' + inline(line) + '</p>');
-        }
-        closeList();
-        return out.join('');
-    }
-
-    /* ---------- remembered answers (this device only, IndexedDB) ---------- */
-    const memory = (() => {
-        let job = null;
-        const open = () => job ||= new Promise(resolve => {
-            try {
-                const request = indexedDB.open('nd-ai', 1);
-                request.onupgradeneeded = () => request.result.createObjectStore('answers');
-                request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null);
-            } catch (_) {resolve(null);}
-        });
-        const run = async (mode, fn) => {
-            const db = await open(); if (!db) return null;
-            return new Promise(resolve => {
-                try {const tx = db.transaction('answers', mode), r = fn(tx.objectStore('answers')); tx.oncomplete = () => resolve(r?.result ?? null); tx.onerror = () => resolve(null);}
-                catch (_) {resolve(null);}
-            });
-        };
-        const id = (kind, question) => kind + '|' + norm(question);
-        return {
-            get: (kind, question) => run('readonly', s => s.get(id(kind, question))),
-            put: (kind, question, value) => run('readwrite', s => s.put({...value, question, kind, at: Date.now()}, id(kind, question))),
-            remove: (kind, question) => run('readwrite', s => s.delete(id(kind, question))),
-            recent: async () => ((await run('readonly', s => s.getAll())) || []).sort((a, b) => b.at - a.at).slice(0, 60)
-        };
-    })();
-
-    /* ---------- sticky notes (Drive file, separate from the notes) ---------- */
-    function mergeStickies(current, changes) {
-        const map = new Map((current?.items || []).map(item => [item.id, item]));
-        for (const item of changes) {const old = map.get(item.id); if (!old || (Date.parse(item.updatedAt) || 0) >= (Date.parse(old.updatedAt) || 0)) map.set(item.id, item);}
-        const cutoff = Date.now() - 90 * 86400000;   // forget deletions after 90 days
-        return {schema: 1, book: book(), items: [...map.values()].filter(item => !item.deleted || Date.parse(item.updatedAt) > cutoff)};
-    }
-    async function loadStickies() {
-        try {
-            const value = await noteDriveServer.rootJsonRead(notesFile());
-            stickies = new Map((value?.items || []).filter(item => !item.deleted).map(item => [item.id, item]));
-            stickiesLoaded = true; stickiesAt = Date.now();
-            decorate(document.getElementById('note-list'));
-        } catch (_) {}
-    }
-    async function writeStickies(changes) {
-        const result = await noteDriveServer.rootJsonUpdate(notesFile(), current => mergeStickies(current, changes));
-        stickies = new Map(result.items.filter(item => !item.deleted).map(item => [item.id, item]));
-        stickiesLoaded = true; stickiesAt = Date.now();
-        decorate(document.getElementById('note-list'));
-    }
-    async function addSticky(entry) {
-        if (!context?.noteId) throw new Error('請在筆記裡選字再問，才能貼成這則筆記的便條紙。');
-        const now = new Date().toISOString();
-        const item = {id: crypto.randomUUID(), noteId: String(context.noteId), quote: context.quote, prefix: context.prefix, suffix: context.suffix,
-            question: entry.question || '', answer: entry.answer || '', model: entry.model || '', createdAt: now, updatedAt: now};
-        if (entry.structure) item.structure = {...entry.structure, image: await imageData(entry.structure.image)};
-        await writeStickies([item]);
-        return item;
-    }
-    async function removeSticky(id) {
-        const item = stickies.get(id); if (!item) return;
-        await writeStickies([{...item, deleted: true, answer: '', html: undefined, structure: undefined, updatedAt: new Date().toISOString()}]);
-    }
-
-    /* Where a sticky belongs: the paragraph that contains its words (matched with a little
-       text before and after); null when the words are no longer in the note. */
-    function locate(root, item) {
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        let text = '', map = [], space = true;
-        for (let node; (node = walker.nextNode());) {
-            for (const ch of node.data) {
-                if (/\s/.test(ch)) {if (!space) {text += ' '; map.push(node); space = true;}}
-                else {text += ch; map.push(node); space = false;}
-            }
-        }
-        const quote = norm(item.quote);
-        if (!quote) return null;
-        let best = -1, bestScore = -1;
-        for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
-            let score = 0;
-            const before = text.slice(Math.max(0, at - 40), at), after = text.slice(at + quote.length, at + quote.length + 40);
-            for (let n = Math.min(norm(item.prefix).length, before.length); n > 0; n--) if (before.endsWith(norm(item.prefix).slice(-n))) {score += n; break;}
-            for (let n = Math.min(norm(item.suffix).length, after.length); n > 0; n--) if (after.startsWith(norm(item.suffix).slice(0, n))) {score += n; break;}
-            if (score > bestScore) {bestScore = score; best = at;}
-        }
-        if (best < 0) return null;
-        const block = map[best].parentElement?.closest('p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,div');
-        return block && root.contains(block) && block !== root ? block : root;
-    }
-    function decorate(list) {
-        if (!list || !stickiesLoaded) return;
-        list.querySelectorAll('.ai-sticky-star').forEach(star => star.remove());
-        list.querySelectorAll('.ai-sticky-anchor').forEach(el => el.classList.remove('ai-sticky-anchor'));
-        if (!stickies.size) return;
-        const byNote = new Map();
-        for (const item of stickies.values()) {if (!byNote.has(item.noteId)) byNote.set(item.noteId, []); byNote.get(item.noteId).push(item);}
-        for (const card of list.querySelectorAll('.note-item[data-id]')) {
-            const items = byNote.get(String(card.dataset.id));
-            if (!items) continue;
-            const root = card.querySelector('.note-text'), groups = new Map();
-            for (const item of items) {
-                const place = root && root.style.display !== 'none' ? locate(root, item) : null;
-                const target = place || card.querySelector('.note-content-area');
-                if (!target) continue;
-                if (!groups.has(target)) groups.set(target, {ids: [], loose: !place});
-                groups.get(target).ids.push(item.id);
-            }
-            for (const [target, group] of groups) {
-                target.classList.add('ai-sticky-anchor');
-                const star = document.createElement('button');
-                star.type = 'button';
-                star.className = 'ai-sticky-star' + (group.loose ? ' ai-sticky-loose' : '');
-                star.dataset.stickies = group.ids.join(',');
-                star.title = group.loose ? 'AI 便條紙（原本的文字已修改，移到這裡）' : 'AI 便條紙';
-                star.setAttribute('aria-label', 'AI 便條紙 ' + group.ids.length + ' 張');
-                star.contentEditable = 'false';
-                if (group.ids.length > 1) star.dataset.count = String(group.ids.length);
-                const pos = group.ids.map(id => stickies.get(id)?.pos).find(p => p && Number.isFinite(p.x) && Number.isFinite(p.y));
-                if (pos) {star.style.translate = pos.x + 'px ' + pos.y + 'px'; star.dataset.moved = '1';}
-                target.append(star);
-            }
-        }
-    }
-
-    /* ---------- selection, right-click menu ---------- */
-    function contextOf(range) {
-        const text = norm(range.toString()).slice(0, 300);
-        if (!text) return null;
-        const node = range.startContainer, el = node.nodeType === 1 ? node : node.parentElement;
-        const card = el?.closest('.note-item[data-id]'), editor = el?.closest('#modal-text');
-        const root = card ? card.querySelector('.note-text') : editor;
-        const noteId = card ? card.dataset.id : editor ? editingNoteId : null;
-        let prefix = '', suffix = '';
-        if (root && root.contains(range.startContainer)) {
-            try {
-                const before = document.createRange(); before.selectNodeContents(root); before.setEnd(range.startContainer, range.startOffset);
-                const after = document.createRange(); after.selectNodeContents(root); after.setStart(range.endContainer, range.endOffset);
-                prefix = norm(before.toString()).slice(-40); suffix = norm(after.toString()).slice(0, 40);
-            } catch (_) {}
-        }
-        return {text, noteId: noteId == null ? null : String(noteId), quote: text, prefix, suffix};
-    }
-    function closeMenu() {menu?.remove(); menu = null;}
-    function showMenu(x, y, ctx) {
-        closeMenu();
-        menu = document.createElement('div');
-        menu.className = 'ai-menu'; menu.setAttribute('role', 'menu');
-        const items = [['ask', '✦ 問 AI'], ['structure', '⌬ 查結構圖'], ['copy', '複製']];
-        if (document.getElementById('noteModal')?.classList.contains('active') && document.getElementById('note-keyboard-toggle')) items.push(['keyboard', '⌨ 鍵盤']);
-        // Editing: take the colour off the selected words (any colour; bold etc. stay).
-        const selection = getSelection(), editorText = document.getElementById('modal-text');
-        if (document.getElementById('noteModal')?.classList.contains('active') && selection?.rangeCount && editorText?.contains(selection.getRangeAt(0).commonAncestorContainer))
-            items.push(['clear-text', '清除文字色'], ['clear-bg', '清除螢光筆']);
-        menu.innerHTML = items.map(([a, label]) => '<button type="button" role="menuitem" data-ai-menu="' + a + '">' + label + '</button>').join('') +
-            '<small>再按一次右鍵：瀏覽器選單</small>';
-        document.body.append(menu);
-        const r = menu.getBoundingClientRect();
-        menu.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + 'px';
-        menu.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + 'px';
-        menu.addEventListener('mousedown', event => event.preventDefault());   // keep the selection
-        menu.addEventListener('click', event => {
-            const action = event.target.closest('[data-ai-menu]')?.dataset.aiMenu;
-            if (!action) return;
-            closeMenu();
-            if (action === 'ask') open(ctx);
-            else if (action === 'structure') {open(ctx); void showStructure();}
-            else if (action === 'copy') navigator.clipboard?.writeText(ctx.text).catch(() => document.execCommand('copy'));
-            else if (action === 'keyboard') document.getElementById('note-keyboard-toggle')?.click();
-            else if (action === 'clear-text') clearEditorSelectionColor('foreColor');
-            else if (action === 'clear-bg') clearEditorSelectionColor('backColor');
-        });
-    }
-    function onContextMenu(event) {
-        if (menu) {closeMenu(); return;}                       // second right-click: browser menu
-        if (event.shiftKey || event.target.closest?.('#ai-panel, input, textarea, select')) return;
-        const selection = getSelection();
-        if (!selection || selection.isCollapsed || !selection.rangeCount) return;
-        const range = selection.getRangeAt(0);
-        if (!range.intersectsNode(event.target) && !event.target.contains?.(range.commonAncestorContainer)) return;
-        const ctx = contextOf(range);
-        if (!ctx) return;
-        event.preventDefault(); event.stopPropagation();
-        showMenu(event.clientX, event.clientY, ctx);
-    }
-
-    /* ---------- the AI window ---------- */
-    function build() {
-        if (panel) return panel;
-        panel = document.createElement('section');
-        panel.id = 'ai-panel'; panel.className = 'ai-panel'; panel.hidden = true;
-        panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '問 AI');
-        panel.innerHTML = `
-            <header class="ai-head"><b>✦ 問 AI</b><span class="ai-sub-title">Gemini</span>
-                <button type="button" data-ai="history" title="之前問過的問題">紀錄</button>
-                <button type="button" data-ai="settings" title="金鑰與每月上限">設定</button>
-                <button type="button" data-ai="close" aria-label="關閉">✕</button></header>
-            <div class="ai-topic"><span>主題</span><b id="ai-topic"></b></div>
-            <div class="ai-quick">${QUICK.map(([label], i) => `<button type="button" data-ai-quick="${i}">${label}</button>`).join('')}<button type="button" data-ai="structure">結構圖</button></div>
-            <div id="ai-thread" class="ai-thread" aria-live="polite"></div>
-            <form id="ai-form" class="ai-form"><textarea id="ai-input" rows="2" placeholder="輸入問題，Enter 送出（Shift+Enter 換行）"></textarea><button type="submit">送出</button></form>
-            <div id="ai-foot" class="ai-foot"></div>`;
-        document.body.append(panel);
-        panel.addEventListener('click', event => {
-            const quick = event.target.closest('[data-ai-quick]');
-            if (quick) {void ask(QUICK[Number(quick.dataset.aiQuick)][1](context?.text || ''), 'quick'); return;}
-            const action = event.target.closest('[data-ai]')?.dataset.ai;
-            if (action === 'close') close();
-            else if (action === 'history') void showHistory();
-            else if (action === 'settings') showSettings();
-            else if (action === 'structure') void showStructure();
-            const answer = event.target.closest('[data-ai-answer]');
-            if (answer) void answerAction(answer.dataset.aiAnswer, event.target.closest('.ai-msg'));
-            const old = event.target.closest('[data-ai-old]');
-            if (old) void reopen(old.dataset.aiOld);
-        });
-        $('ai-form').addEventListener('submit', event => {event.preventDefault(); const q = $('ai-input').value.trim(); if (q) {$('ai-input').value = ''; void ask(q, 'quick', {followUp: thread.length > 0});}});
-        $('ai-input').addEventListener('keydown', event => {if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {event.preventDefault(); $('ai-form').requestSubmit();}});
-        panel.addEventListener('keydown', event => {if (event.key === 'Escape' && !event.isComposing) {event.preventDefault(); close();}});
-        // Drag by the title bar (desktop).
-        const head = panel.querySelector('.ai-head');
-        head.addEventListener('pointerdown', event => {
-            if (event.button !== 0 || event.target.closest('button') || matchMedia('(max-width: 700px)').matches) return;
-            const r = panel.getBoundingClientRect(), dx = event.clientX - r.left, dy = event.clientY - r.top;
-            const move = e => {panel.style.left = Math.max(0, Math.min(innerWidth - 120, e.clientX - dx)) + 'px'; panel.style.top = Math.max(0, Math.min(innerHeight - 60, e.clientY - dy)) + 'px'; panel.style.right = 'auto';};
-            const up = () => {removeEventListener('pointermove', move); removeEventListener('pointerup', up);};
-            addEventListener('pointermove', move); addEventListener('pointerup', up);
-        });
-        return panel;
-    }
-    function footer() {
-        const el = $('ai-foot');
-        if (el) el.textContent = 'AI 註解僅供參考，請以課本為準・本月已問 ' + usage() + '／' + limit + ' 次';
-    }
-    function message(role, html, extra = '') {
-        const el = document.createElement('div');
-        el.className = 'ai-msg ai-' + role;
-        el.innerHTML = '<div class="ai-body">' + html + '</div>' + extra;
-        const list = $('ai-thread');
-        list.append(el);
-        // A new question goes to the top of the window, so the answer can be read from its start.
-        if (role === 'user') list.scrollTop = el.offsetTop - 6;
-        else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = Math.min(el.offsetTop - 6, list.scrollHeight);
-        return el;
-    }
-    const answerButtons = '<div class="ai-actions"><button type="button" data-ai-answer="stick">貼成便條紙</button><button type="button" data-ai-answer="detail">更詳細</button><button type="button" data-ai-answer="copy">複製</button></div>';
-    function open(ctx) {
-        build();
-        if (ctx) {context = ctx; thread = []; $('ai-thread').innerHTML = '';}
-        $('ai-topic').textContent = context?.text || '（沒有選取文字）';
-        panel.hidden = false;
-        footer();
-        void loadSettings().then(() => {footer(); if (!key) showSettings();});
-        if (context?.text && !$('ai-input').value) $('ai-input').placeholder = '例如：' + context.text.slice(0, 20) + ' 的機轉？（Enter 送出）';
-        setTimeout(() => $('ai-input').focus({preventScroll: true}), 30);
-    }
-    function close() {busy?.abort(); if (panel) panel.hidden = true;}
-
-    async function ask(question, kind, {followUp = false, fresh = false} = {}) {
-        build();
-        if (!key) {await loadSettings(); if (!key) {showSettings(); return;}}
-        busy?.abort();
-        const controller = busy = new AbortController();
-        message('user', escapeHtml(question));
-        const box = message('bot', '<p class="ai-wait">思考中…</p>');
-        box.dataset.question = question; box.dataset.kind = kind;
-        const cached = !followUp && !fresh ? await memory.get(kind, question) : null;
-        if (cached?.answer) {
-            box.querySelector('.ai-body').innerHTML = markdown(cached.answer);
-            box.insertAdjacentHTML('beforeend', '<div class="ai-note">之前問過，直接顯示當時的回答。<button type="button" data-ai-answer="again">重新問一次</button></div>' + answerButtons);
-            box.dataset.answer = cached.answer; box.dataset.model = cached.model || '';
-            thread.push({role: 'user', parts: [{text: question}]}, {role: 'model', parts: [{text: cached.answer}]});
-            return;
-        }
-        const contents = [...(followUp ? thread : []), {role: 'user', parts: [{text: question}]}];
-        try {
-            let shown = 0;
-            const answer = await streamAnswer(kind, contents, text => {
-                if (text.length - shown < 40 && shown) return;      // redraw in steps, not on every token
-                shown = text.length; box.querySelector('.ai-body').innerHTML = markdown(text);
-            }, controller.signal);
-            box.querySelector('.ai-body').innerHTML = markdown(answer);
-            box.insertAdjacentHTML('beforeend', answerButtons);
-            box.dataset.answer = answer; box.dataset.model = models[kind];
-            thread = [...contents, {role: 'model', parts: [{text: answer}]}].slice(-12);
-            if (!followUp) void memory.put(kind, question, {answer, model: models[kind], topic: context?.text || ''});
-        } catch (error) {
-            if (error.name === 'AbortError') {box.querySelector('.ai-body').innerHTML = '<p class="ai-error">已停止。</p>'; return;}
-            box.querySelector('.ai-body').innerHTML = '<p class="ai-error">' + escapeHtml(error.message) + '</p>';
-        } finally {if (busy === controller) busy = null;}
-    }
-    async function answerAction(action, box) {
-        if (!box) return;
-        const button = box.querySelector('[data-ai-answer="' + action + '"]');
-        if (action === 'copy') {await navigator.clipboard?.writeText(box.dataset.answer || box.innerText).catch(() => {}); flash(button, '已複製'); return;}
-        if (action === 'again') {box.querySelector('.ai-note')?.remove(); await memory.remove(box.dataset.kind, box.dataset.question); return ask(box.dataset.question, box.dataset.kind, {fresh: true});}
-        if (action === 'detail') return ask('請更詳細說明：' + box.dataset.question, 'detail', {followUp: true});
-        if (action === 'stick') {
-            if (!button || button.disabled) return;
-            button.disabled = true; button.textContent = '正在貼上…';
-            try {
-                await addSticky({question: box.dataset.question || '', answer: box.dataset.answer || '', model: box.dataset.model || '',
-                    structure: box.dataset.structure ? JSON.parse(box.dataset.structure) : null});
-                button.textContent = '✓ 已貼到筆記';
-            } catch (error) {button.disabled = false; button.textContent = '貼成便條紙'; message('bot', '<p class="ai-error">' + escapeHtml(error.message) + '</p>');}
-        }
-    }
-    function flash(button, text) {if (!button) return; const old = button.textContent; button.textContent = text; setTimeout(() => {button.textContent = old;}, 1200);}
-
-    async function showStructure() {
-        build();
-        const term = context?.text || '';
-        if (!term) return;
-        message('user', '結構圖：' + escapeHtml(term));
-        const box = message('bot', '<p class="ai-wait">正在 PubChem 資料庫查詢…</p>');
-        box.dataset.question = '結構圖：' + term;
-        try {
-            if (!key && !/^[\x20-\x7e]{2,80}$/.test(norm(term))) {await loadSettings();}
-            const found = await structure(term);
-            if (found.notSingle) {box.querySelector('.ai-body').innerHTML = '<p>「' + escapeHtml(term) + '」' + (found.name ? '（' + escapeHtml(found.name) + '）' : '') + '不是單一化合物（例如藥物類別或結構名稱），所以沒有單一結構圖。可以選取其中一個具體藥名再查。</p>'; return;}
-            if (found.missing) {box.querySelector('.ai-body').innerHTML = '<p>PubChem 查不到「' + escapeHtml(found.name || term) + '」。可以改選英文學名再試一次。</p>'; return;}
-            box.querySelector('.ai-body').innerHTML = structureHtml(found);
-            box.insertAdjacentHTML('beforeend', '<div class="ai-actions"><button type="button" data-ai-answer="stick">貼成便條紙</button></div>');
-            box.dataset.structure = JSON.stringify(found); box.dataset.answer = ''; box.dataset.model = 'PubChem';
-        } catch (error) {box.querySelector('.ai-body').innerHTML = '<p class="ai-error">' + escapeHtml(error.message) + '</p>';}
-    }
-    function structureHtml(s) {
-        return '<figure class="ai-structure"><img src="' + escapeAttribute(s.image) + '" alt="' + escapeAttribute(s.title) + ' 的結構" loading="lazy">' +
-            '<figcaption><b>' + escapeHtml(s.title) + '</b>' + (s.formula ? '　' + escapeHtml(s.formula) : '') +
-            '<br><a href="https://pubchem.ncbi.nlm.nih.gov/compound/' + encodeURIComponent(s.cid) + '" target="_blank" rel="noopener">來源：PubChem（CID ' + escapeHtml(String(s.cid)) + '）</a></figcaption></figure>';
-    }
-
-    async function showHistory() {
-        build();
-        const items = await memory.recent();
-        const box = message('bot', items.length ? '<p><b>之前問過的問題</b>（點一下再看一次）</p><ul class="ai-history">' + items.map(item =>
-            '<li><button type="button" data-ai-old="' + escapeAttribute(item.kind + '|' + item.question) + '">' + escapeHtml(item.question.slice(0, 80)) + '</button></li>').join('') + '</ul>' : '<p>還沒有問過問題。</p>');
-        box.classList.add('ai-history-box');
-    }
-    async function reopen(id) {
-        const cut = id.indexOf('|');
-        await ask(id.slice(cut + 1), id.slice(0, cut));
-    }
-    function showSettings() {
-        build();
-        $('ai-thread').querySelector('.ai-settings')?.remove();
-        const box = message('bot', `
-            <div class="ai-settings"><p><b>AI 設定</b></p>
-            ${key ? '<p>已設定 Gemini 金鑰（只存在你自己的 Google 雲端硬碟，不會放在網站程式裡）。要更換再貼新的。</p>' : '<p>第一次使用要貼上 Gemini 金鑰：到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio 金鑰頁</a> 按「Create API key」，複製後貼在下面。金鑰只會存在你自己的 Google 雲端硬碟。</p>'}
-            <label>Gemini 金鑰<input id="ai-key" type="password" autocomplete="off" placeholder="${key ? '••••••••（已設定）' : '貼上金鑰'}"></label>
-            <label>每月最多問幾次<input id="ai-limit" type="number" min="10" max="100000" value="${limit}"></label>
-            <div class="ai-actions"><button type="button" id="ai-save">儲存</button></div><p id="ai-settings-msg" role="status"></p></div>`);
-        box.querySelector('#ai-save').addEventListener('click', async () => {
-            const msg = box.querySelector('#ai-settings-msg'), nextKey = box.querySelector('#ai-key').value.trim() || key;
-            const nextLimit = Math.max(10, Number(box.querySelector('#ai-limit').value) || DEFAULT_LIMIT);
-            if (!nextKey) {msg.textContent = '請先貼上金鑰。'; return;}
-            msg.textContent = '正在確認金鑰…';
-            try {
-                const response = await fetch(API + '/models?pageSize=1', {headers: {'x-goog-api-key': nextKey}});
-                if (!response.ok) {let m = ''; try {m = (await response.json()).error?.message || '';} catch (_) {} throw aiError(response.status, m);}
-                await saveSettings(nextKey, nextLimit);
-                msg.textContent = '✓ 已儲存。其他裝置登入後也會自動使用這把金鑰。';
-                footer();
-                setTimeout(() => box.remove(), 1500);
-            } catch (error) {msg.textContent = error.message;}
-        });
-    }
-
-    /* ---------- moving a star (press and drag) ----------
-       A click still opens the sticky note; only a press that moves more than a few pixels
-       is a drag. The new place is saved with the sticky note (synced like the rest). */
-    function dragStar(event) {
-        const first = event.target.closest?.('.ai-sticky-star');
-        if (!first || event.button !== 0) return;
-        event.preventDefault();                                      // no text selection while dragging
-        // The list can be redrawn by a background sync during a drag: keep following the
-        // star with the same sticky notes instead of the old (removed) element.
-        const ids = first.dataset.stickies;
-        let star = first;
-        const current = () => star.isConnected ? star : (star = document.querySelector('.ai-sticky-star[data-stickies="' + CSS.escape(ids) + '"]') || star);
-        const card = first.closest('.note-item') || document.body;
-        const scale = (first.getBoundingClientRect().width / first.offsetWidth) || 1;   // reading size zooms the note
-        const [bx, by] = (first.style.translate || '0px 0px').split(/\s+/).map(v => parseFloat(v) || 0);
-        const start = {x: event.clientX, y: event.clientY, rect: first.getBoundingClientRect(), box: card.getBoundingClientRect()};
-        let moved = false, nx = bx, ny = by;
-        const move = e => {
-            let dx = e.clientX - start.x, dy = e.clientY - start.y;
-            if (!moved && Math.hypot(dx, dy) < 5) return;
-            moved = true; closePop();
-            dx = Math.max(start.box.left + 2 - start.rect.left, Math.min(start.box.right - 2 - start.rect.right, dx));   // stay on the note
-            dy = Math.max(start.box.top + 2 - start.rect.top, Math.min(start.box.bottom - 2 - start.rect.bottom, dy));
-            nx = Math.round(bx + dx / scale); ny = Math.round(by + dy / scale);
-            const el = current(); el.classList.add('dragging'); el.style.translate = nx + 'px ' + ny + 'px';
-        };
-        const up = () => {
-            removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true);
-            const el = current(); el.classList.remove('dragging');
-            if (!moved) return;
-            el.dataset.dragged = '1'; el.dataset.moved = '1';
-            setTimeout(() => {delete el.dataset.dragged;}, 400);
-            void savePos(el, {x: nx, y: ny});
-        };
-        addEventListener('pointermove', move, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
-    }
-    async function savePos(star, pos) {
-        const now = new Date().toISOString();
-        const changes = star.dataset.stickies.split(',').map(id => stickies.get(id)).filter(Boolean).map(item => ({...item, pos, updatedAt: now}));
-        changes.forEach(item => stickies.set(item.id, item));
-        try {await writeStickies(changes);} catch (_) {}   // offline / read-only: the star stays here for now
-    }
-    function dragPop(event) {
-        if (event.button !== 0 || event.target.closest('button')) return;
-        event.preventDefault();
-        const r = pop.getBoundingClientRect(), dx = event.clientX - r.left, dy = event.clientY - r.top;
-        const move = e => {
-            pop.style.left = Math.max(0, Math.min(innerWidth - 80, e.clientX - dx)) + 'px';
-            pop.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - dy)) + 'px';
-        };
-        const up = () => {removeEventListener('pointermove', move); removeEventListener('pointerup', up);};
-        addEventListener('pointermove', move); addEventListener('pointerup', up);
-    }
-
-    /* ---------- sticky-note popover ---------- */
-    function closePop() {pop?.remove(); pop = null;}
-    function openPop(star) {
-        closePop();
-        const items = star.dataset.stickies.split(',').map(id => stickies.get(id)).filter(Boolean);
-        if (!items.length) return;
-        pop = document.createElement('div');
-        pop.className = 'ai-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'AI 便條紙');
-        pop.innerHTML = '<header title="按住這裡可以拖曳移動"><b>✦ AI 便條紙</b><span>' + (star.dataset.moved ? '<button type="button" data-pop="home" title="把星星移回段落右上角">星星歸位</button>' : '') +
-            '<button type="button" data-pop="close" aria-label="關閉">✕</button></span></header>' +
-            (star.classList.contains('ai-sticky-loose') && items.some(item => item.quote) ? '<p class="ai-note">原本貼的文字已修改或刪除，所以移到筆記右上角。</p>' : '') +
-            items.map(item => '<article data-sticky="' + escapeAttribute(item.id) + '">' + (item.quote ? '<p class="ai-quote">「' + escapeHtml(item.quote) + '」</p>' : '') +
-                (item.question ? '<p class="ai-q">' + escapeHtml(item.question) + '</p>' : '') +
-                (item.structure ? structureHtml(item.structure) : '') + (item.answer ? '<div class="ai-body">' + markdown(item.answer) + '</div>' : '') +
-                (item.html ? '<div class="ai-body ask-answer">' + sanitizeNoteHtml(NoteAskBox.clean(item.html)) + '</div>' : '') +
-                '<footer><span>' + escapeHtml(new Date(item.createdAt).toLocaleDateString('zh-TW')) + (item.model ? '・' + escapeHtml(item.model) : '') + '</span>' +
-                '<button type="button" data-pop="delete">刪除這張</button></footer></article>').join('');
-        document.body.append(pop);
-        const r = star.getBoundingClientRect(), w = Math.min(460, innerWidth - 16);
-        pop.style.width = w + 'px';
-        pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
-        const below = r.bottom + 6, room = innerHeight - below - 8;
-        pop.style.top = (room > 260 ? below : Math.max(8, r.top - 6 - Math.min(pop.offsetHeight, innerHeight * .7))) + 'px';
-        pop.querySelector('header').addEventListener('pointerdown', dragPop);
-        pop.addEventListener('click', async event => {
-            const action = event.target.closest('[data-pop]')?.dataset.pop;
-            if (action === 'close') closePop();
-            if (action === 'home') {star.style.translate = ''; delete star.dataset.moved; closePop(); void savePos(star, null);}
-            if (action === 'delete') {
-                const card = event.target.closest('[data-sticky]');
-                if (!confirm('要刪除這張 AI 便條紙嗎？（你的筆記內容不會受影響）')) return;
-                event.target.disabled = true; event.target.textContent = '正在刪除…';
-                try {await removeSticky(card.dataset.sticky); card.remove(); if (!pop.querySelector('[data-sticky]')) closePop();}
-                catch (error) {event.target.disabled = false; event.target.textContent = '刪除這張'; alert('刪除失敗：' + error.message);}
-            }
-        });
-    }
-
-    /* ---------- start ---------- */
-    function start() {
-        document.addEventListener('contextmenu', onContextMenu, true);
-        document.addEventListener('pointerdown', event => {
-            if (menu && !menu.contains(event.target) && event.button !== 2) closeMenu();
-            if (pop && !pop.contains(event.target) && !event.target.closest('.ai-sticky-star')) closePop();
-        }, true);
-        document.addEventListener('keydown', event => {if (event.key === 'Escape' && (menu || pop)) {event.preventDefault(); closeMenu(); closePop();}});
-        addEventListener('scroll', () => closeMenu(), {passive: true, capture: true});
-        // Phones: remember the last selection, for the 問 AI button in the bottom bar.
-        document.addEventListener('selectionchange', () => {
-            const s = getSelection();
-            if (s && !s.isCollapsed && s.rangeCount) {
-                const r = s.getRangeAt(0), el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
-                if (el?.closest('#note-list, #modal-text')) lastSelection = r.cloneRange();
-            }
-        });
-        document.addEventListener('click', event => {
-            const star = event.target.closest('.ai-sticky-star');
-            if (star) {event.preventDefault(); event.stopPropagation(); if (!star.dataset.dragged) openPop(star);}
-        }, true);
-        document.addEventListener('pointerdown', dragStar, true);
-        const quick = document.getElementById('note-quick-actions');
-        if (quick) {
-            const button = document.createElement('button');
-            button.type = 'button'; button.className = 'ai-dock-button'; button.textContent = '✦ 問 AI';
-            button.addEventListener('pointerdown', event => event.preventDefault());
-            button.addEventListener('click', () => {const ctx = lastSelection ? contextOf(lastSelection) : null; open(ctx || {text: '', noteId: null, quote: '', prefix: '', suffix: ''});});
-            quick.prepend(button);
-        }
-        window.noteAiDecorate = list => decorate(list);
-        const later = () => setTimeout(() => void noteTypingIdle(2000, 60000).then(loadStickies), 1500);
-        if (window.noteDriveStartupComplete) later(); else window.addEventListener('note-drive-state', function once(event) {if (event.detail?.loaded) {removeEventListener('note-drive-state', once); later();}});
-        document.addEventListener('visibilitychange', () => {if (!document.hidden && stickiesLoaded && Date.now() - stickiesAt > 5 * 60000) void loadStickies();});
-    }
-    return {start, open, close, ask, decorate, loadStickies, markdown, locate, state: () => ({stickies: [...stickies.values()], key: !!key, models, usage: usage(), limit})};
-})();
-noteAi.start();
 /* Source: 99-ask-inbox.js */
 /* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
  * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
@@ -13125,6 +12462,249 @@ function closeBackupModal() {noteBackups.close();}
 function noteBackupNow() {void noteBackups.backupNow();}
 function noteRestoreBackup(fileId, label) {void noteBackups.restore(fileId, label);}
 noteBackups.start();
+/* Source: 99-context-menu.js */
+/* 右鍵小工具列 (v52): everything for editing with one hand on the mouse.
+ *  - Right-click in the text of the note editor: a small bar with icons — bold, underline, size, arrow notes, 摺疊區,
+ *    text colour and highlighter (the fixed colours; ▾ = all the others), cut / copy / paste. It never lies on the
+ *    selected words: above them, or below them when that is nearer. It stays open, so several things can be done to the
+ *    same words; a click or a key elsewhere closes it.
+ *  - Right-click again while it is open = the symbol keyboard (95-note-keyboard.js), and once more closes that.
+ *  - Reading: right-click on selected words = 查結構 / 複製. Right-click again = the browser's own menu.
+ *  - Shift + right-click is always the browser's own menu. Touch screens keep their own menu.
+ * The buttons are only shortcuts: they call the same functions as the toolbar. */
+const noteQuickMenu = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const GAP = 9, NEAR = 10;                       // px: distance to the words; a click this close to the selection still means the selection
+    const COLOURS = {textColor: {command: 'foreColor', icon: 'font', label: '文字色', clear: '清除文字色'}, bgColor: {command: 'backColor', icon: 'highlighter', label: '螢光筆', clear: '清除螢光筆'}};
+    const icon = name => '<i class="fas fa-' + name + '" aria-hidden="true"></i>';
+    const button = (action, label, inner, extra = '') => '<button type="button" data-quick="' + action + '" title="' + label + '" aria-label="' + label + '"' + extra + '>' + inner + '</button>';
+    let menu = null, kind = '', context = null, pressed = null, more = '', edge = null, actedAt = 0, lastPointer = 'mouse', waiting = '';
+
+    const editor = () => $('modal-text');
+    const editing = () => !!$('noteModal')?.classList.contains('active');
+    const keyboardOpen = () => {const panel = $('note-floating-keyboard'); return !!panel && !panel.hidden;};
+    const editorRange = () => {const s = getSelection(); return s?.rangeCount && editor().contains(s.getRangeAt(0).commonAncestorContainer) ? s.getRangeAt(0) : null;};
+    const boxes = range => [...range.getClientRects()].filter(r => r.height > 1 && r.width > 0.5);
+    const near = (range, x, y) => boxes(range).some(r => x >= r.left - NEAR && x <= r.right + NEAR && y >= r.top - NEAR && y <= r.bottom + NEAR);
+    const hasTarget = () => {const range = editorRange(); return getBulkFormatTableCells().length > 0 || !!range && !range.collapsed;};
+
+    /* ---------- where the bar goes: never on the words ---------- */
+    function wordsBox(x, y) {
+        const cells = kind === 'edit' ? getBulkFormatTableCells() : [], range = kind === 'edit' ? editorRange() : getSelection()?.getRangeAt(0);
+        const rects = cells.length ? cells.map(cell => cell.getBoundingClientRect()) : range && !range.collapsed ? boxes(range) : [];
+        if (!rects.length) {
+            // Only a caret: keep its line free.
+            const caret = range && boxes(range)[0] || range?.getClientRects()[0], here = caret && Math.abs((caret.top + caret.bottom) / 2 - y) < 30 ? caret : {top: y - 13, bottom: y + 13};
+            return {top: Math.min(here.top, y - 8), bottom: Math.max(here.bottom, y + 8)};
+        }
+        const area = kind === 'edit' ? editor().getBoundingClientRect() : {top: 0, bottom: innerHeight};
+        return {top: Math.max(area.top, Math.min(...rects.map(r => r.top))), bottom: Math.min(area.bottom, Math.max(...rects.map(r => r.bottom)))};
+    }
+    function place(x, y) {
+        const w = menu.offsetWidth, h = menu.offsetHeight, words = wordsBox(x, y), low = 6, high = innerHeight - 6;
+        const above = words.top - GAP - h >= low, below = words.bottom + GAP + h <= high;
+        // Above (what comes next stays readable), unless below is clearly nearer to the pointer.
+        const up = above && (!below || (y - words.top) <= (words.bottom - y) + 60);
+        edge = up ? {bottom: words.top - GAP} : below ? {top: words.bottom + GAP} : {top: Math.min(y + 26, high - h)};   // (a selection taller than the window)
+        menu.style.left = Math.round(Math.max(6, Math.min(x - w * .4, innerWidth - w - 6))) + 'px';
+        settle();
+    }
+    // The bar grows (▾) away from the words.
+    function settle() {
+        menu.classList.toggle('quick-up', edge.bottom != null);   // the other colours come on top there, so the buttons stay where they are
+        const h = menu.offsetHeight, top = edge.bottom != null ? edge.bottom - h : edge.top;
+        menu.style.top = Math.round(Math.max(6, Math.min(top, innerHeight - h - 6))) + 'px';
+    }
+
+    /* ---------- the bar ---------- */
+    function swatch(id, colour) {
+        const name = editorFixedColorName(id, colour) || colour;
+        return '<button type="button" class="quick-swatch' + (colour === $(id).value.toLowerCase() ? ' active' : '') + '" data-swatch="' + id + '" data-colour="' + colour + '" style="background-color:' + colour + '" title="' + COLOURS[id].label + '：' + escapeAttribute(name) + '" aria-label="' + COLOURS[id].label + ' ' + escapeAttribute(name) + '"></button>';
+    }
+    function colourRow(id) {
+        const {icon: name, label, clear} = COLOURS[id], first = EDITOR_FIXED_COLORS[id].map(([colour]) => colour), now = $(id).value.toLowerCase();
+        return '<span class="quick-group" data-needs="words">' + button('last:' + id, label + '：上次的顏色（再按一次取消）', '<span class="quick-last" style="--colour:' + escapeAttribute(now) + '">' + icon(name) + '</span>') +
+            first.map(colour => swatch(id, colour)).join('') + '<button type="button" class="quick-swatch quick-none" data-quick="clear:' + id + '" title="' + clear + '" aria-label="' + clear + '"></button>' +
+            button('more:' + id, label + '：其他顏色', icon('caret-down'), ' class="quick-more" aria-expanded="' + (more === id) + '"') + '</span>';
+    }
+    function moreRow() {
+        if (!more) return '';
+        const {rows} = editorColorPalette(more, ''), rest = rows.slice(1).flat().filter(Boolean);
+        return '<div class="quick-row quick-extra" data-needs="words">' + rest.map(colour => swatch(more, colour)).join('') + button('custom:' + more, '自選顏色', icon('plus')) + '</div>';
+    }
+    function draw() {
+        const split = '<span class="quick-split"></span>';
+        menu.innerHTML = kind === 'read'
+            ? '<div class="quick-row">' + button('structure', '查結構圖（PubChem）', icon('hexagon') + '<span>查結構</span>') + button('copy', '複製', icon('copy') + '<span>複製</span>') + '</div>'
+            : '<div class="quick-row">' + button('undo', '復原上一步（Ctrl+Z）', icon('rotate-left')) + button('redo', '重做下一步（Ctrl+Y）', icon('rotate-right')) + split +
+                button('bold', '粗體', icon('bold')) + button('underline', '底線', icon('underline')) +
+                button('bigger', '字放大', icon('font') + '<sup>+</sup>') + button('smaller', '字縮小', icon('font') + '<sup>−</sup>') + split +
+                button('arrow', '箭頭筆記：新增或取消（Alt+A）', '<b class="quick-arrow">↳</b>') + button('out', '箭頭往外一層', icon('outdent')) + button('in', '箭頭往內一層', icon('indent')) + split +
+                button('fold', '摺疊區：把選取的行收進去；沒選字就新增一個', icon('fold')) + button('keyboard', '符號鍵盤（在空白處再按一次右鍵也可以）', icon('keyboard')) + '</div>' +
+              '<div class="quick-row">' + colourRow('textColor') + split + button('cut', '剪下', icon('scissors')) + button('copy', '複製', icon('copy')) + button('paste', '貼上', icon('paste')) + '</div>' +
+              '<div class="quick-row">' + colourRow('bgColor') + split + button('list', '項目符號', icon('list-ul')) + button('plain', '清除格式', icon('eraser')) + button('structure', '查結構圖（PubChem）', icon('hexagon')) + '</div>' + moreRow();
+        refresh();
+    }
+    function refresh() {
+        if (!menu || kind !== 'edit') return;
+        const words = hasTarget(), arrow = getArrowNoteContext(), set = (action, on) => {const b = menu.querySelector('[data-quick="' + action + '"]'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));};
+        const disable = (action, off) => {menu.querySelector('[data-quick="' + action + '"]').disabled = off;};
+        set('bold', document.queryCommandState('bold')); set('underline', document.queryCommandState('underline')); set('arrow', !!arrow?.arrow);
+        for (const action of ['in', 'out']) disable(action, !arrow?.item);
+        for (const action of ['cut', 'copy', 'plain', 'structure']) disable(action, !words);
+        for (const b of menu.querySelectorAll('[data-needs="words"] button')) if (!/^more:/.test(b.dataset.quick || '')) b.disabled = !words;
+        disable('undo', $('editor-undo').disabled); disable('redo', $('editor-redo').disabled);
+    }
+    function close() {menu?.remove(); menu = null; kind = ''; more = ''; context = null;}
+    function open(nextKind, x, y) {
+        close();
+        kind = nextKind;
+        menu = document.createElement('div');
+        menu.id = 'quick-menu'; menu.className = 'quick-' + kind; menu.setAttribute('role', 'toolbar'); menu.setAttribute('aria-label', kind === 'edit' ? '編輯工具' : '選取的文字');
+        menu.addEventListener('mousedown', event => event.preventDefault());   // the words stay selected
+        menu.addEventListener('pointerdown', drag);
+        menu.addEventListener('click', onClick);
+        document.body.append(menu);
+        draw(); place(x, y);
+    }
+    // Between the buttons it can be dragged out of the way.
+    function drag(event) {
+        if (event.button !== 0 || event.target.closest('button')) return;
+        const r = menu.getBoundingClientRect(), dx = event.clientX - r.left, dy = event.clientY - r.top;
+        const move = e => {
+            if (!menu) return up();
+            edge = {top: e.clientY - dy}; menu.style.left = Math.max(6, Math.min(e.clientX - dx, innerWidth - r.width - 6)) + 'px'; settle();
+        };
+        const up = () => {removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);};
+        addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    }
+
+    /* ---------- what the buttons do ---------- */
+    const step = () => {try {noteEditorHistory.step();} catch (_) {}};
+    function change(work) {
+        rememberEditorSelection(); step();
+        actedAt = performance.now();
+        const restoreScroll = editorColorScrollSnapshot();   // (putting the selection back must not move the text)
+        work(); restoreScroll(); step();
+        if (menu) {if (more || menu.querySelector('.quick-last')) draw(); settle();}
+    }
+    function clearColour(id) {
+        const cells = getBulkFormatTableCells(), {command} = COLOURS[id];
+        if (cells.length) applyCommandToTableCells(cells, command === 'foreColor' ? 'foreColor' : 'hiliteColor', command === 'foreColor' ? getComputedStyle(editor()).color || '#333333' : 'transparent');
+        else clearEditorSelectionColor(command);
+    }
+    async function paste() {
+        rememberEditorSelection();
+        const data = new DataTransfer();
+        try {
+            if (navigator.clipboard.read) {
+                for (const item of await navigator.clipboard.read()) for (const type of item.types) {
+                    const blob = await item.getType(type);
+                    if (type.startsWith('image/')) data.items.add(new File([blob], 'image.' + type.slice(6), {type})); else data.setData(type, await blob.text());
+                }
+            } else data.setData('text/plain', await navigator.clipboard.readText());
+        } catch (_) {showPreviewModeToast('瀏覽器沒有開放讀取剪貼簿，請改按 Ctrl+V 貼上'); return;}
+        if (!editing()) return;
+        // A copied text with a picture of itself (Excel, Word) is pasted as text, as with Ctrl+V.
+        if (data.getData('text/html') || data.getData('text/plain')) for (let i = data.items.length - 1; i >= 0; i--) if (data.items[i].kind === 'file') data.items.remove(i);
+        if (!data.items.length) {showPreviewModeToast('剪貼簿是空的'); return;}
+        restoreEditorSelection();
+        const at = getSelection().anchorNode, target = (at?.nodeType === 1 ? at : at?.parentElement) || editor();
+        (editor().contains(target) ? target : editor()).dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data}));
+    }
+    function onClick(event) {
+        const colour = event.target.closest('[data-swatch]'), action = event.target.closest('[data-quick]')?.dataset.quick || '';
+        if (colour) {change(() => applyRememberedEditorColor(colour.dataset.swatch, colour.dataset.colour)); return;}
+        if (!action) return;
+        const [name, id] = action.split(':');
+        if (name === 'last') change(() => toggleFormatColor(COLOURS[id].command, id));
+        else if (name === 'clear') change(() => clearColour(id));
+        else if (name === 'more') {more = more === id ? '' : id; draw(); settle();}
+        else if (name === 'custom') {
+            // The browser's own colour window; the chosen colour is used right away.
+            const input = $(id); rememberEditorSelection(); waiting = id;
+            try {input.showPicker();} catch (_) {input.click();}
+        } else if (name === 'undo' || name === 'redo') {actedAt = performance.now(); $('editor-' + name).click(); refresh();}
+        else if (name === 'bold' || name === 'underline') change(() => applyEditorCommand(name));
+        else if (name === 'bigger' || name === 'smaller') change(() => changeFontSize(name === 'bigger' ? 1 : -1));
+        else if (name === 'arrow') change(addArrowNoteLine);
+        else if (name === 'in' || name === 'out') change(() => changeArrowNoteIndent(name === 'in' ? 1 : -1));
+        else if (name === 'list') change(toggleUnorderedList);
+        else if (name === 'plain') change(clearFormatting);
+        else if (name === 'fold') {close(); rememberEditorSelection(); insertNoteFold();}
+        else if (name === 'keyboard') {close(); if (!keyboardOpen()) $('note-keyboard-toggle')?.click();}
+        else if (name === 'cut' || name === 'copy') {if (kind === 'edit' && name === 'cut') change(() => document.execCommand('cut')); else document.execCommand('copy'); close();}
+        else if (name === 'paste') {close(); void paste();}
+        else if (name === 'structure') {const ctx = context || noteStructure.contextOf(getSelection().getRangeAt(0)); close(); noteStructure.open(ctx);}
+    }
+
+    /* ---------- right button ---------- */
+    function onContextMenu(event) {
+        const wasOpen = menu ? kind : '', inBar = !!menu?.contains(event.target);
+        const touch = (event.pointerType || lastPointer) === 'touch', before = pressed; pressed = null;
+        if (event.shiftKey) {close(); return;}
+        if (wasOpen) {
+            close();
+            if (wasOpen === 'read') {if (inBar) event.preventDefault(); return;}      // the browser's own menu
+            if (inBar) {event.preventDefault(); event.stopPropagation(); if (!keyboardOpen()) $('note-keyboard-toggle')?.click();}
+            return;                                                                   // 95-note-keyboard.js opens the keyboard here
+        }
+        if (event.target.closest?.('#structure-panel, #note-floating-keyboard, input, textarea, select')) return;
+        if (editing() && editor().contains(event.target)) {
+            if (touch) {if (hasTarget()) event.stopPropagation(); return;}
+            // Browsers drop the selection when the click is a little beside it: put it back.
+            const kept = before?.range, range = editorRange();
+            if (kept && !kept.collapsed && editor().contains(kept.commonAncestorContainer) && near(kept, event.clientX, event.clientY) && (!range || range.collapsed)) {
+                const selection = getSelection(); selection.removeAllRanges(); selection.addRange(kept);
+            }
+            if (keyboardOpen() && !hasTarget()) return;                               // a click on an empty spot closes the keyboard
+            event.preventDefault(); event.stopPropagation();
+            rememberEditorSelection();
+            open('edit', event.clientX, event.clientY);
+            return;
+        }
+        if (editing() && $('noteModal').contains(event.target)) return;               // beside the text: the symbol keyboard, as before
+        const selection = getSelection();
+        if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+        const range = selection.getRangeAt(0);
+        if (!range.intersectsNode(event.target) && !event.target.contains?.(range.commonAncestorContainer)) return;
+        const ctx = noteStructure.contextOf(range);
+        if (!ctx) return;
+        event.preventDefault(); event.stopPropagation();
+        open('read', event.clientX, event.clientY); context = ctx;
+    }
+
+    function start() {
+        document.addEventListener('contextmenu', onContextMenu, true);
+        window.addEventListener('pointerdown', event => {
+            lastPointer = event.pointerType || 'mouse';
+            if (waiting) setTimeout(() => {waiting = '';}, 400);                       // the colour window was closed without a colour
+            if (event.button === 2) {pressed = {range: editing() ? editorRange()?.cloneRange() : null}; return;}
+            if (menu && !menu.contains(event.target)) close();
+        }, true);
+        window.addEventListener('keydown', event => {
+            if (!menu || /^(Control|Shift|Alt|Meta)/.test(event.key)) return;
+            if (event.key === 'Escape') {event.preventDefault(); event.stopImmediatePropagation();}
+            else if (menu.contains(event.target)) return;
+            close();
+        }, true);
+        window.addEventListener('wheel', event => {if (menu && !menu.contains(event.target)) close();}, {capture: true, passive: true});
+        window.addEventListener('scroll', () => {if (menu && performance.now() - actedAt > 300) close();}, {capture: true, passive: true});
+        window.addEventListener('resize', close, {passive: true});
+        window.addEventListener('blur', () => {if (!waiting) close();});
+        for (const id in COLOURS) $(id)?.addEventListener('change', () => {
+            if (waiting !== id) return;
+            waiting = '';
+            if (editing()) change(() => toggleFormatColor(COLOURS[id].command, id, {forceApply: true}));
+        });
+        // The editor closed (Esc, side button): the bar goes with it.
+        const modal = $('noteModal');
+        if (modal) new MutationObserver(() => {if (menu && kind === 'edit' && !editing()) close();}).observe(modal, {attributes: true, attributeFilter: ['class']});
+    }
+    return {start, close, isOpen: () => !!menu, state: () => ({kind, more})};
+})();
+noteQuickMenu.start();
 /* Source: 99-editor-history.js */
 /* 編輯筆記的「復原／重做」（↶ ↷ 按鈕、Ctrl+Z、Ctrl+Y／Ctrl+Shift+Z）。
  *  - 每次停手約 0.8 秒記一步；貼上、剪下、拖放、按格式快捷鍵（Ctrl／Alt+…）、按工具列按鈕之前
@@ -14162,12 +13742,12 @@ noteMemo.start();
 /* 滑鼠快捷鍵 — the owner likes to use the site with the mouse in one hand.
  * - Reading: hold the right button and turn the wheel = previous / next page (while searching:
  *   previous / next hit, like F3). Only then is the right-click menu skipped; a plain right-click
- *   still opens it (問 AI).
+ *   still opens it (查結構／複製, 99-context-menu.js).
  * - Note editor, text selected: left click on the selection = text colour, middle click on it =
  *   highlighter (both the colour used last). The same click again takes that colour off.
  *   Right button held on the selection + wheel = change the colour through the same palette as
  *   Alt+F (or Alt+H, when the last mouse action on that selection was the highlighter); let go = done.
- *   A plain right-click there has 清除文字色／清除螢光筆 in its menu (99-ai-assistant.js).
+ *   A plain right-click there opens the small tool bar (99-context-menu.js).
  * - Outside the editor: middle click = open / close 備忘錄 (a link keeps its own middle click).
  * Side buttons stay as they were (front = 新增／儲存, back = 返回一步). */
 const noteMouseShortcuts = (() => {
@@ -14371,7 +13951,7 @@ const notePolish = (() => {
         }
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         if (!document.getElementById('sync-details')?.hidden) return;              // the sync panel closes itself
-        if (document.querySelector('#ai-panel:not([hidden])')?.contains(document.activeElement)) return;
+        if (document.querySelector('#structure-panel:not([hidden])')?.contains(document.activeElement)) return;
         const top = topWindow();
         if (!top || OWN_KEYS.has(top.id) || top.tagName === 'DIALOG') return;    // native dialogs close on Esc already
         if (top.id === 'noteModal' && noteImageEditor.isOpen()) return;
@@ -14418,6 +13998,412 @@ const notePolish = (() => {
     return {start, topWindow};
 })();
 notePolish.start();
+/* Source: 99-structure.js */
+/* 查結構圖 (PubChem) and 便條紙.
+ *  - 查結構: the structure of the selected drug name, from the right-click menu (99-context-menu.js) or, on phones, the
+ *    editor's ⋯ tools. No AI: English names go to PubChem (U.S. National Institutes of Health); Chinese names are
+ *    looked up in Wikidata, which knows their PubChem number. Only the selected words are sent. When nothing fits exactly,
+ *    similar names are offered as buttons; a structure is never guessed.
+ *  - 便條紙 (sticky notes): structures, and the answers kept from 問 AI (v19–v51; the owner had 問 AI removed in v52, he asks
+ *    Google's own AI now, see 99-ask-inbox.js). They never change the note's own content: they are stored in a separate
+ *    Drive file (nd-ai-notes-<subject>.json) and shown as a small star at the top-right of the paragraph they belong to. If
+ *    that text is later changed, the star moves to the note's top-right corner.
+ */
+const noteStructure = (() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const PUBCHEM = 'https://pubchem.ncbi.nlm.nih.gov/rest/', WIKIDATA = 'https://www.wikidata.org/w/api.php?format=json&origin=*&';
+    const book = () => noteDriveBoot.book;
+    const notesFile = () => 'nd-ai-notes-' + book() + '.json';
+    const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+    let stickies = new Map(), stickiesLoaded = false, stickiesAt = 0;
+    let context = null;          // {text, noteId, quote, prefix, suffix}
+    let panel = null, pop = null, search = 0;
+
+    /* ---------- looking a name up ---------- */
+    async function json(url, source) {
+        let response;
+        try {response = await fetch(url);} catch (_) {throw new Error(navigator.onLine === false ? '目前沒有網路，連上網路後再查。' : '連不到 ' + source + ' 資料庫，請稍後再試。');}
+        if (response.status === 404 || response.status === 400) return null;
+        if (!response.ok) throw new Error(source + ' 資料庫暫時無法使用（' + response.status + '）。');
+        return response.json();
+    }
+    async function compound(path) {
+        const p = (await json(PUBCHEM + 'pug/compound/' + path + '/property/Title,MolecularFormula/JSON', 'PubChem'))?.PropertyTable?.Properties?.[0];
+        return p ? {cid: p.CID, title: p.Title || '', formula: p.MolecularFormula || '', image: PUBCHEM + 'pug/compound/cid/' + p.CID + '/PNG?image_size=500x500'} : null;
+    }
+    const byName = name => compound('name/' + encodeURIComponent(name));
+    /* The names inside the selected words: English ones (the longest first; also without a salt or a word that follows),
+       Chinese ones without brackets. */
+    function names(text) {
+        const plain = norm(text).slice(0, 160), unique = list => [...new Set(list.map(norm).filter(Boolean))];
+        const parts = (plain.match(/[A-Za-z0-9(\[α-ω][A-Za-z0-9 ,'’()\[\]\-+.α-ω]*/g) || []).map(s => s.replace(/^[\s,.\-+)\]]+|[\s,.\-+(\[]+$/g, '')).filter(s => /[A-Za-z]{3}/.test(s)).sort((a, b) => b.length - a.length);
+        const words = parts.flatMap(s => s.split(/\s+/)).map(s => s.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')).filter(s => /[A-Za-z]{4}/.test(s));
+        const chinese = (plain.match(/[\p{Script=Han}\d,\-]*\p{Script=Han}[\p{Script=Han}\d,\-]*/gu) || []).filter(s => s.length > 1).sort((a, b) => b.length - a.length);
+        return {english: unique([...(/^[\x20-\x7e]{2,}$/.test(plain) ? [plain] : []), ...parts, ...words]).slice(0, 4), chinese: unique(chinese).slice(0, 2)};
+    }
+    async function byChinese(name) {
+        const hits = (await json(WIKIDATA + 'action=query&list=search&srlimit=6&srsearch=' + encodeURIComponent(name + ' haswbstatement:P662'), 'Wikidata'))?.query?.search || [];
+        if (!hits.length) return {};
+        const ids = hits.map(hit => hit.title), known = (await json(WIKIDATA + 'action=wbgetentities&props=labels|aliases&languages=en|zh|zh-hant|zh-hans|zh-tw|zh-hk|zh-cn&ids=' + ids.join('|'), 'Wikidata'))?.entities || {};
+        const same = s => norm(s).toLowerCase().replace(/[\s\-]/g, ''), wanted = same(name);
+        const exact = ids.find(id => Object.entries({...known[id]?.labels}).some(([, l]) => same(l.value) === wanted) || Object.values({...known[id]?.aliases}).flat().some(a => same(a.value) === wanted));
+        const near = ids.map(id => known[id]?.labels?.en?.value).filter(Boolean);
+        if (!exact) return {near};
+        const claims = (await json(WIKIDATA + 'action=wbgetclaims&property=P662&props=&entity=' + exact, 'Wikidata'))?.claims?.P662 || [];
+        const best = claims.find(c => c.rank === 'preferred') || claims.find(c => c.rank !== 'deprecated'), cid = String(best?.mainsnak?.datavalue?.value || '');
+        return {found: /^\d+$/.test(cid) ? await compound('cid/' + cid) : null, near};
+    }
+    async function find(text) {
+        const {english, chinese} = names(text), near = [];
+        for (const name of english) {const found = await byName(name); if (found) return {found};}
+        for (const name of chinese) {const result = await byChinese(name); if (result.found) return result; near.push(...(result.near || []));}
+        if (!near.length && english.length) near.push(...((await json(PUBCHEM + 'autocomplete/compound/' + encodeURIComponent(english[0]) + '/json?limit=6', 'PubChem').catch(() => null))?.dictionary_terms?.compound || []));
+        return {near: [...new Set(near)].slice(0, 6)};
+    }
+    async function imageData(url) {
+        try {
+            const blob = await (await fetch(url)).blob();
+            return await new Promise(resolve => {const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => resolve(url); reader.readAsDataURL(blob);});
+        } catch (_) {return url;}
+    }
+
+    /* ---------- the window ---------- */
+    function build() {
+        if (panel) return panel;
+        panel = document.createElement('section');
+        panel.id = 'structure-panel'; panel.className = 'structure-panel'; panel.hidden = true;
+        panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '查結構圖');
+        panel.innerHTML = `
+            <header><b><i class="fas fa-hexagon" aria-hidden="true"></i> 查結構圖</b><button type="button" data-structure="close" aria-label="關閉">✕</button></header>
+            <form><input id="structure-name" type="text" autocomplete="off" spellcheck="false" maxlength="160" placeholder="藥名（英文或中文）" aria-label="藥名"><button type="submit">查</button></form>
+            <div id="structure-result" aria-live="polite"></div>`;
+        document.body.append(panel);
+        panel.addEventListener('click', event => {
+            const action = event.target.closest('[data-structure]')?.dataset.structure, near = event.target.closest('[data-near]')?.dataset.near;
+            if (action === 'close') close();
+            else if (action === 'stick') void stick(event.target.closest('button'));
+            else if (near) {$('structure-name').value = near; void look();}
+        });
+        panel.querySelector('form').addEventListener('submit', event => {event.preventDefault(); void look();});
+        panel.addEventListener('keydown', event => {if (event.key === 'Escape' && !event.isComposing) {event.preventDefault(); event.stopPropagation(); close();}});
+        // Drag by the title bar (computer).
+        panel.querySelector('header').addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.target.closest('button') || matchMedia('(max-width: 700px)').matches) return;
+            const r = panel.getBoundingClientRect(), dx = event.clientX - r.left, dy = event.clientY - r.top;
+            const move = e => {panel.style.left = Math.max(0, Math.min(innerWidth - 120, e.clientX - dx)) + 'px'; panel.style.top = Math.max(0, Math.min(innerHeight - 60, e.clientY - dy)) + 'px'; panel.style.right = 'auto';};
+            const up = () => {removeEventListener('pointermove', move); removeEventListener('pointerup', up);};
+            addEventListener('pointermove', move); addEventListener('pointerup', up);
+        });
+        return panel;
+    }
+    function open(ctx) {
+        build();
+        context = ctx?.text ? ctx : null;
+        $('structure-name').value = context?.text || ''; $('structure-result').innerHTML = '';
+        panel.hidden = false;
+        if (context) void look();
+        else setTimeout(() => $('structure-name').focus({preventScroll: true}), 30);
+    }
+    function close() {search++; if (panel) panel.hidden = true;}
+    const isOpen = () => !!panel && !panel.hidden;
+    async function look() {
+        const text = norm($('structure-name').value), box = $('structure-result'), mine = ++search;
+        if (!text) return;
+        delete box.dataset.structure;
+        box.innerHTML = '<p class="structure-wait">查詢中…</p>';
+        try {
+            const {found, near} = await find(text);
+            if (mine !== search) return;
+            if (found) {
+                box.innerHTML = structureHtml(found) + (context?.noteId ? '<button type="button" data-structure="stick">貼成便條紙</button>' : '');
+                box.dataset.structure = JSON.stringify(found);
+            } else box.innerHTML = '<p>查不到「' + escapeHtml(text.slice(0, 60)) + '」。' + (near.length ? '是不是這個？' : '請改用英文學名再查一次（藥物類別、受體沒有單一的結構圖）。') + '</p>' +
+                (near.length ? '<div class="structure-near">' + near.map(name => '<button type="button" data-near="' + escapeAttribute(name) + '">' + escapeHtml(name) + '</button>').join('') + '</div>' : '');
+        } catch (error) {if (mine === search) box.innerHTML = '<p class="structure-error">' + escapeHtml(error.message) + '</p>';}
+    }
+    async function stick(button) {
+        const value = $('structure-result').dataset.structure; if (!value || button.disabled) return;
+        button.disabled = true; button.textContent = '正在貼上…';
+        try {await addSticky({question: '', model: 'PubChem', structure: JSON.parse(value)}); button.textContent = '✓ 已貼到筆記';}
+        catch (error) {button.disabled = false; button.textContent = '貼成便條紙'; $('structure-result').insertAdjacentHTML('beforeend', '<p class="structure-error">' + escapeHtml(error.message) + '</p>');}
+    }
+    function structureHtml(s) {
+        return '<figure class="ai-structure"><img src="' + escapeAttribute(s.image) + '" alt="' + escapeAttribute(s.title) + ' 的結構" loading="lazy">' +
+            '<figcaption><b>' + escapeHtml(s.title) + '</b>' + (s.formula ? '　' + escapeHtml(s.formula) : '') +
+            '<br><a href="https://pubchem.ncbi.nlm.nih.gov/compound/' + encodeURIComponent(s.cid) + '" target="_blank" rel="noopener">來源：PubChem（CID ' + escapeHtml(String(s.cid)) + '）</a></figcaption></figure>';
+    }
+
+    /* ---------- the text of old AI answers: small, safe Markdown → HTML ---------- */
+    function inline(text) {
+        return escapeHtml(text)
+            .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+            .replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<i>$2</i>');
+    }
+    function markdown(source) {
+        const lines = String(source || '').replace(/\r/g, '').split('\n'), out = [];
+        let list = null;
+        const closeList = () => {if (list) {out.push('</' + list + '>'); list = null;}};
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
+                closeList();
+                const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+                out.push('<table><thead><tr>' + cells(line).map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>');
+                i += 2;
+                for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) out.push('<tr>' + cells(lines[i]).map(c => '<td>' + c + '</td>').join('') + '</tr>');
+                i--; out.push('</tbody></table>'); continue;
+            }
+            let m;
+            if ((m = /^\s*#{1,6}\s+(.*)$/.exec(line))) {closeList(); out.push('<h4>' + inline(m[1]) + '</h4>'); continue;}
+            if ((m = /^(\s*)[-*•]\s+(.*)$/.exec(line)) || (m = /^(\s*)\d+[.)]\s+(.*)$/.exec(line))) {
+                const type = /^\s*\d/.test(line) ? 'ol' : 'ul';
+                if (list !== type) {closeList(); out.push('<' + type + '>'); list = type;}
+                out.push('<li' + (m[1].length >= 2 ? ' class="ai-sub"' : '') + '>' + inline(m[2]) + '</li>'); continue;
+            }
+            closeList();
+            if (line.trim()) out.push('<p>' + inline(line) + '</p>');
+        }
+        closeList();
+        return out.join('');
+    }
+
+    /* ---------- sticky notes (Drive file, separate from the notes) ---------- */
+    function mergeStickies(current, changes) {
+        const map = new Map((current?.items || []).map(item => [item.id, item]));
+        for (const item of changes) {const old = map.get(item.id); if (!old || (Date.parse(item.updatedAt) || 0) >= (Date.parse(old.updatedAt) || 0)) map.set(item.id, item);}
+        const cutoff = Date.now() - 90 * 86400000;   // forget deletions after 90 days
+        return {schema: 1, book: book(), items: [...map.values()].filter(item => !item.deleted || Date.parse(item.updatedAt) > cutoff)};
+    }
+    async function loadStickies() {
+        try {
+            const value = await noteDriveServer.rootJsonRead(notesFile());
+            stickies = new Map((value?.items || []).filter(item => !item.deleted).map(item => [item.id, item]));
+            stickiesLoaded = true; stickiesAt = Date.now();
+            decorate(document.getElementById('note-list'));
+        } catch (_) {}
+    }
+    async function writeStickies(changes) {
+        const result = await noteDriveServer.rootJsonUpdate(notesFile(), current => mergeStickies(current, changes));
+        stickies = new Map(result.items.filter(item => !item.deleted).map(item => [item.id, item]));
+        stickiesLoaded = true; stickiesAt = Date.now();
+        decorate(document.getElementById('note-list'));
+    }
+    async function addSticky(entry) {
+        if (!context?.noteId) throw new Error('請先在筆記裡選字再查，才能貼成這則筆記的便條紙。');
+        const now = new Date().toISOString();
+        const item = {id: crypto.randomUUID(), noteId: String(context.noteId), quote: context.quote, prefix: context.prefix, suffix: context.suffix,
+            question: entry.question || '', answer: entry.answer || '', model: entry.model || '', createdAt: now, updatedAt: now};
+        if (entry.structure) item.structure = {...entry.structure, image: await imageData(entry.structure.image)};
+        await writeStickies([item]);
+        return item;
+    }
+    async function removeSticky(id) {
+        const item = stickies.get(id); if (!item) return;
+        await writeStickies([{...item, deleted: true, answer: '', html: undefined, structure: undefined, updatedAt: new Date().toISOString()}]);
+    }
+
+    /* Where a sticky belongs: the paragraph that contains its words (matched with a little
+       text before and after); null when the words are no longer in the note. */
+    function locate(root, item) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let text = '', map = [], space = true;
+        for (let node; (node = walker.nextNode());) {
+            for (const ch of node.data) {
+                if (/\s/.test(ch)) {if (!space) {text += ' '; map.push(node); space = true;}}
+                else {text += ch; map.push(node); space = false;}
+            }
+        }
+        const quote = norm(item.quote);
+        if (!quote) return null;
+        let best = -1, bestScore = -1;
+        for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+            let score = 0;
+            const before = text.slice(Math.max(0, at - 40), at), after = text.slice(at + quote.length, at + quote.length + 40);
+            for (let n = Math.min(norm(item.prefix).length, before.length); n > 0; n--) if (before.endsWith(norm(item.prefix).slice(-n))) {score += n; break;}
+            for (let n = Math.min(norm(item.suffix).length, after.length); n > 0; n--) if (after.startsWith(norm(item.suffix).slice(0, n))) {score += n; break;}
+            if (score > bestScore) {bestScore = score; best = at;}
+        }
+        if (best < 0) return null;
+        const block = map[best].parentElement?.closest('p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,div');
+        return block && root.contains(block) && block !== root ? block : root;
+    }
+    function decorate(list) {
+        if (!list || !stickiesLoaded) return;
+        list.querySelectorAll('.ai-sticky-star').forEach(star => star.remove());
+        list.querySelectorAll('.ai-sticky-anchor').forEach(el => el.classList.remove('ai-sticky-anchor'));
+        if (!stickies.size) return;
+        const byNote = new Map();
+        for (const item of stickies.values()) {if (!byNote.has(item.noteId)) byNote.set(item.noteId, []); byNote.get(item.noteId).push(item);}
+        for (const card of list.querySelectorAll('.note-item[data-id]')) {
+            const items = byNote.get(String(card.dataset.id));
+            if (!items) continue;
+            const root = card.querySelector('.note-text'), groups = new Map();
+            for (const item of items) {
+                const place = root && root.style.display !== 'none' ? locate(root, item) : null;
+                const target = place || card.querySelector('.note-content-area');
+                if (!target) continue;
+                if (!groups.has(target)) groups.set(target, {ids: [], loose: !place});
+                groups.get(target).ids.push(item.id);
+            }
+            for (const [target, group] of groups) {
+                target.classList.add('ai-sticky-anchor');
+                const star = document.createElement('button');
+                star.type = 'button';
+                star.className = 'ai-sticky-star' + (group.loose ? ' ai-sticky-loose' : '');
+                star.dataset.stickies = group.ids.join(',');
+                star.title = group.loose ? '便條紙（原本的文字已修改，移到這裡）' : '便條紙';
+                star.setAttribute('aria-label', '便條紙 ' + group.ids.length + ' 張');
+                star.contentEditable = 'false';
+                if (group.ids.length > 1) star.dataset.count = String(group.ids.length);
+                const pos = group.ids.map(id => stickies.get(id)?.pos).find(p => p && Number.isFinite(p.x) && Number.isFinite(p.y));
+                if (pos) {star.style.translate = pos.x + 'px ' + pos.y + 'px'; star.dataset.moved = '1';}
+                target.append(star);
+            }
+        }
+    }
+
+    /* ---------- the selected words and where they are ---------- */
+    function contextOf(range) {
+        const text = norm(range.toString()).slice(0, 300);
+        if (!text) return null;
+        const node = range.startContainer, el = node.nodeType === 1 ? node : node.parentElement;
+        const card = el?.closest('.note-item[data-id]'), editor = el?.closest('#modal-text');
+        const root = card ? card.querySelector('.note-text') : editor;
+        const noteId = card ? card.dataset.id : editor ? editingNoteId : null;
+        let prefix = '', suffix = '';
+        if (root && root.contains(range.startContainer)) {
+            try {
+                const before = document.createRange(); before.selectNodeContents(root); before.setEnd(range.startContainer, range.startOffset);
+                const after = document.createRange(); after.selectNodeContents(root); after.setStart(range.endContainer, range.endOffset);
+                prefix = norm(before.toString()).slice(-40); suffix = norm(after.toString()).slice(0, 40);
+            } catch (_) {}
+        }
+        return {text, noteId: noteId == null ? null : String(noteId), quote: text, prefix, suffix};
+    }
+
+    /* ---------- moving a star (press and drag) ----------
+       A click still opens the sticky note; only a press that moves more than a few pixels
+       is a drag. The new place is saved with the sticky note (synced like the rest). */
+    function dragStar(event) {
+        const first = event.target.closest?.('.ai-sticky-star');
+        if (!first || event.button !== 0) return;
+        event.preventDefault();                                      // no text selection while dragging
+        // The list can be redrawn by a background sync during a drag: keep following the
+        // star with the same sticky notes instead of the old (removed) element.
+        const ids = first.dataset.stickies;
+        let star = first;
+        const current = () => star.isConnected ? star : (star = document.querySelector('.ai-sticky-star[data-stickies="' + CSS.escape(ids) + '"]') || star);
+        const card = first.closest('.note-item') || document.body;
+        const scale = (first.getBoundingClientRect().width / first.offsetWidth) || 1;   // reading size zooms the note
+        const [bx, by] = (first.style.translate || '0px 0px').split(/\s+/).map(v => parseFloat(v) || 0);
+        const start = {x: event.clientX, y: event.clientY, rect: first.getBoundingClientRect(), box: card.getBoundingClientRect()};
+        let moved = false, nx = bx, ny = by;
+        const move = e => {
+            let dx = e.clientX - start.x, dy = e.clientY - start.y;
+            if (!moved && Math.hypot(dx, dy) < 5) return;
+            moved = true; closePop();
+            dx = Math.max(start.box.left + 2 - start.rect.left, Math.min(start.box.right - 2 - start.rect.right, dx));   // stay on the note
+            dy = Math.max(start.box.top + 2 - start.rect.top, Math.min(start.box.bottom - 2 - start.rect.bottom, dy));
+            nx = Math.round(bx + dx / scale); ny = Math.round(by + dy / scale);
+            const el = current(); el.classList.add('dragging'); el.style.translate = nx + 'px ' + ny + 'px';
+        };
+        const up = () => {
+            removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true);
+            const el = current(); el.classList.remove('dragging');
+            if (!moved) return;
+            el.dataset.dragged = '1'; el.dataset.moved = '1';
+            setTimeout(() => {delete el.dataset.dragged;}, 400);
+            void savePos(el, {x: nx, y: ny});
+        };
+        addEventListener('pointermove', move, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+    }
+    async function savePos(star, pos) {
+        const now = new Date().toISOString();
+        const changes = star.dataset.stickies.split(',').map(id => stickies.get(id)).filter(Boolean).map(item => ({...item, pos, updatedAt: now}));
+        changes.forEach(item => stickies.set(item.id, item));
+        try {await writeStickies(changes);} catch (_) {}   // offline / read-only: the star stays here for now
+    }
+    function dragPop(event) {
+        if (event.button !== 0 || event.target.closest('button')) return;
+        event.preventDefault();
+        const r = pop.getBoundingClientRect(), dx = event.clientX - r.left, dy = event.clientY - r.top;
+        const move = e => {
+            pop.style.left = Math.max(0, Math.min(innerWidth - 80, e.clientX - dx)) + 'px';
+            pop.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - dy)) + 'px';
+        };
+        const up = () => {removeEventListener('pointermove', move); removeEventListener('pointerup', up);};
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+    }
+
+    /* ---------- sticky-note popover ---------- */
+    function closePop() {pop?.remove(); pop = null;}
+    function openPop(star) {
+        closePop();
+        const items = star.dataset.stickies.split(',').map(id => stickies.get(id)).filter(Boolean);
+        if (!items.length) return;
+        pop = document.createElement('div');
+        pop.className = 'ai-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', '便條紙');
+        pop.innerHTML = '<header title="按住這裡可以拖曳移動"><b>✦ ' + (items.some(item => item.answer || item.html) ? 'AI 便條紙' : '便條紙') + '</b><span>' + (star.dataset.moved ? '<button type="button" data-pop="home" title="把星星移回段落右上角">星星歸位</button>' : '') +
+            '<button type="button" data-pop="close" aria-label="關閉">✕</button></span></header>' +
+            (star.classList.contains('ai-sticky-loose') && items.some(item => item.quote) ? '<p class="ai-note">原本貼的文字已修改或刪除，所以移到筆記右上角。</p>' : '') +
+            items.map(item => '<article data-sticky="' + escapeAttribute(item.id) + '">' + (item.quote ? '<p class="ai-quote">「' + escapeHtml(item.quote) + '」</p>' : '') +
+                (item.question ? '<p class="ai-q">' + escapeHtml(item.question) + '</p>' : '') +
+                (item.structure ? structureHtml(item.structure) : '') + (item.answer ? '<div class="ai-body">' + markdown(item.answer) + '</div>' : '') +
+                (item.html ? '<div class="ai-body ask-answer">' + sanitizeNoteHtml(NoteAskBox.clean(item.html)) + '</div>' : '') +
+                '<footer><span>' + escapeHtml(new Date(item.createdAt).toLocaleDateString('zh-TW')) + (item.model ? '・' + escapeHtml(item.model) : '') + '</span>' +
+                '<button type="button" data-pop="delete">刪除這張</button></footer></article>').join('');
+        document.body.append(pop);
+        const r = star.getBoundingClientRect(), w = Math.min(460, innerWidth - 16);
+        pop.style.width = w + 'px';
+        pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+        const below = r.bottom + 6, room = innerHeight - below - 8;
+        pop.style.top = (room > 260 ? below : Math.max(8, r.top - 6 - Math.min(pop.offsetHeight, innerHeight * .7))) + 'px';
+        pop.querySelector('header').addEventListener('pointerdown', dragPop);
+        pop.addEventListener('click', async event => {
+            const action = event.target.closest('[data-pop]')?.dataset.pop;
+            if (action === 'close') closePop();
+            if (action === 'home') {star.style.translate = ''; delete star.dataset.moved; closePop(); void savePos(star, null);}
+            if (action === 'delete') {
+                const card = event.target.closest('[data-sticky]');
+                if (!confirm('要刪除這張便條紙嗎？（你的筆記內容不會受影響）')) return;
+                event.target.disabled = true; event.target.textContent = '正在刪除…';
+                try {await removeSticky(card.dataset.sticky); card.remove(); if (!pop.querySelector('[data-sticky]')) closePop();}
+                catch (error) {event.target.disabled = false; event.target.textContent = '刪除這張'; alert('刪除失敗：' + error.message);}
+            }
+        });
+    }
+
+    /* ---------- start ---------- */
+    /* 問 AI is gone (v52): its key and settings go too. The settings file moves to the Drive trash (30 days). */
+    async function forgetAi() {
+        try {
+            if (localStorage.getItem('nd-ai-key') !== null) await noteDriveServer.rootJsonTrash('nd-ai-settings.json');
+            for (const name of ['nd-ai-key', 'nd-ai-limit', 'nd-ai-models', 'nd-ai-usage']) localStorage.removeItem(name);
+        } catch (_) {}   // offline / read-only: next time
+    }
+    function start() {
+        document.addEventListener('pointerdown', event => {if (pop && !pop.contains(event.target) && !event.target.closest('.ai-sticky-star')) closePop();}, true);
+        document.addEventListener('keydown', event => {if (event.key === 'Escape' && pop) {event.preventDefault(); closePop();}});
+        document.addEventListener('click', event => {
+            const star = event.target.closest('.ai-sticky-star');
+            if (star) {event.preventDefault(); event.stopPropagation(); if (!star.dataset.dragged) openPop(star);}
+        }, true);
+        document.addEventListener('pointerdown', dragStar, true);
+        // Phones (no right button): the editor's ⋯ tools.
+        const tool = $('editor-structure');
+        tool?.addEventListener('mousedown', event => {event.preventDefault(); rememberEditorSelection();});
+        tool?.addEventListener('click', () => open(savedEditorRange && !savedEditorRange.collapsed && $('modal-text').contains(savedEditorRange.commonAncestorContainer) ? contextOf(savedEditorRange) : null));
+        window.noteStickiesDecorate = list => decorate(list);
+        const later = () => setTimeout(() => void noteTypingIdle(2000, 60000).then(loadStickies).then(forgetAi), 1500);
+        if (window.noteDriveStartupComplete) later(); else window.addEventListener('note-drive-state', function once(event) {if (event.detail?.loaded) {removeEventListener('note-drive-state', once); later();}});
+        document.addEventListener('visibilitychange', () => {if (!document.hidden && stickiesLoaded && Date.now() - stickiesAt > 5 * 60000) void loadStickies();});
+    }
+    return {start, open, close, isOpen, contextOf, find, decorate, loadStickies, locate, state: () => ({stickies: [...stickies.values()]})};
+})();
+noteStructure.start();
 /* Source: 99-swipe.js */
 /* Phones: swipe the note list left / right to change page (like A / D on a keyboard).
  * Only a quick, mostly sideways swipe counts, so scrolling, long-press text selection,
@@ -14425,7 +14411,7 @@ notePolish.start();
 const noteSwipe = (() => {
     'use strict';
     let start = null, toastTimer = 0;
-    const blocked = target => target.closest?.('input, textarea, select, [contenteditable="true"], .ai-panel, .ai-pop, .note-category-stack, button, a');
+    const blocked = target => target.closest?.('input, textarea, select, [contenteditable="true"], .structure-panel, .ai-pop, .note-category-stack, button, a');
     function scrollsSideways(node, list) {
         for (let el = node instanceof Element ? node : node?.parentElement; el && el !== list; el = el.parentElement) {
             if (el.scrollWidth > el.clientWidth + 2 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
