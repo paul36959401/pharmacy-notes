@@ -1,8 +1,9 @@
-/* 購物紀錄小幫手 — saving. Adds products straight to the owner's Google Drive, in the same
+/* 藥學筆記小幫手 — saving. Adds products straight to the owner's Google Drive, in the same
  * format the 購物紀錄 page uses:
  *  - 敗家紀錄雲端備份.json : the list (small pictures inside), new records added at the end.
  *  - 購物紀錄網站圖片       : full-size pictures.
  *  - 藥學筆記雲端工作台／購物紀錄備份 : the weekly copy made before the week's first change.
+ *  - 藥學筆記雲端工作台／題目暫存區 : Google AI questions (saveAsk), one file per conversation.
  * Used by background.js (extension) and by test/shopping-e2e.mjs (in a normal page).
  */
 export const DATA_FILE_NAME = '敗家紀錄雲端備份.json';
@@ -10,6 +11,7 @@ const IMAGE_FOLDER_NAME = '購物紀錄網站圖片';
 const WORKSPACE_NAME = '藥學筆記雲端工作台';
 const BACKUP_FOLDER_NAME = '購物紀錄備份';
 const BACKUP_KEEP = 8;
+const ASK_FOLDER_NAME = '題目暫存區';
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder';
@@ -137,17 +139,16 @@ async function pagePicture(pageUrl, fetchFn) {
     throw new Error('商品頁找不到圖片');
 }
 /* Small picture kept inside the list: at most 520 px, JPEG (same as the 購物紀錄 page). */
-async function thumbnail(blob) {
+async function thumbnail(blob, max = 520, quality = 0.66) {
     const bitmap = await createImageBitmap(blob);
     let w = bitmap.width, h = bitmap.height;
-    const max = 520;
     if (w > max || h > max) {if (w > h) {h *= max / w; w = max;} else {w *= max / h; h = max;}}
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
     const ctx = canvas.getContext('2d', {alpha: false});
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close?.();
-    const out = await canvas.convertToBlob({type: 'image/jpeg', quality: 0.66});
+    const out = await canvas.convertToBlob({type: 'image/jpeg', quality});
     return 'data:image/jpeg;base64,' + base64(new Uint8Array(await out.arrayBuffer()));
 }
 
@@ -296,6 +297,89 @@ export async function saveGrab(payload, {auth, fetchFn = (...a) => fetch(...a), 
         break;
     }
     return {added: records.map(({record}) => ({id: record.id, name: record.name, pictures: (record.image || []).length})), skipped};
+}
+
+/* ---------- 題目暫存區 ---------- */
+const sha = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map(b => b.toString(16).padStart(2, '0')).join('');
+/* The same conversation has the same key on the computer and on the phone (js/ask-box.js has the same function):
+   the first question plus the beginning of its answer; a picture alone would differ in size between devices. */
+export async function askKey(turn) {
+    const plain = value => String(value || '').replace(/<[^>]*>/g, '').replace(/&[a-z#0-9]+;/gi, '').replace(/\s+/g, '');
+    return (await sha(plain(turn.q).slice(0, 400) + '|' + plain(turn.a).slice(0, 160))).slice(0, 40);
+}
+/* The folder 題目暫存區 inside the notes workspace (when there are two workspaces: the one that is really used). */
+async function askFolder(drive, cache) {
+    if (cache.askFolder) return cache.askFolder;
+    const roots = await drive.list("name='" + q(WORKSPACE_NAME) + "' and mimeType='" + FOLDER + "' and trashed=false", 'id,createdTime', 'createdTime');
+    if (!roots.length) throw fail('在你的 Google Drive 找不到「' + WORKSPACE_NAME + '」資料夾。請確認小幫手登入的是存放筆記的那個帳號。', 'INPUT');
+    let root = roots[0].id;
+    if (roots.length > 1) {
+        const sizes = await Promise.all(roots.map(async f => (await drive.list("'" + f.id + "' in parents and mimeType='" + FOLDER + "' and trashed=false", 'id')).length));
+        root = roots[sizes.indexOf(Math.max(...sizes))].id;
+    }
+    const found = await drive.list("name='" + q(ASK_FOLDER_NAME) + "' and '" + root + "' in parents and mimeType='" + FOLDER + "' and trashed=false", 'id,createdTime', 'createdTime');
+    return cache.askFolder = found[0]?.id || (await drive.createFolder(ASK_FOLDER_NAME, [root])).id;
+}
+async function asDataUrl(blob) {return 'data:' + (blob.type || 'image/jpeg') + ';base64,' + base64(new Uint8Array(await blob.arrayBuffer()));}
+/* Inside the item: the picture itself when it is small; otherwise a smaller copy, with the original as its own file. */
+async function askPicture(drive, folder, id, number, picture, fetchFn) {
+    const blob = await fetchImage(String(picture.src || ''), fetchFn);
+    if (blob.size <= 400000) return {src: await asDataUrl(blob), w: picture.w || 0, h: picture.h || 0};
+    const file = await drive.uploadNew({name: 'ask-img-' + id + '-' + number + (blob.type === 'image/png' ? '.png' : '.jpg'), mimeType: blob.type, parents: [folder]}, blob);
+    return {src: await thumbnail(blob, 1100, 0.8), file: file.id, w: picture.w || 0, h: picture.h || 0};
+}
+/**
+ * Save a Google AI conversation. payload = {url, turns: [{q, images: [{src, w, h}], a}]}.
+ * The same conversation again: nothing new → 'same'; more questions or a longer answer → the same item is updated.
+ * Whether it was already dealt with is kept outside the text: ndDone = how many turns were there at that time.
+ */
+export async function saveAsk(payload, {auth, fetchFn = (...a) => fetch(...a), cache = {}} = {}) {
+    const turns = (Array.isArray(payload?.turns) ? payload.turns : []).slice(0, 60)
+        .map(t => ({q: String(t?.q || '').slice(0, 20000), a: String(t?.a || '').slice(0, 300000), images: (t?.images || []).filter(p => /^(data:image\/|https:)/.test(p?.src || '')).slice(0, 6)}))
+        .filter(t => t.q || t.a || t.images.length);
+    if (!turns.length) throw fail('這一頁沒有讀到題目和回答，沒有存。', 'INPUT');
+    const drive = driveClient(auth, fetchFn);
+    let folder = await askFolder(drive, cache);
+    const items = async () => drive.list("'" + folder + "' in parents and trashed=false", 'id,name,appProperties', 'createdTime desc');
+    let files;
+    try {files = await items();} catch (error) {
+        if (error.code === 'AUTH' || error.code === 'NETWORK') throw error;
+        delete cache.askFolder; folder = await askFolder(drive, cache); files = await items();   // the folder was thrown away meanwhile
+    }
+    const first = turns[0], key = await askKey(first);
+    const sum = (await sha(JSON.stringify(turns.map(t => [t.q, t.a, t.images.length])))).slice(0, 40);
+    const old = files.find(f => f.appProperties?.ndKey === key && /^ask-[^i]/.test(f.name));
+    const title = text(first.q || first.a.replace(/<[^>]*>/g, ' '), 200) || '（只有圖片的題目）';
+    const known = Number(old?.appProperties.ndTurns);   // saved by ask.html (phone): its ndSum is not a checksum, the same number of questions is enough
+    if (old && (old.appProperties.ndSum === sum || known > turns.length || known === turns.length && !/^[0-9a-f]{40}$/.test(old.appProperties.ndSum || ''))) return {id: old.id, title, turns: turns.length, state: 'same'};
+    const id = old ? old.name.replace(/^ask-|\.json$/g, '') : Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8);
+    let kept = [], savedAt = Date.now();
+    if (old) {
+        const before = await (await drive.http(API + '/files/' + encodeURIComponent(old.id) + '?alt=media', {cache: 'no-store'})).json().catch(() => null);
+        kept = before?.turns || []; savedAt = before?.savedAt || savedAt;
+    }
+    let number = kept.reduce((n, t) => n + (t.images?.length || 0), 0);
+    const out = [];
+    for (const [i, turn] of turns.entries()) {
+        // Pictures that were saved last time are used again.
+        const images = kept[i]?.q === turn.q && kept[i].images?.length === turn.images.length ? kept[i].images : [];
+        if (!images.length) for (const picture of turn.images) {
+            try {images.push(await askPicture(drive, folder, id, ++number, picture, fetchFn));} catch (error) {
+                if (error.code === 'AUTH' || error.code === 'NETWORK') throw error;
+                console.warn('題目圖片讀取失敗：', error);
+            }
+        }
+        out.push({q: turn.q, images, a: turn.a});
+    }
+    const item = JSON.stringify({v: 1, id, from: 'google-ai', url: safeUrl(payload.url), title, savedAt, updatedAt: Date.now(), ...(payload.rough ? {rough: true} : {}), turns: out});
+    const marks = {ndKind: 'ask', ndKey: key, ndSum: sum, ndTurns: String(out.length)};
+    if (old) {
+        await drive.http(UPLOAD + '/files/' + encodeURIComponent(old.id) + '?uploadType=media', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: item});
+        await drive.api('/files/' + encodeURIComponent(old.id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: marks})});
+        return {id: old.id, title, turns: out.length, more: out.length - kept.length, state: 'updated'};
+    }
+    const made = await drive.uploadNew({name: 'ask-' + id + '.json', mimeType: 'application/json', parents: [folder], appProperties: marks}, new Blob([item], {type: 'application/json'}));
+    return {id: made.id, title, turns: out.length, pictures: out.reduce((n, t) => n + t.images.length, 0), state: 'added'};
 }
 
 async function weeklyBackup(drive, textNow, cache) {

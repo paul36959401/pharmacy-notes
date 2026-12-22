@@ -336,6 +336,21 @@ function createNoteDriveCloud(options){
         if(result.revision!==head.revision||!result.missing.length)return 0;
         const gone=new Set(result.missing);head={...head,pages:head.pages.filter(p=>!gone.has(p.key))};pageMemo=[];return gone.size;
     }
+    /* Every save leaves a new copy of the changed text pages in this browser. Copies that the current version does not
+       use any more are thrown away: only copies of what is in Drive (a page or picture that is needed again is simply
+       downloaded again), never notes, drafts or anything that still has to be sent (those live in 60-persistence.js). */
+    async function tidyCache(){
+        return serialize(async()=>{
+            if(!loaded||!head.revision)return 0;
+            const hashes=value=>new Set(JSON.stringify(value??null).match(/[a-f0-9]{64}/g)||[]),pages=hashes(head.pages),pictures=hashes([head.preload,[...assets.values()]]);
+            const old=(await cache.keys()).filter(k=>{const m=/^(page|binary):([a-f0-9]{64})$/.exec(k);return m&&!(m[1]==='page'?pages:pictures).has(m[2]);});
+            await cache.removeAll(old);
+            const gone=[...new Set(old.map(k=>k.slice(k.indexOf(':')+1)))].filter(key=>!pages.has(key)&&!pictures.has(key));
+            for(const key of gone){storedPages.delete(key);decodedPages.delete(key);}
+            await noteDriveServer.forgetPages(gone);
+            return old.length;
+        });
+    }
     async function pageBlob(page){let blob=new Blob([JSON.stringify(page)],{type:'application/json'});if(blob.size>7*1024*1024)throw noteDriveError('單篇筆記文字超過 7 MB，請拆成數篇；圖片另存，不計入這個大小。','PAGE_TOO_LARGE',false);if(typeof CompressionStream!=='undefined'&&blob.size>4096){const zipped=await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();if(zipped.size<blob.size*.95)blob=new Blob([zipped],{type:'application/gzip'});}return blob;}
     function write(nextRecords,options){return serialize(()=>writeNow(nextRecords,options));}
     async function writeNow(nextRecords,{ignoreTurn=false}={}){
@@ -412,7 +427,7 @@ function createNoteDriveCloud(options){
         }
         return {...state(),failed:failures.length,failures};
     }
-    const api={read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
+    const api={read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,tidyCache,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
         snapshotAssetDescriptors:list=>Object.fromEntries(list.filter(id=>assets.has(id)).map(id=>[id,assets.get(id)])),
         restoreAssetDescriptors:descriptors=>{for(const[id,d]of Object.entries(descriptors||{}))if(!assets.has(id))assets.set(id,d);},
         peekPreview:id=>previewValues.get(assets.get(id)?.preview?.key),previewBytes:id=>assets.get(id)?.preview?.bytes||0,

@@ -8,12 +8,29 @@
 - 購物紀錄 (the owner's shopping records) is `shopping.html` + `js/shopping.js` + `css/shopping.css`, in the same
   menu as the subjects. Data: Drive file `敗家紀錄雲端備份.json` + folder `購物紀錄網站圖片` (shared format with the
   owner's old shopping HTML file; unknown fields must be kept).
-- 購物紀錄小幫手 = the browser extension in `extension/` (MV3; `grab.js` reads shop pages, `save.js` writes to
-  Drive, `background.js` = button / Alt+Shift+S / retry queue). Fixed ID `jhlnccbeohgdnkpmbcmnenpaholabnea` (from
-  the `key` in its manifest); its Google sign-in needs `https://<that id>.chromiumapp.org/` as an authorized
-  redirect URI on the notes site's OAuth client. `node tools/build.mjs` packs it into `assets/shopping-helper.zip`
-  (the download on the 購物紀錄 page). Bump `version` in `extension/manifest.json` when it changes, so the page
-  tells the owner to update. Test: `node test/shopping-e2e.mjs` (all must PASS; also loads the real extension).
+- 小幫手（藥學筆記小幫手） = the browser extension in `extension/` (MV3; `grab.js` reads shop pages, `ask.js` reads Google AI
+  conversations, `save.js` writes to Drive, `background.js` = button / Alt+Shift+S / retry queue). Fixed ID
+  `jhlnccbeohgdnkpmbcmnenpaholabnea` (from the `key` in its manifest); its Google sign-in needs
+  `https://<that id>.chromiumapp.org/` as an authorized redirect URI on the notes site's OAuth client.
+  `node tools/build.mjs` packs it into `assets/shopping-helper.zip` (the download on the 購物紀錄 page). Bump `version` in
+  `extension/manifest.json` when it changes, so the page tells the owner to update. Test: `node test/shopping-e2e.mjs`
+  (all must PASS; also loads the real extension).
+- 題目暫存區 (questions the owner asked Google's「AI 模式」on phone or computer, to be turned into notes later). He asks Google's
+  own web AI, never this site: do not add "ask AI" here. Ways in: the bookmark「存到筆記」(`NoteAskBox.bookmark()`; it loads
+  `extension/ask.js` from the site on every tap, so fixes there reach his phone with a normal release; he uses Chrome on an
+  iPhone, where bookmarks with `javascript:` run) → card on the Google page → `ask.html` (`js/ask-page.js`, postMessage,
+  works before sign-in); the 小幫手; the paste form. Shared code `js/ask-box.js`; window `src/app/99-ask-inbox.js`; styles
+  `css/ask.css`; Drive part `ask` in `js/drive-server.js`.
+  - Drive folder `藥學筆記雲端工作台/題目暫存區`: one `ask-<id>.json` per conversation (+ `ask-img-…` for big originals). Marks in
+    appProperties: `ndKey` (same conversation = same key; `askKey` in save.js and `keyOf` in ask-box.js must stay the same),
+    `ndTurns`, `ndDone` (done when ndDone >= ndTurns).
+  - Nothing goes into a note by itself: it fills the normal editor; `note-editor-closed` (60-persistence.js) then marks it done
+    and puts the answer into an AI 便條紙 (`noteAi.attach`, `html` field), the owner's default: AI text apart from his own.
+  - Google changes its page: `ask.js` relies on `data-subtree="aimc"`, `data-container-id="main-col"`, `span.VndcI`,
+    `data-xpm-latex`; without them it saves the whole text (`rough`). `test/google-ai-page.html` imitates the page.
+    Test: `node test/ask-e2e.mjs` (all must PASS; `SHOTS=/tmp/x` keeps screenshots).
+- Copies in the browser: `tidyCache()` (50-drive-transport.js, called by `tidyThisDevice` in 60-persistence.js 40 s after start
+  and every 20 min) removes `page:`/`binary:` copies the current version does not use. Never touch the `state`/`assets` stores there.
 - Formulas in notes: write LaTeX as `$$…$$` (own line) or `\(…\)` (inline); they are stored as
   `<span data-note-math="block|inline" contenteditable="false">LaTeX</span>` and drawn by KaTeX (assets/katex, MIT),
   loaded only when a formula is on screen (src/app/99-math.js). Never write formulas as plain √[…] text.

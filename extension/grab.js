@@ -1,4 +1,4 @@
-/* 購物紀錄小幫手 — page reader. The extension injects this file into the shop page when its
+/* 藥學筆記小幫手 — page reader. The extension injects this file into the shop page when its
  * button is clicked. It reads the products shown on the page, lets you tick them when there
  * are several, and shows a small message on the page. Saving is done by background.js.
  * Defines globalThis.__ndShopGrab = {collect, panel, toast}.
@@ -390,7 +390,7 @@
 
     /* ---------- message on the page ---------- */
     var toastTimer = null;
-    function toast(state, text, link) {
+    function toast(state, text, link, linkText) {
         var old = document.getElementById('nd-shop-toast');
         if (old) old.remove();
         clearTimeout(toastTimer);
@@ -410,7 +410,7 @@
         var msg = document.createElement('div'); msg.className = 'm'; msg.textContent = text;
         if (link) {
             msg.appendChild(document.createTextNode('\n'));
-            var a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '打開購物紀錄 →';
+            var a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = linkText || '打開購物紀錄 →';
             msg.appendChild(a);
         }
         var x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', '關閉');

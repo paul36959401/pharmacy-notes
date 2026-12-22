@@ -262,9 +262,14 @@ const noteAi = (() => {
         await writeStickies([item]);
         return item;
     }
+    /* Answers from the 題目暫存區: [{noteId, quote, html, model}] (quote = the words in the note it belongs to). */
+    async function attach(list) {
+        const now = new Date().toISOString();
+        await writeStickies(list.map(e => ({id: crypto.randomUUID(), noteId: String(e.noteId), quote: e.quote || '', prefix: '', suffix: '', question: '', answer: '', html: e.html || '', model: e.model || '', createdAt: now, updatedAt: now})));
+    }
     async function removeSticky(id) {
         const item = stickies.get(id); if (!item) return;
-        await writeStickies([{...item, deleted: true, answer: '', structure: undefined, updatedAt: new Date().toISOString()}]);
+        await writeStickies([{...item, deleted: true, answer: '', html: undefined, structure: undefined, updatedAt: new Date().toISOString()}]);
     }
 
     /* Where a sticky belongs: the paragraph that contains its words (matched with a little
@@ -634,10 +639,11 @@ const noteAi = (() => {
         pop.className = 'ai-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'AI 便條紙');
         pop.innerHTML = '<header title="按住這裡可以拖曳移動"><b>✦ AI 便條紙</b><span>' + (star.dataset.moved ? '<button type="button" data-pop="home" title="把星星移回段落右上角">星星歸位</button>' : '') +
             '<button type="button" data-pop="close" aria-label="關閉">✕</button></span></header>' +
-            (star.classList.contains('ai-sticky-loose') ? '<p class="ai-note">原本貼的文字已修改或刪除，所以移到筆記右上角。</p>' : '') +
-            items.map(item => '<article data-sticky="' + escapeAttribute(item.id) + '"><p class="ai-quote">「' + escapeHtml(item.quote) + '」</p>' +
+            (star.classList.contains('ai-sticky-loose') && items.some(item => item.quote) ? '<p class="ai-note">原本貼的文字已修改或刪除，所以移到筆記右上角。</p>' : '') +
+            items.map(item => '<article data-sticky="' + escapeAttribute(item.id) + '">' + (item.quote ? '<p class="ai-quote">「' + escapeHtml(item.quote) + '」</p>' : '') +
                 (item.question ? '<p class="ai-q">' + escapeHtml(item.question) + '</p>' : '') +
                 (item.structure ? structureHtml(item.structure) : '') + (item.answer ? '<div class="ai-body">' + markdown(item.answer) + '</div>' : '') +
+                (item.html ? '<div class="ai-body ask-answer">' + sanitizeNoteHtml(NoteAskBox.clean(item.html)) + '</div>' : '') +
                 '<footer><span>' + escapeHtml(new Date(item.createdAt).toLocaleDateString('zh-TW')) + (item.model ? '・' + escapeHtml(item.model) : '') + '</span>' +
                 '<button type="button" data-pop="delete">刪除這張</button></footer></article>').join('');
         document.body.append(pop);
@@ -696,6 +702,6 @@ const noteAi = (() => {
         if (window.noteDriveStartupComplete) later(); else window.addEventListener('note-drive-state', function once(event) {if (event.detail?.loaded) {removeEventListener('note-drive-state', once); later();}});
         document.addEventListener('visibilitychange', () => {if (!document.hidden && stickiesLoaded && Date.now() - stickiesAt > 5 * 60000) void loadStickies();});
     }
-    return {start, open, close, ask, decorate, loadStickies, markdown, locate, state: () => ({stickies: [...stickies.values()], key: !!key, models, usage: usage(), limit})};
+    return {start, open, close, ask, attach, decorate, loadStickies, markdown, locate, state: () => ({stickies: [...stickies.values()], key: !!key, models, usage: usage(), limit})};
 })();
 noteAi.start();

@@ -12,10 +12,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v47">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v47">
-<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v47">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v47">
+<link rel="stylesheet" href="css/app.css?v=2026-12-22-pages-v48">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-22-pages-v48">
+<link rel="stylesheet" href="css/site.css?v=2026-12-22-pages-v48">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-22-pages-v48">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v48">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}</script>
 </head>
 <body>
@@ -24,6 +25,7 @@
     <h1 id="site-gate-title">藥學筆記雲端</h1>
     <p id="site-gate-text">正在準備…</p>
     <button id="site-gate-button" type="button" hidden>用 Google 登入</button>
+    <p class="site-gate-ask"><a href="ask.html">先存一題到題目暫存區（不用先登入）</a></p>
     <p class="site-gate-note">筆記只存在你自己的 Google Drive，這個網站不會把資料傳到其他地方。</p>
   </div>
 </div>
@@ -421,6 +423,36 @@
         <div class="memo-foot"><span id="memo-status" class="memo-status" role="status"></span><button type="button" class="btn-cancel" data-on-click="closeMemoModal">關閉</button></div>
     </div>
 </div>
+<div class="modal-overlay" id="askModal" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+    <div class="modal-content ask-content">
+        <header class="ask-top">
+            <h3 id="ask-title" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 13.5 6.4 5h11.2L20 13.5V19H4Z"/><path d="M4 13.5h4.6l1.2 2.5h4.4l1.2-2.5H20"/><path d="M12 4v6m-2.5-2.3L12 10.2l2.5-2.5"/></svg>題目暫存區</h3>
+            <button type="button" id="ask-add" class="ask-button">＋ 自己貼</button>
+            <button type="button" id="ask-back" class="ask-button" hidden>← 回清單</button>
+            <button type="button" class="ask-button" data-on-click="closeAskModal">關閉</button>
+        </header>
+        <div id="ask-list" class="ask-list"></div>
+        <div id="ask-paste-view" class="ask-view" hidden></div>
+        <div id="ask-help" class="ask-view ask-help" hidden>
+            <h4>第一次：做一個「存到筆記」書籤（電腦、iPhone 的 Chrome 都用它）</h4>
+            <ol>
+                <li>在<b>電腦</b>的 Chrome，把這顆按鈕<b>拖到</b>上面的書籤列：<a id="ask-bookmark" class="ask-button ask-main" draggable="true" href="#">存到筆記</a><br>（看不到書籤列：按 Ctrl+Shift+B）</li>
+                <li>手機的 Chrome 和電腦登入<b>同一個 Google 帳號</b>的話，手機的書籤裡會自動出現「存到筆記」。沒有出現，就在手機上照<a href="ask.html?setup=1">這裡的步驟</a>做一次。</li>
+            </ol>
+            <h4>之後每次</h4>
+            <ol>
+                <li>在 Google「AI 模式」問，等回答寫完。</li>
+                <li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。<b>電腦</b>：點書籤列的「存到筆記」。</li>
+                <li>按畫面上綠色的「存到筆記」。題目、圖片和回答就會出現在這裡。</li>
+            </ol>
+            <h4>電腦也可以用小幫手</h4>
+            <p>已經裝了小幫手（擴充功能）的電腦，更新後在 Google AI 那一頁按 🛍 就直接存好，不會另外開分頁。<a href="shopping.html?helper=1" target="_blank">安裝和更新步驟</a></p>
+            <h4>都沒有設定的時候</h4>
+            <p>複製 AI 的回答，回到這裡按「＋ 自己貼」；題目的截圖也可以一起放。</p>
+        </div>
+        <footer class="ask-foot"><span id="ask-status" role="status"></span><button type="button" id="ask-reconnect" class="ask-link" hidden>重新連線</button><button type="button" id="ask-helper" class="ask-link">怎麼設定</button></footer>
+    </div>
+</div>
 <div class="modal-overlay" id="manualModal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
     <div class="modal-content manual-content">
         <h3 id="manual-title"><i class="fas fa-book-open"></i> 使用說明書 <span id="manual-version"></span></h3>
@@ -463,9 +495,10 @@
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-22-pages-v47"></script>
-<script src="js/auth.js?v=2026-12-22-pages-v47"></script>
-<script src="js/drive-server.js?v=2026-12-22-pages-v47"></script>
-<script src="js/boot.js?v=2026-12-22-pages-v47"></script>
+<script src="js/config.js?v=2026-12-22-pages-v48"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v48"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v48"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v48"></script>
+<script src="js/boot.js?v=2026-12-22-pages-v48"></script>
 </body>
 </html>

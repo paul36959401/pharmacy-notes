@@ -1,12 +1,16 @@
-/* 購物紀錄小幫手 — the button. Click it (or press Alt+Shift+S) on a shop page:
+/* 小幫手 — the button. Click it (or press Alt+Shift+S).
+ * On a Google「AI 模式」conversation: ask.js reads the question, its picture and the answer, and
+ * save.js (saveAsk) puts them in the 題目暫存區 of the notes site.
+ * On any other page (a shop):
  *  1. grab.js reads the products on the page (several → a small window to tick them),
  *  2. save.js adds them straight to 敗家紀錄雲端備份.json in the owner's Google Drive,
  *  3. a small message on the page says what was saved; an open 購物紀錄 page refreshes.
  * If saving fails (no internet, sign-in), the page is kept on this computer and saved later.
  */
-import {saveGrab, safeUrl} from './save.js';
+import {saveGrab, saveAsk, safeUrl} from './save.js';
 
-const SHOP_URL = 'https://paul36959401.github.io/pharmacy-notes/shopping.html';
+const NOTES_URL = 'https://paul36959401.github.io/pharmacy-notes/';
+const SHOP_URL = NOTES_URL + 'shopping.html', INBOX_URL = NOTES_URL + '?inbox=1';
 const CLIENT_ID = '763409300868-6vuidharbkm839vkag59kft4h1a02c6m.apps.googleusercontent.com';
 const SCOPE = 'https://www.googleapis.com/auth/drive';
 const cache = {};
@@ -53,9 +57,9 @@ function makeAuth(interactive) {
 }
 
 /* ---------- messages on the shop page ---------- */
-async function toast(tabId, state, text, link) {
+async function toast(tabId, state, text, link, linkText) {
     try {
-        await chrome.scripting.executeScript({target: {tabId}, func: (s, t, l) => globalThis.__ndShopGrab?.toast(s, t, l), args: [state, text, link || '']});
+        await chrome.scripting.executeScript({target: {tabId}, func: (s, t, l, n) => globalThis.__ndShopGrab?.toast(s, t, l, n), args: [state, text, link || '', linkText || '']});
     } catch (_) {}
     await chrome.action.setBadgeBackgroundColor({tabId, color: state === 'ok' ? '#0f766e' : state === 'busy' ? '#b45309' : '#b91c1c'}).catch(() => {});
     await chrome.action.setBadgeText({tabId, text: state === 'ok' ? '✓' : state === 'busy' ? '…' : state === 'info' ? '' : '!'}).catch(() => {});
@@ -64,6 +68,8 @@ async function toast(tabId, state, text, link) {
 /* ---------- the button ---------- */
 async function record(tab) {
     if (!tab?.id) return;
+    if (/^https:\/\/([a-z0-9-]+\.)*google\.[a-z.]{2,7}\//.test(tab.url || '') && await recordAsk(tab)) return;
+    if (tab.url?.startsWith(NOTES_URL) && !tab.url.startsWith(SHOP_URL)) return;   // the notes site itself: nothing to save
     if (!/^https?:/.test(tab.url || '') || tab.url.startsWith(SHOP_URL)) {
         await chrome.tabs.create({url: SHOP_URL});
         return;
@@ -84,6 +90,51 @@ async function record(tab) {
         } catch (_) {found.items = found.items.slice(0, 1);}
     }
     await save(tab.id, found, true);
+}
+
+/* A Google page. true = it was an AI conversation (or a results page) and has been dealt with here. */
+async function recordAsk(tab) {
+    const run = async (func, args = []) => (await chrome.scripting.executeScript({target: {tabId: tab.id}, func, args}))[0]?.result;
+    let found = null;
+    try {
+        await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['grab.js', 'ask.js']});
+        const kind = await run(() => globalThis.__ndAskGrab.kind());
+        if (!kind) return false;
+        if (kind === 'search') {
+            await toast(tab.id, 'info', '這一頁是 Google 的搜尋結果，不是「AI 模式」的對話，所以沒有存。\n請先打開 AI 模式裡的那一題，再按一次。');
+            return true;
+        }
+        await toast(tab.id, 'busy', '正在讀這一題…');
+        found = await run(() => globalThis.__ndAskGrab.settled());
+    } catch (error) {
+        console.warn('Google 頁面讀取失敗：', error);
+        await toast(tab.id, 'error', '這一頁讀不到內容。請重新整理這一頁，再按一次。');
+        return true;
+    }
+    if (!found?.turns.length) {
+        await toast(tab.id, 'warn', found?.temporary ? '這是「臨時對話」，小幫手讀不到。請用一般的對話問，或複製回答，貼到暫存區。'
+            : '這一頁還沒有題目和回答。請先打開左邊紀錄裡的那一題，再按一次。', INBOX_URL, '打開題目暫存區 →');
+        return true;
+    }
+    await saveQuestion(tab.id, found, true);
+    return true;
+}
+const short = s => '「' + s.slice(0, 40) + (s.length > 40 ? '…' : '') + '」';
+async function saveQuestion(tabId, payload, interactive) {
+    await toast(tabId, 'busy', '正在存到題目暫存區…');
+    try {
+        const r = await saveAsk(payload, {auth: makeAuth(interactive), cache});
+        const parts = [r.turns > 1 ? r.turns + ' 個問答' : '', r.pictures ? r.pictures + ' 張圖片' : ''].filter(Boolean).join('、');
+        if (r.state === 'same') await toast(tabId, 'info', '這一題已經存過了，沒有重複存：' + short(r.title), INBOX_URL, '打開題目暫存區 →');
+        else await toast(tabId, 'ok', (r.state === 'updated' ? '這一題之前存過，已經補上新的內容：' : '已存到題目暫存區：') + short(r.title) + (parts ? '（' + parts + '）' : '') +
+            (payload.rough ? '\n這一頁的樣子和平常不一樣，先把整頁文字存下來；請到暫存區看一下有沒有少。' : ''), INBOX_URL, '打開題目暫存區 →');
+        if (r.state !== 'same') await refreshNotes();
+        void retryQueue();
+    } catch (error) {
+        if (error.code === 'INPUT') {await toast(tabId, 'error', error.message); return;}
+        await keep(payload, 'ask');
+        await toast(tabId, 'warn', '現在存不到雲端（' + error.message + '）。\n已經先存在這台電腦，之後會自動補存' + (error.code === 'AUTH' ? '；請再按一次小幫手，完成 Google 登入。' : '。'));
+    }
 }
 
 async function save(tabId, payload, interactive) {
@@ -108,9 +159,10 @@ async function save(tabId, payload, interactive) {
 }
 
 /* ---------- kept on this computer until it can be saved ---------- */
-async function keep(payload) {
-    const {queue = []} = await chrome.storage.local.get('queue');
-    queue.push({payload, at: Date.now()});
+async function keep(payload, kind = 'shop') {
+    let {queue = []} = await chrome.storage.local.get('queue');
+    if (kind === 'ask') queue = queue.filter(e => e.kind !== 'ask' || e.payload.turns[0]?.q !== payload.turns[0]?.q);   // the same question again: the newest
+    queue.push({payload, kind, at: Date.now()});
     await chrome.storage.local.set({queue: queue.slice(-50)});
     await chrome.action.setBadgeText({text: String(queue.length)}).catch(() => {});
 }
@@ -121,14 +173,17 @@ async function retryQueue() {
         const {queue = []} = await chrome.storage.local.get('queue');
         if (!queue.length) return;
         const left = [];
-        let added = [];
+        let added = [], asked = 0;
         for (const entry of queue) {
-            try {added = added.concat((await saveGrab(entry.payload, {auth: makeAuth(false), cache})).added);}
-            catch (error) {left.push(entry); if (error.code === 'AUTH' || error.code === 'NETWORK') {left.push(...queue.slice(queue.indexOf(entry) + 1)); break;}}
+            try {
+                if (entry.kind === 'ask') {await saveAsk(entry.payload, {auth: makeAuth(false), cache}); asked++;}
+                else added = added.concat((await saveGrab(entry.payload, {auth: makeAuth(false), cache})).added);
+            } catch (error) {left.push(entry); if (error.code === 'AUTH' || error.code === 'NETWORK') {left.push(...queue.slice(queue.indexOf(entry) + 1)); break;}}
         }
         await chrome.storage.local.set({queue: left});
         await chrome.action.setBadgeText({text: left.length ? String(left.length) : ''}).catch(() => {});
         if (added.length) await refreshShopPages(added.map(r => r.id));
+        if (asked) await refreshNotes();
     })().finally(() => {retrying = null;});
     return retrying;
 }
@@ -138,6 +193,13 @@ async function refreshShopPages(ids) {
     const tabs = await chrome.tabs.query({url: SHOP_URL + '*'});
     for (const tab of tabs) {
         chrome.scripting.executeScript({target: {tabId: tab.id}, world: 'MAIN', func: list => window.dispatchEvent(new CustomEvent('nd-shopping-saved', {detail: {ids: list}})), args: [ids]}).catch(() => {});
+    }
+}
+
+/* An open notes page shows the new question in its 題目暫存區. */
+async function refreshNotes() {
+    for (const tab of await chrome.tabs.query({url: NOTES_URL + '*'})) {
+        chrome.scripting.executeScript({target: {tabId: tab.id}, world: 'MAIN', func: () => window.dispatchEvent(new CustomEvent('nd-ask-saved'))}).catch(() => {});
     }
 }
 

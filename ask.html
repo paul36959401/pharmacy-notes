@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="ask-page">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="存題目">
+<title>題目暫存區｜藥學筆記雲端</title>
+<link rel="stylesheet" href="css/ask.css?v=2026-12-22-pages-v48">
+<script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';}catch(e){}</script>
+</head>
+<body>
+<main>
+  <h1>題目暫存區</h1>
+  <section id="ask-result" class="ask-card" role="status" aria-live="polite" hidden>
+    <p id="ask-result-text"></p>
+    <div id="ask-result-actions" class="ask-form-actions"></div>
+  </section>
+  <section id="ask-line" class="ask-card" hidden>
+    <h2 id="ask-line-title"></h2>
+    <ul id="ask-line-list"></ul>
+  </section>
+  <section id="ask-paste" class="ask-card">
+    <h2>自己貼一題</h2>
+    <div id="ask-form-host"></div>
+  </section>
+  <details id="ask-setup" class="ask-card">
+    <summary>iPhone 的 Chrome：做「存到筆記」書籤（只要一次）</summary>
+    <p>電腦的 Chrome 如果已經把「存到筆記」拖到書籤列，而且手機和電腦登入同一個 Google 帳號，手機的書籤裡就會自動出現，下面不用做。</p>
+    <ol>
+      <li>按這裡：<button type="button" id="ask-copy" class="ask-button ask-main">複製書籤的程式</button><span id="ask-copied" role="status"></span></li>
+      <li>在這一頁按 Chrome 的 <b>⋯</b> →「<b>加入書籤</b>」。</li>
+      <li>按 <b>⋯</b> →「<b>書籤</b>」，在剛剛那個書籤上<b>長按</b> →「<b>編輯書籤</b>」。</li>
+      <li>名稱改成「<b>存到筆記</b>」；網址<b>全部刪掉</b>，貼上剛剛複製的程式 →「完成」。</li>
+    </ol>
+    <p><b>之後每次</b>：在 Google AI 問完 → 點上面的<b>網址列</b> → 打「<b>存到</b>」→ 點清單裡的「存到筆記」→ 按畫面上的綠色按鈕。</p>
+    <p class="ask-muted">網站以後改版，書籤不用重做。</p>
+  </details>
+  <p class="ask-links"><a href="./?inbox=1">打開筆記網站的題目暫存區 →</a></p>
+</main>
+<script src="js/config.js?v=2026-12-22-pages-v48"></script>
+<script src="js/auth.js?v=2026-12-22-pages-v48"></script>
+<script src="js/drive-server.js?v=2026-12-22-pages-v48"></script>
+<script src="js/ask-box.js?v=2026-12-22-pages-v48"></script>
+<script src="js/ask-page.js?v=2026-12-22-pages-v48"></script>
+</body>
+</html>

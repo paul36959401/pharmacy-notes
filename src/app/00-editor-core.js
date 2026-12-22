@@ -1550,7 +1550,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
 
 
     function initializeDismissibleNotePanels() {
-        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw'],['memoModal',closeMemoModal,'dock-memo']];
+        const panels=[['categoryOverviewModal',closeCategoryOverviewModal,'btn-category-overview'],['moveModal',closeMoveModal,'fab-sort-move'],['randomDrawModal',closeRandomDrawModal,'btn-random-draw'],['memoModal',closeMemoModal,'dock-memo'],['askModal',closeAskModal,'dock-ask']];
         panels.forEach(([id,close,triggerId])=>{
             const overlay=document.getElementById(id);let startedOnBackdrop=false,endedOnBackdrop=false;
             overlay.addEventListener('pointerdown',event=>{startedOnBackdrop=event.target===overlay&&event.button===0;});

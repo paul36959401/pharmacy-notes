@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>購物紀錄小幫手</title>
+<title>藥學筆記小幫手</title>
 <style>
   body {margin: 0; padding: 28px 18px; background: #f3f6f5; color: #263c35; font: 15px/1.75 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;}
   main {max-width: 640px; margin: 0 auto;}
@@ -23,7 +23,7 @@
 <body>
 <main>
   <div class="card">
-    <h1>🛍 購物紀錄小幫手</h1>
+    <h1>🛍 藥學筆記小幫手</h1>
     <div class="muted" id="version"></div>
   </div>
   <div class="card">
@@ -32,21 +32,37 @@
     <button type="button" id="signin" class="main">登入 Google</button>
     <button type="button" id="switch">換一個帳號</button>
     <button type="button" id="retry" hidden>立刻補存</button>
-    <p class="muted">請選存放「藥學筆記雲端」的那個 Google 帳號。小幫手只會把購物紀錄存進你自己的 Google Drive，不會傳到其他地方。</p>
+    <p class="muted">請選存放「藥學筆記雲端」的那個 Google 帳號。小幫手只會把題目和購物紀錄存進你自己的 Google Drive，不會傳到其他地方。</p>
   </div>
   <div class="card">
-    <h2>怎麼用</h2>
+    <h2>存 Google AI 的題目</h2>
     <ol>
-      <li>在商品頁、訂單頁或注文履歴頁，按瀏覽器右上角的 🛍 按鈕（或鍵盤 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>）。</li>
+      <li>在電腦上打開 <a href="https://www.google.com/ai" target="_blank">google.com/ai</a>，從左邊的紀錄點開那一題（手機上問過的也在這裡）。</li>
+      <li>按瀏覽器右上角的 🛍 按鈕（或鍵盤 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>）。題目、你傳的圖片和 AI 的回答會一起存進「題目暫存區」。</li>
+    </ol>
+    <ul class="muted">
+      <li>同一題再按一次不會重複存；如果後來又追問，會補上新的部分。</li>
+      <li>「臨時對話」讀不到，要用一般的對話問。</li>
+    </ul>
+    <p><a href="https://paul36959401.github.io/pharmacy-notes/?inbox=1" target="_blank">打開題目暫存區 →</a></p>
+  </div>
+  <div class="card">
+    <h2>存購物紀錄</h2>
+    <ol>
+      <li>在商品頁、訂單頁或注文履歴頁，按同一個按鈕。</li>
       <li>只有一樣商品時，會直接存好；有很多樣時會跳出小視窗讓你勾選。</li>
       <li>右上角會出現「已存到購物紀錄」。要補付款方式、門市等，打開購物紀錄在卡片上按兩下。</li>
     </ol>
     <ul class="muted">
-      <li>看不到 🛍 按鈕：按網址列右邊的拼圖圖示，在「購物紀錄小幫手」旁按圖釘。</li>
       <li>就算讀不出商品，也一定會把網址和標題存成一筆。</li>
-      <li>沒有網路時會先存在這台電腦，之後自動補存。</li>
     </ul>
     <p><a href="https://paul36959401.github.io/pharmacy-notes/shopping.html" target="_blank">打開購物紀錄 →</a></p>
+  </div>
+  <div class="card">
+    <ul class="muted">
+      <li>看不到 🛍 按鈕：按網址列右邊的拼圖圖示，在「藥學筆記小幫手」旁按圖釘。</li>
+      <li>沒有網路時會先存在這台電腦，之後自動補存。</li>
+    </ul>
   </div>
 </main>
 <script src="options.js"></script>

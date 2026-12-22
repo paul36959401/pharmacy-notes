@@ -592,6 +592,9 @@
             }
         }
         function finishSession() {
+            const closedId=draft?.id||editingNoteId||editSession?.id;
+            // After everything around the closing editor is done (題目暫存區 waits for this).
+            if(closedId)setTimeout(()=>window.dispatchEvent(new CustomEvent('note-editor-closed',{detail:{id:closedId}})),0);
             clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;touch();
         }
         function closing() {
@@ -861,6 +864,9 @@
                 if(now-lastCheckAt>=every-300)void checkCloud();
             },1000);
             scheduleStrayCheck(12000);setTimeout(()=>void dailyPageCheck(),45000);
+            setTimeout(()=>void tidyThisDevice(),40000);
+            // Ask the browser not to throw this site's data away when space runs low (Chrome and Safari decide without asking).
+            if(!/firefox/i.test(navigator.userAgent))navigator.storage?.persist?.().catch(()=>{});
         }
         /* A few seconds after saving: did another device save at the very same moment, so that one of the two
            versions was skipped? Merge it back in. */
@@ -902,6 +908,12 @@
                 if(missing&&!running){seq++;dirty=true;cloudVerified=false;status();await synchronize();}
                 if(!cloudError)localStorage.setItem(key,String(Date.now()));
             }catch(_){}
+        }
+        /* Old copies that earlier saves left in this browser (see tidyCache), when nothing else is going on. */
+        async function tidyThisDevice(){
+            if(running||dirty||!ready||!cloudVerified||editSession||noteTypingActive(5000)){setTimeout(()=>void tidyThisDevice(),30000);return;}
+            try{await chunkCloud.tidyCache();}catch(_){}
+            setTimeout(()=>void tidyThisDevice(),20*60000);
         }
         async function flush(){
             capture();checkpoint();

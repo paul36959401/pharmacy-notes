@@ -1,6 +1,6 @@
-// Joins src/app/*.js (in name order) into js/app.js, and packs the 購物紀錄小幫手 browser
+// Joins src/app/*.js (in name order) into js/app.js, and packs the 藥學筆記小幫手 browser
 // extension (extension/ → assets/shopping-helper.zip; files at the top, so Windows' 解壓縮全部
-// makes a folder named after the downloaded file, 購物紀錄小幫手).
+// makes a folder named after the downloaded file, 藥學筆記小幫手).
 // Run: node tools/build.mjs
 import {readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';

@@ -30,8 +30,9 @@ self.addEventListener('fetch', event => {
     const request = event.request, url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== self.location.origin) return;
     if (request.mode === 'navigate') {
-        // One saved copy of the notes page serves every ?book= address; 購物紀錄 has its own.
-        const key = /\/shopping\.html$/.test(url.pathname) ? new URL('shopping.html', scopeUrl()).href : scopeUrl();
+        // One saved copy of the notes page serves every ?book= address; 購物紀錄 and ask.html have their own.
+        const own = /\/(shopping|ask)\.html$/.exec(url.pathname);
+        const key = own ? new URL(own[1] + '.html', scopeUrl()).href : scopeUrl();
         event.respondWith(fromNetwork(request, key).catch(async () =>
             (await caches.match(key)) || new Response('離線中，且這台裝置還沒有存過這一頁。請連上網路後再開一次。', {status: 503, headers: {'Content-Type': 'text/plain; charset=utf-8'}})));
         return;

@@ -302,8 +302,10 @@ try {
     await page.evaluate(() => {document.documentElement.dataset.ndShopHelper = '0.9.0';});
     await page.click('#helperBtn');
     await page.waitForFunction(() => /有新版/.test(document.getElementById('helperState').textContent));
+    check('helper window: update steps are open when there is a newer version', await page.locator('#helperUpdate[open]').isVisible());
     await page.click('#helperDialog [data-close-dialog]');
-    await page.evaluate(() => {document.documentElement.dataset.ndShopHelper = '1.0.0';});
+    const current = JSON.parse(await readFile(join(SITE, 'extension/manifest.json'), 'utf8')).version;
+    await page.evaluate(v => {document.documentElement.dataset.ndShopHelper = v;}, current);
     await page.click('#helperBtn');
     await page.waitForFunction(() => /已經裝好/.test(document.getElementById('helperState').textContent));
     check('helper window: notices old and current versions', true);
@@ -371,6 +373,17 @@ try {
         while (readCloud().length === before && Date.now() < deadline) await new Promise(r => setTimeout(r, 300));
         const viaExtension = readCloud().find(i => /アクリルスタンド リュー 12月発売予定/.test(i.name));
         check('extension click on a product page: saved with picture, 日幣 and month', press2.shown && viaExtension?.price === '1650' && viaExtension.currency === 'JPY' && viaExtension.month === '2026-12' && viaExtension.image?.length === 1, JSON.stringify({...viaExtension, image: viaExtension?.image?.length}));
+        // a Google「AI 模式」conversation goes to the 題目暫存區, not to the shopping records
+        const google = (await readFile(join(SITE, 'test/google-ai-page.html'), 'utf8')).replace('@@PICTURE@@', dataUrl(redPng));
+        await ext.route('https://www.google.com/**', route => route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body: google}));
+        const asks = () => [...drive.files.values()].filter(f => /^ask-(?!img-).*\.json$/.test(f.name)), shopBefore = readCloud().length;
+        const press3 = await press('https://www.google.com/search?udm=50&q=x');
+        for (const end = Date.now() + 30000; !asks().length && Date.now() < end;) await new Promise(r => setTimeout(r, 300));
+        const asked = asks()[0] && JSON.parse(asks()[0].content.toString('utf8'));
+        check('extension click on a Google AI answer: question, picture and answer in the 題目暫存區', press3.shown && asked?.turns.length === 2 && asked.turns[0].images.length === 1 && /<table>/.test(asked.turns[0].a) && readCloud().length === shopBefore
+            && drive.files.get(asks()[0].parents[0]).name === '題目暫存區', JSON.stringify(asked || press3.pressed).slice(0, 300));
+        await press3.shop.close(); await press('https://www.google.com/search?udm=50&q=x'); await new Promise(r => setTimeout(r, 2500));
+        check('extension: the same question again is not saved twice', asks().length === 1);
     } catch (error) {
         check('extension test ran', false, String(error.message || error).slice(0, 300));
     } finally {await ext.close();}

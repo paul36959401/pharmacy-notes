@@ -254,13 +254,15 @@ const noteSearchNavigation = (() => {
             +iconButton('data-reader-quick="add"','新增筆記','<path d="M12 5v14M5 12h14"/>')
             +iconButton('data-reader-quick="categories"','分類總覽','<path d="M3 3h7l10.4 10.4a2 2 0 0 1 0 2.8l-4.2 4.2a2 2 0 0 1-2.8 0L3 11V3Z"/><circle cx="7" cy="7" r="1"/>')
             +iconButton('data-reader-quick="memo" id="dock-memo"','備忘錄','<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5h6v3H9z"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/><path d="M8.5 17.5h7"/>','M')
+            +iconButton('data-reader-quick="ask" id="dock-ask"','題目暫存區','<path d="M4 13.5 6.4 5h11.2L20 13.5V19H4Z"/><path d="M4 13.5h4.6l1.2 2.5h4.4l1.2-2.5H20"/><path d="M12 4v6m-2.5-2.3L12 10.2l2.5-2.5"/>','從 Google AI 存來的題目')
             +iconButton('data-reader-quick="top"','回到頂端','<path d="M5 4h14"/><path d="M12 20V8"/><path d="m7 13 5-5 5 5"/>')
             +iconButton('data-reader-quick="bottom"','到這一頁底部','<path d="M5 20h14"/><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/>');
         quick.querySelector('#dock-memo').insertAdjacentHTML('beforeend','<span class="dock-memo-dot" hidden></span>');
-        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
+        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='ask')noteAskInbox.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
         // Page buttons: their names move from the browser's title tag to the same name tag as the other icons.
         pagination.querySelectorAll(':scope > button[title]').forEach(button=>{const [name,detail]=button.title.split('（');button.dataset.toolLabel=name;if(detail)button.dataset.toolDetail=detail.replace(/）$/,'').replace('；',' · ');button.removeAttribute('title');button.classList.add('dock-icon');});
-        noteMemo.paintDot();
+        quick.querySelector('#dock-ask').insertAdjacentHTML('beforeend','<span class="dock-ask-count" hidden></span>');
+        noteMemo.paintDot();noteAskInbox.paintDot();
         const message=document.getElementById('note-reader-message');
         pagination.before(dock);dock.append(book,quick,panel,pagination);if(message)dock.append(message);
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);

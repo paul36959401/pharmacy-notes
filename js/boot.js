@@ -9,7 +9,9 @@
     // Opened from the home-screen icon (no ?book=): go to the subject used last time.
     const book = config.books.find(b => b.id === params.get('book')) || config.books.find(b => b.id === localStorage.getItem('nd-last-book')) || config.books[0];
     try {localStorage.setItem('nd-last-book', book.id);} catch (_) {}
-    if (!params.get('book')) history.replaceState(null, '', '?book=' + book.id);
+    // ?inbox=1 (小幫手, ask.html): open the 題目暫存區 once the notes are there.
+    if (params.has('inbox')) try {sessionStorage.setItem('nd-ask-next', JSON.stringify({at: Date.now()}));} catch (_) {}
+    if (!params.get('book') || params.has('inbox')) history.replaceState(null, '', '?book=' + book.id);
     document.title = book.title + '｜藥學筆記雲端';
 
     function say(text, button = '') {

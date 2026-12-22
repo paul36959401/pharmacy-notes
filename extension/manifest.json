@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "購物紀錄小幫手",
-  "short_name": "購物紀錄",
-  "version": "1.0.0",
-  "description": "在購物網站按一下，就把商品名稱、金額、圖片和網址存進你自己 Google Drive 裡的「藥學筆記雲端」購物紀錄。",
+  "name": "藥學筆記小幫手",
+  "short_name": "筆記小幫手",
+  "version": "1.1.0",
+  "description": "在 Google「AI 模式」按一下，把題目、圖片和回答存進筆記網站的題目暫存區；在購物網站按一下，存進購物紀錄。都只存在你自己的 Google Drive。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsV0PwHhCHlK41/8Z1vCWJdlUEAEgQzXRHdW5NzS0fzz3TtCTqJKq1DEaplVw/f0WEUwtbtt/Cqh2AOC8TSRmG7fgrQEnOlN/2hTmpb9CJcX92XewIjIvhTMj7wKFrRG1no0uB/P+4kqreo3vJX5f/z2uDgU/02kgfyd6KcSw8jj3PvKzjTJUfue1ALbPgybMX8ICrs0Y1JChMhzb7wjREOaYWSWQ8N4RMXAEcM9wiXlLvr3oxeLvPLMy/IcuHm+cR2MNKIKc/JxioA3S3e7WnFIei1xKwkJx7kQ7N5X5Tdbt/CDd3lTYez58fggwhO/zqQlJ35srCIfSatXxviYWhwIDAQAB",
   "icons": {
     "16": "icons/icon16.png",
@@ -12,7 +12,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "存到購物紀錄（Alt+Shift+S）",
+    "default_title": "存這一頁（Alt+Shift+S）",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"
@@ -27,6 +27,7 @@
     "scripting",
     "identity",
     "storage",
+    "unlimitedStorage",
     "alarms"
   ],
   "host_permissions": [
@@ -38,7 +39,7 @@
       "suggested_key": {
         "default": "Alt+Shift+S"
       },
-      "description": "把這一頁存到購物紀錄"
+      "description": "存這一頁（AI 題目 → 題目暫存區；商品 → 購物紀錄）"
     }
   },
   "content_scripts": [

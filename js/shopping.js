@@ -8,7 +8,7 @@
  * 藥學筆記雲端工作台／購物紀錄備份 (the newest 8 copies are kept).
  * Fields the old site did not have: note (備註), paymentDate (補款日期), balance (尾款金額),
  * currency ('JPY' / 'CNY'; empty = 台幣). Unknown fields are always kept as they are.
- * The 購物紀錄小幫手 browser extension (extension/) saves straight to the same Drive file and
+ * The 小幫手 browser extension (extension/) saves straight to the same Drive file and
  * tells an open 購物紀錄 page to reload (event 'nd-shopping-saved').
  */
 (() => {
@@ -1186,7 +1186,7 @@
     }
     ['mousedown', 'mouseup', 'auxclick'].forEach(name => window.addEventListener(name, sideButton, {capture: true, passive: false}));
 
-    /* ================= 購物紀錄小幫手 (browser extension) ================= */
+    /* ================= 小幫手 (browser extension) ================= */
     /* The extension saves straight to Drive; when this page is open it is told, so the list
        reloads at once and the new records light up. */
     window.addEventListener('nd-shopping-saved', async event => {
@@ -1212,8 +1212,10 @@
         const box = $('helperState');
         box.className = 'helper-state ' + (installed ? (old ? 'is-old' : 'is-ok') : 'is-missing');
         box.textContent = installed
-            ? (old ? '這台電腦裝的是 ' + installed + ' 版，有新版 ' + latestHelper + '：請照「更新」的步驟更新。' : '✓ 這台電腦已經裝好小幫手（' + installed + ' 版）。')
+            ? (old ? '這台電腦裝的是 ' + installed + ' 版，有新版 ' + latestHelper + '：請照下面「已經裝過，要更新到新版」的步驟更新。' : '✓ 這台電腦已經裝好小幫手（' + installed + ' 版）。')
             : '這台電腦還沒裝小幫手（或瀏覽器還沒重新整理這一頁）。';
+        $('helperUpdate').hidden = !old;
+        $('helperUpdate').open = !!old;
     }
 
     let toastTimer = null;
@@ -1281,6 +1283,8 @@
         $('cancelFormBtn').addEventListener('click', () => closeFormView());
         $('addForm').addEventListener('submit', submitForm);
         $('helperBtn').addEventListener('click', () => void openHelperDialog());
+        // Opened from the 題目暫存區 (「小幫手的安裝／更新說明」): readable before signing in, too.
+        if (new URLSearchParams(location.search).has('helper')) {$('helperDialog').style.zIndex = '100001'; void openHelperDialog();}
         $('shop-help').addEventListener('click', () => void openHelp());
         document.querySelectorAll('[data-close-dialog]').forEach(button => button.addEventListener('click', () => button.closest('.shop-dialog').classList.remove('open')));
         document.querySelectorAll('.shop-dialog').forEach(dialog => dialog.addEventListener('click', event => {if (event.target === dialog) dialog.classList.remove('open');}));

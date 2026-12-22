@@ -30,7 +30,15 @@
             await open();if(!db)return;
             return new Promise(resolve=>{try{const tx=db.transaction('entries','readwrite');tx.objectStore('entries').delete(key);tx.oncomplete=tx.onerror=tx.onabort=()=>resolve();}catch(_){resolve();}});
         }
-        return {get,put,remove};
+        async function keys() {
+            await open();if(!db)return [];
+            return new Promise(resolve=>{try{const request=db.transaction('entries').objectStore('entries').getAllKeys();request.onsuccess=()=>resolve(request.result);request.onerror=()=>resolve([]);}catch(_){resolve([]);}});
+        }
+        async function removeAll(list) {
+            await open();if(!db||!list.length)return;
+            return new Promise(resolve=>{try{const tx=db.transaction('entries','readwrite'),store=tx.objectStore('entries');for(const key of list)store.delete(key);tx.oncomplete=tx.onerror=tx.onabort=()=>resolve();}catch(_){resolve();}});
+        }
+        return {get,put,remove,keys,removeAll};
     }
 
     // 圖片及每則筆記各自以內容雜湊保存；大型物件再切成小段。

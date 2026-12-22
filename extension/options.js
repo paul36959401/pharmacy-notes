@@ -5,7 +5,7 @@ async function refresh() {
     const s = await chrome.runtime.sendMessage({type: 'nd-status'});
     const box = $('status');
     box.className = 'status' + (s.email ? '' : ' off');
-    box.textContent = (s.email ? '已設定帳號：' + s.email : '還沒有登入。第一次在購物網站按 🛍 時也會請你登入。') +
+    box.textContent = (s.email ? '已設定帳號：' + s.email : '還沒有登入。第一次按 🛍 時也會請你登入。') +
         (s.waiting ? '\n有 ' + s.waiting + ' 筆還沒存到雲端（會自動補存）。' : '');
     box.style.whiteSpace = 'pre-line';
     $('signin').textContent = s.email ? '重新登入' : '登入 Google';

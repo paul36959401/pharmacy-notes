@@ -1,0 +1,393 @@
+/* Source: 99-ask-inbox.js */
+/* 題目暫存區: questions that were asked to Google's AI (question, picture, answer), waiting to be turned into notes.
+ * They arrive from the bookmark「存到筆記」(through ask.html), from the 小幫手 extension or from the paste form here.
+ * One Drive file per item (js/drive-server.js → ask), so devices never overwrite each other; shared code in js/ask-box.js.
+ * Nothing goes into a note by itself: 變成新筆記／加到現有的筆記 fill the normal editor, the owner looks and saves. The AI's
+ * answer goes to an AI 便條紙 (apart from the note, the owner's way of working), into the text, or nowhere: his choice. */
+const noteAskInbox = (() => {
+    'use strict';
+    const box = window.NoteAskBox, LIST = 'nd-ask-list', NEXT = 'nd-ask-next', MARKS = 'nd-ask-marks', ANSWER = 'nd-ask-answer';
+    const $ = id => document.getElementById(id);
+    const currentBook = () => String(noteDriveBoot?.book || '');
+    const isDone = file => file.done >= file.turns;
+    const readJson = (key, empty) => {try {return JSON.parse(localStorage.getItem(key) || 'null') ?? empty;} catch (_) {return empty;}};
+    const writeJson = (key, value) => {try {localStorage.setItem(key, JSON.stringify(value));} catch (_) {}};
+    let files = readJson(LIST, []), waiting = [], loadedAt = 0, pulling = null, opened = '', view = 'list', picking = '', showDone = false, form = null, pending = null, problem = '';
+    const items = new Map();   // fileId → item (its text and pictures)
+    const answerMode = () => ['sticky', 'text', 'none'].includes(localStorage.getItem(ANSWER)) ? localStorage.getItem(ANSWER) : 'sticky';
+
+    /* ---------- the list ---------- */
+    async function load(file) {
+        const known = items.get(file.fileId);
+        if (known && known.sum === file.sum && known.turns.length === file.turns) return known;
+        let item = await box.store.get('items', file.fileId).catch(() => null);
+        if (!item || item.sum !== file.sum || item.turns.length !== file.turns) {
+            item = await noteDriveServer.ask.read(file.fileId);
+            if (!Array.isArray(item?.turns)) throw new Error('這一題的內容讀不出來。');
+            item.sum = file.sum;
+            void box.store.put('items', file.fileId, item).catch(() => {});
+        }
+        items.set(file.fileId, item);
+        return item;
+    }
+    /* What is in Drive now. Without a valid sign-in nothing is asked (no Google window by itself). */
+    function pull({force = false, gap = 60000} = {}) {
+        if (pulling) return pulling;
+        if (!box.canSend() || !force && Date.now() - loadedAt < gap) {void readWaiting(); return Promise.resolve();}
+        pulling = (async () => {
+            try {
+                if ((await box.waiting()).length) await box.send();
+                await sendMarks();
+                const next = await noteDriveServer.ask.list(), marks = readJson(MARKS, {});
+                next.sort((a, b) => b.createdAt - a.createdAt).forEach(f => {if (f.fileId in marks) f.done = marks[f.fileId];});
+                const changed = JSON.stringify(next) !== JSON.stringify(files) || !loadedAt;
+                files = next; loadedAt = Date.now(); problem = ''; writeJson(LIST, files);
+                const keep = new Set(files.map(f => f.fileId));
+                for (const key of await box.store.keys('items').catch(() => [])) if (!keep.has(key)) {items.delete(key); void box.store.remove('items', key).catch(() => {});}
+                await readWaiting(changed);
+                if (isOpen()) await fill();
+            } catch (error) {problem = error.message; if (isOpen()) status();}
+            finally {pulling = null;}
+        })();
+        return pulling;
+    }
+    async function readWaiting(changed = false) {
+        const next = await box.waiting(), differs = next.map(e => e.id).join() !== waiting.map(e => e.id).join();
+        waiting = next;
+        if (differs || changed) {paintDot(); if (isOpen()) render();}
+    }
+    /* Load what the open window shows (newest first, a few at a time). */
+    async function fill() {
+        const list = files.filter(f => !items.has(f.fileId) && (!isDone(f) || showDone));
+        let n = 0, failed = 0;
+        await Promise.all(Array.from({length: 4}, async () => {
+            while (n < list.length && isOpen()) {const file = list[n++]; try {await load(file); paintItem(file.fileId);} catch (_) {failed++;}}
+        }));
+        if (failed && isOpen()) {problem = '有 ' + failed + ' 題還讀不到，請稍後再打開。'; status();}
+    }
+    function paintDot() {
+        const dot = $('dock-ask')?.querySelector('.dock-ask-count'); if (!dot) return;
+        const n = files.filter(f => !isDone(f)).length + waiting.length;
+        dot.textContent = n > 99 ? '99+' : String(n); dot.hidden = !n;
+        $('dock-ask').setAttribute('aria-label', '題目暫存區' + (n ? '，' + n + ' 題' : ''));
+    }
+
+    /* ---------- the window ---------- */
+    const isOpen = () => !!$('askModal')?.classList.contains('active');
+    const dayOf = ms => {const d = new Date(ms), now = new Date(), same = (a, b) => a.toDateString() === b.toDateString();
+        return same(d, now) ? '今天' : same(d, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) ? '昨天' : (d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : '') + (d.getMonth() + 1) + '/' + d.getDate();};
+    const picturesOf = item => item.turns.flatMap(t => t.images || []);
+    const answered = item => item.turns.some(t => t.a);
+    function headHtml(item, meta) {
+        const first = picturesOf(item)[0];
+        return (first ? '<img class="ask-thumb" src="' + escapeAttribute(noteSafeContent.url(first.src, true)) + '" alt="" loading="lazy">' : '<span class="ask-thumb ask-thumb-text" aria-hidden="true">題</span>') +
+            '<span class="ask-head-text"><span class="ask-title">' + escapeHtml(item.title || '（沒有文字的題目）') + '</span><span class="ask-meta">' + escapeHtml(meta) + '</span></span>' +
+            '<svg class="ask-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    }
+    const metaOf = (item, extra = '') => [dayOf(item.savedAt || Date.now()), item.turns.length > 1 ? item.turns.length + ' 個問答' : '', answered(item) ? '' : '還沒有回答', extra].filter(Boolean).join('・');
+    function bodyHtml(file, item) {
+        const many = item.turns.length > 1, books = noteDriveBoot?.books || [];
+        let html = item.rough ? '<p class="ask-rough">這一題存的時候，Google 頁面的樣子和平常不一樣，所以先存下整頁的文字。請對照原本的頁面看有沒有少；告訴 Claude，可以把讀取方式修好。</p>' : '';
+        item.turns.forEach((turn, i) => {
+            html += '<section class="ask-turn">' + (many ? '<label class="ask-turn-pick"><input type="checkbox" data-ask-turn="' + i + '"' + (i >= file.done || isDone(file) ? ' checked' : '') + '> 第 ' + (i + 1) + ' 個問答' + (i < file.done && !isDone(file) ? '（之前整理過）' : '') + '</label>' : '') +
+                (turn.q && (many || turn.q.length > 60 || turn.q.includes('\n')) ? '<div class="ask-question">' + escapeHtml(turn.q) + '</div>' : '') +
+                (turn.images?.length ? '<div class="ask-pictures">' + turn.images.map((p, n) => '<button type="button" data-ask-picture="' + i + ',' + n + '" aria-label="看大圖"><img src="' + escapeAttribute(noteSafeContent.url(p.src, true)) + '" alt="題目圖片" loading="lazy"></button>').join('') + '</div>' : '') +
+                (turn.a ? '<div class="ask-answer-label">AI 回答，待確認</div><div class="ask-answer">' + sanitizeNoteHtml(box.clean(turn.a)) + '</div>' : '') + '</section>';
+        });
+        html += '<div class="ask-actions">';
+        if (picking === file.fileId) html += '<div class="ask-picker"><label class="ask-label" for="ask-find">加到哪一則筆記？</label><input type="search" id="ask-find" placeholder="輸入筆記裡的字" autocomplete="off"><div class="ask-found" id="ask-found"></div>' +
+            '<div class="ask-buttons"><button type="button" class="ask-button" data-ask="pick-cancel">取消</button></div></div>';
+        else html += (answered(item) ? '<div class="ask-choice" role="radiogroup" aria-label="AI 的回答要放哪裡"><span>AI 的回答</span>' +
+                [['sticky', '便條紙'], ['text', '放進筆記'], ['none', '不要帶']].map(([value, name]) => '<button type="button" role="radio" data-ask-answer="' + value + '" aria-checked="' + (answerMode() === value) + '">' + name + '</button>').join('') + '</div>' : '') +
+            '<label class="ask-choice"><span>科目</span><select data-ask-book>' + books.map(b => '<option value="' + escapeAttribute(b.id) + '"' + (b.id === currentBook() ? ' selected' : '') + '>' + escapeHtml(b.title) + '</option>').join('') + '</select></label>' +
+            '<div class="ask-buttons"><button type="button" class="ask-button ask-main" data-ask="new">變成新筆記</button><button type="button" class="ask-button" data-ask="append">加到現有的筆記</button>' +
+            (isDone(file) ? '<button type="button" class="ask-button" data-ask="undone">放回暫存區</button>' : '<button type="button" class="ask-button" data-ask="done">整理好了</button>') +
+            '<button type="button" class="ask-button ask-danger" data-ask="delete">刪除</button>' + (item.url ? '<a class="ask-source" href="' + escapeAttribute(noteSafeContent.url(item.url)) + '" target="_blank" rel="noopener noreferrer">原本的 Google 頁面</a>' : '') + '</div>';
+        return html + '</div>';
+    }
+    function itemHtml(file) {
+        const item = items.get(file.fileId), open = opened === file.fileId;
+        if (!item) return '<li class="ask-item ask-loading" data-ask-id="' + escapeAttribute(file.fileId) + '"><div class="ask-head"><span class="ask-thumb" aria-hidden="true"></span><span class="ask-head-text"><span class="ask-title">讀取中…</span></span></div></li>';
+        return '<li class="ask-item' + (open ? ' ask-open' : '') + '" data-ask-id="' + escapeAttribute(file.fileId) + '"><button type="button" class="ask-head" data-ask="toggle" aria-expanded="' + open + '">' +
+            headHtml(item, metaOf(item, file.done && !isDone(file) ? '有新的問答' : '')) + '</button>' + (open ? '<div class="ask-body">' + bodyHtml(file, item) + '</div>' : '') + '</li>';
+    }
+    const waitingHtml = entry => '<li class="ask-item" data-ask-waiting="' + escapeAttribute(entry.id) + '"><div class="ask-head">' + headHtml(entry.item, '還在這台裝置，上傳後就能整理') .replace(/<svg[\s\S]*$/, '') +
+        '<button type="button" class="ask-button ask-danger" data-ask="drop">刪除</button></div></li>';
+    function render() {
+        const list = $('ask-list'); if (!list || view !== 'list') return;
+        const top = list.scrollTop, fresh = files.filter(f => !isDone(f)), done = files.filter(isDone);
+        list.innerHTML = (fresh.length || waiting.length ? '<ul>' + waiting.map(waitingHtml).join('') + fresh.map(itemHtml).join('') + '</ul>' : emptyHtml()) +
+            (done.length ? '<div class="ask-done"><button type="button" class="ask-done-toggle" data-ask="show-done" aria-expanded="' + showDone + '">已整理（' + done.length + '）</button>' +
+                (showDone ? '<button type="button" class="ask-done-clear" data-ask="clear-done">全部刪除</button><ul>' + done.map(itemHtml).join('') + '</ul>' : '') + '</div>' : '');
+        list.scrollTop = top;
+        if (picking) startPicker();
+        status();
+    }
+    const emptyHtml = () => !loadedAt && !files.length && box.canSend() ? '<p class="ask-empty">讀取中…</p>' : '<div class="ask-empty"><p><b>還沒有題目。</b></p><p>先在 Google「AI 模式」問，回答出來後從那一頁存過來：</p><ul><li><b>iPhone</b>：點網址列 → 打「存到」→ 點「存到筆記」。</li><li><b>電腦</b>：點書籤列的「存到筆記」，或按 🛍 小幫手。</li></ul><p>第一次使用，請按右下角的「怎麼設定」。</p></div>';
+    function paintItem(fileId) {
+        const node = $('ask-list')?.querySelector('[data-ask-id="' + CSS.escape(fileId) + '"]'), file = files.find(f => f.fileId === fileId);
+        if (!node || !file) return;
+        const made = document.createElement('template'); made.innerHTML = itemHtml(file); node.replaceWith(made.content);
+        if (picking === fileId) startPicker();
+    }
+    function status() {
+        const line = $('ask-status'); if (!line) return;
+        const n = files.filter(f => !isDone(f)).length + waiting.length;
+        line.textContent = problem ? problem : !box.canSend() ? (navigator.onLine === false ? '沒有網路，先顯示這台裝置記得的。' : 'Google 連線已過期，重新連線後會更新。') : n ? n + ' 題還沒整理' : '';
+        $('ask-reconnect').hidden = navigator.onLine === false || noteAuth.hasToken();
+        const installed = document.documentElement.dataset.ndShopHelper || '';
+        $('ask-helper').textContent = installed && latestHelper && installed !== latestHelper ? '小幫手有新版，要更新' : '怎麼設定';
+        $('ask-helper').classList.toggle('ask-helper-old', !!(installed && latestHelper && installed !== latestHelper));
+    }
+    let latestHelper = '';
+    async function checkHelper() {
+        if (latestHelper || !document.documentElement.dataset.ndShopHelper) return;
+        try {latestHelper = (await (await fetch('extension/manifest.json?v=' + encodeURIComponent(noteDriveBoot.release))).json()).version || ''; status();} catch (_) {}
+    }
+    function setView(name) {
+        view = name;
+        $('ask-list').hidden = name !== 'list'; $('ask-paste-view').hidden = name !== 'paste'; $('ask-help').hidden = name !== 'help';
+        $('ask-add').hidden = name !== 'list'; $('ask-back').hidden = name === 'list';
+        if (name === 'list') render();
+        if (name === 'paste') {
+            form ||= box.form($('ask-paste-view'), {
+                // Formulas in the pasted answer are kept (KaTeX, MathML), the same way as when pasting into a note.
+                cleanHtml: html => {const math = noteMath.preparePaste(html); return math ? noteMath.finishPaste(box.clean(math.html), math.found) : box.clean(html);},
+                onSaved: async () => {setView('list'); $('ask-list').scrollTop = 0; await readWaiting(true); await pull({force: true});}});
+            if (matchMedia('(pointer: fine)').matches) form.focus();
+        }
+    }
+    function open({id = '', step = ''} = {}) {
+        const modal = $('askModal'); if (!modal) return;
+        if (!isOpen()) {
+            opened = id; picking = step === 'append' ? id : ''; setView('list');
+            modal.classList.add('active');
+            setTimeout(() => $('ask-title')?.focus({preventScroll: true}), 30);
+            void checkHelper();
+        }
+        void fill(); void pull({force: true});
+    }
+    function close() {
+        if (!isOpen()) return;
+        $('askModal').classList.remove('active'); picking = '';
+        if (document.activeElement?.closest?.('#askModal')) document.activeElement.blur();
+    }
+
+    /* ---------- into a note ---------- */
+    const escapeLines = text => String(text || '').split('\n').map(line => '<div>' + (line.trim() ? escapeHtml(line) : '<br>') + '</div>').join('');
+    /* Answer → the way the editor writes text: one line per block, bold line for a heading. */
+    function answerLines(html) {
+        const root = document.createElement('div'); root.innerHTML = box.clean(html);
+        root.querySelectorAll('h4').forEach(h => {const line = document.createElement('div'), bold = document.createElement('b'); bold.append(...h.childNodes); line.append(bold); h.replaceWith(...(h.previousElementSibling ? [Object.assign(document.createElement('div'), {innerHTML: '<br>'})] : []), line);});
+        root.querySelectorAll('p').forEach(p => {const line = document.createElement('div'); line.append(...p.childNodes); p.replaceWith(line);});
+        return root.innerHTML;
+    }
+    /* Original pictures (the item itself holds a smaller copy of the big ones). */
+    async function originals(turns) {
+        const out = [];
+        for (const turn of turns) {
+            const list = [];
+            for (const p of turn.images || []) {
+                if (!p.file) {list.push(p.src); continue;}
+                try {const blob = await noteDriveServer.ask.picture(p.file); list.push(await readImageFile(new File([blob], 'picture', {type: /^image\//.test(blob.type) ? blob.type : 'image/jpeg'})));} catch (_) {list.push(p.src);}
+            }
+            out.push(list);
+        }
+        return out;
+    }
+    function putIntoEditor(turns, pictures, mode) {
+        const editor = $('modal-text'), empty = !editor.textContent.trim() && !editor.querySelector('img,table');
+        const parts = [];
+        turns.forEach((turn, i) => {
+            if (i) parts.push('<div><br></div>');
+            if (turn.q) parts.push(escapeLines(turn.q));
+            pictures[i].forEach((_, n) => parts.push('<div data-ask-slot="' + i + ',' + n + '"></div>'));
+            if (mode === 'text' && turn.a) parts.push('<div><br></div><div><span style="color:#64748b">〔AI 回答，待確認〕</span></div>' + answerLines(turn.a));
+        });
+        noteEditorHistory.step();
+        const tables = notePastedTables.prepare(parts.join('')), holder = document.createElement('div');
+        holder.innerHTML = tables ? tables.html : parts.join('');
+        const slots = new DOMParser().parseFromString(parts.join(''), 'text/html').querySelectorAll('[data-ask-slot]').length;
+        [...holder.querySelectorAll('[data-ask-slot]')].slice(0, slots).forEach(slot => {
+            const [i, n] = slot.dataset.askSlot.split(',').map(Number); slot.removeAttribute('data-ask-slot'); slot.append(createInlineImageElement(pictures[i][n]));
+        });
+        if (empty) editor.replaceChildren(); else holder.prepend(Object.assign(document.createElement('div'), {innerHTML: '<br>'}));
+        const first = empty ? holder.firstElementChild : holder.children[1], nodes = [...holder.childNodes];
+        editor.append(...nodes);
+        if (tables) notePastedTables.finish(editor, tables.blocks);
+        prepareInlineImagesInEditor(); prepareNoteTablesInEditor();
+        editor.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertFromPaste'}));
+        noteEditorHistory.step();
+        // Caret: end of the question, so he can write his own words right there.
+        if (first?.isConnected) {
+            const caret = document.createRange(); caret.selectNodeContents(first); caret.collapse(!empty);
+            const selection = getSelection(); selection.removeAllRanges(); selection.addRange(caret); rememberEditorSelection();
+            requestAnimationFrame(() => {if (!empty) first.scrollIntoView({block: 'start'}); else editor.scrollTop = 0;});
+        }
+    }
+    async function toNote(file, {noteId = '', turnNumbers = null, mode = answerMode()} = {}) {
+        const item = await load(file), numbers = (turnNumbers || item.turns.map((_, i) => i)).filter(i => item.turns[i]), turns = numbers.map(i => item.turns[i]);
+        if (!turns.length) {showPreviewModeToast('請先勾選要放進筆記的問答。'); return;}
+        const pictures = await originals(turns);
+        close();
+        if (noteId) await openEditModal(noteId); else openAddModal();
+        if (!$('noteModal').classList.contains('active') || noteId && String(editingNoteId) !== String(noteId)) return;   // editing is not possible right now (a message was shown)
+        putIntoEditor(turns, pictures, mode);
+        pending = {file, mode, book: currentBook(), turns: turns.map(t => ({q: t.q, a: t.a})), all: numbers.length + file.done >= file.turns || numbers.length === item.turns.length};
+    }
+    /* The editor was closed: the note is saved. Now the answer goes to a 便條紙 and the question moves to 已整理. */
+    async function editorClosed(event) {
+        const job = pending; pending = null;
+        if (!job || job.book !== currentBook()) return;
+        const note = resolveLinkedNote(event.detail?.id); if (!note) return;
+        try {
+            const answers = job.mode === 'sticky' ? job.turns.filter(t => t.a) : [];
+            if (answers.length) await noteAi.attach(answers.map(t => ({noteId: note.id, quote: (t.q.split('\n').map(l => l.trim()).find(Boolean) || '').slice(0, 40), html: box.clean(t.a), model: 'Google AI，待確認'})));
+            await mark(job.file, job.file.turns);
+            showPreviewModeToast(answers.length ? '已存成筆記，AI 回答在 ✦ 便條紙裡；題目移到「已整理」。' : '已存成筆記，題目移到「已整理」。');
+            // More questions waiting: back to the list to go on; otherwise show the note.
+            if (document.querySelector('.modal-overlay.active')) return;
+            if (files.some(f => !isDone(f)) || waiting.length) {opened = ''; open();} else locateNote(note.id);
+        } catch (error) {showPreviewModeToast('筆記已存好，但 AI 回答的便條紙沒有存成功，題目先留在暫存區：' + error.message);}
+    }
+    /* Marks made without a connection wait on this device. */
+    async function mark(file, done) {
+        const known = files.find(f => f.fileId === file.fileId); if (known) known.done = done;
+        writeJson(LIST, files); writeJson(MARKS, {...readJson(MARKS, {}), [file.fileId]: done});
+        paintDot(); if (isOpen()) render();
+        await sendMarks();
+    }
+    async function sendMarks() {
+        if (!box.canSend()) return;
+        for (const [fileId, done] of Object.entries(readJson(MARKS, {}))) {
+            try {await noteDriveServer.ask.mark(fileId, done);} catch (error) {if (error.message && !/404/.test(error.message)) continue;}
+            const left = readJson(MARKS, {}); if (left[fileId] === done) {delete left[fileId]; writeJson(MARKS, left);}
+        }
+    }
+    async function remove(list, question) {
+        if (!confirm(question)) return;
+        try {
+            for (const file of list) {
+                const item = await load(file).catch(() => null);
+                await noteDriveServer.ask.trash([file.fileId, ...(item ? picturesOf(item).map(p => p.file).filter(Boolean) : [])]);
+                files = files.filter(f => f.fileId !== file.fileId); items.delete(file.fileId); void box.store.remove('items', file.fileId).catch(() => {});
+            }
+            if (!files.some(f => f.fileId === opened)) opened = '';
+        } catch (error) {problem = '沒有刪除成功：' + error.message;}
+        writeJson(LIST, files); paintDot(); render();
+    }
+    /* Another subject: open it first, then go on there. */
+    function goToBook(book, next) {
+        const select = $('drive-book'); if (!select || select.disabled) return;
+        try {sessionStorage.setItem(NEXT, JSON.stringify({...next, book, at: Date.now()}));} catch (_) {}
+        close(); select.value = book; select.dispatchEvent(new Event('change'));
+        setTimeout(() => {if (select.value !== book && !select.disabled) showPreviewModeToast('這個科目還有內容在同步，等同步完成再切換。');}, 3000);
+    }
+
+    /* ---------- 加到現有的筆記: find the note ---------- */
+    const COMMON = new Set('about after also answer before below correct does drug drugs each effect following from have hour incorrect into most none only other that their them then there these they this true false what when where which with would your'.split(' '));
+    function suggestions(item) {
+        const text = item.turns.map(t => t.q + ' ' + box.textOf(t.a).slice(0, 600)).join(' ').toLowerCase();
+        const words = [...new Set(text.match(/[a-z][a-z-]{3,}/g) || [])].filter(w => !COMMON.has(w)).slice(0, 40), scores = new Map();
+        for (const word of words) {
+            const hits = notesData.filter(n => !n._type && searchableNoteText(n).includes(word));
+            if (!hits.length || hits.length > Math.max(20, notesData.length * .1)) continue;
+            for (const note of hits) scores.set(note, (scores.get(note) || 0) + 1 / Math.sqrt(hits.length) + (item.turns[0].q.toLowerCase().includes(word) ? .5 : 0));
+        }
+        return [...scores].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([note]) => note);
+    }
+    function foundHtml(notes, heading) {
+        return (heading ? '<p class="ask-found-title">' + heading + '</p>' : '') + notes.map(note => {
+            const plain = notePlainText(note.text || '').replace(/\s+/g, ' ').trim();
+            return '<button type="button" data-ask-note="' + escapeAttribute(note.id) + '"><b>' + escapeHtml((note.title || plain).slice(0, 60) || '（只有圖片的筆記）') + '</b><span>' + escapeHtml((note.title ? plain : plain.slice(60)).slice(0, 90)) + '</span></button>';
+        }).join('');
+    }
+    function startPicker() {
+        const input = $('ask-find'), out = $('ask-found'), item = items.get(picking); if (!input || !item) return;
+        const draw = () => {
+            const query = normalizeSearchText(input.value);
+            if (!query) {const list = suggestions(item); out.innerHTML = list.length ? foundHtml(list, '可能相關的筆記') : '<p class="ask-found-title">輸入筆記裡的字來找。</p>'; return;}
+            const list = notesData.filter(n => !n._type && searchableNoteText(n).includes(query)).slice(0, 30);
+            out.innerHTML = list.length ? foundHtml(list, '') : '<p class="ask-found-title">這個科目找不到「' + escapeHtml(input.value.trim()) + '」。</p>';
+        };
+        let timer = 0;
+        input.addEventListener('input', () => {clearTimeout(timer); timer = setTimeout(draw, 120);});
+        draw();
+        if (matchMedia('(pointer: fine)').matches) input.focus({preventScroll: true});
+        out.scrollIntoView({block: 'nearest'});
+    }
+
+    /* ---------- clicks ---------- */
+    async function onClick(event) {
+        const node = event.target.closest('[data-ask-id]'), file = node && files.find(f => f.fileId === node.dataset.askId), action = event.target.closest('[data-ask]')?.dataset.ask;
+        const picture = event.target.closest('[data-ask-picture]'), answer = event.target.closest('[data-ask-answer]'), target = event.target.closest('[data-ask-note]');
+        if (action === 'show-done') {showDone = !showDone; render(); void fill(); return;}
+        if (action === 'clear-done') {const done = files.filter(isDone); await remove(done, '要刪除「已整理」裡的 ' + done.length + ' 題嗎？\n（已經存成的筆記不會受影響；30 天內可以在 Google 雲端硬碟的垃圾桶找回來）'); return;}
+        if (action === 'drop') {
+            const id = event.target.closest('[data-ask-waiting]').dataset.askWaiting;
+            if (confirm('這一題還沒上傳，刪除後找不回來。要刪除嗎？')) {await box.store.remove('outbox', id); await readWaiting(true);}
+            return;
+        }
+        if (!file) return;
+        const chosen = () => {const boxes = [...node.querySelectorAll('[data-ask-turn]')]; return boxes.length ? boxes.filter(b => b.checked).map(b => Number(b.dataset.askTurn)) : null;};
+        if (action === 'toggle') {
+            const before = opened; opened = before === file.fileId ? '' : file.fileId; picking = '';
+            if (before && before !== opened) paintItem(before);
+            paintItem(file.fileId);
+            // The card that was pressed stays in view (the one above it may just have folded away).
+            if (opened) $('ask-list').querySelector('.ask-open')?.scrollIntoView({block: 'nearest'});
+            return;
+        }
+        if (picture) {
+            const [i, n] = picture.dataset.askPicture.split(',').map(Number), p = items.get(file.fileId)?.turns[i]?.images[n]; if (!p) return;
+            openImageViewer(p.file ? async () => {try {return URL.createObjectURL(await noteDriveServer.ask.picture(p.file));} catch (_) {return p.src;}} : p.src); return;
+        }
+        if (answer) {try {localStorage.setItem(ANSWER, answer.dataset.askAnswer);} catch (_) {} node.querySelectorAll('[data-ask-answer]').forEach(b => b.setAttribute('aria-checked', String(b === answer))); return;}
+        if (target) {await toNote(file, {noteId: target.dataset.askNote, turnNumbers: pickedTurns}); return;}
+        const book = node.querySelector('[data-ask-book]')?.value || currentBook();
+        if (action === 'new' || action === 'append') {
+            const turns = chosen(); if (turns && !turns.length) {showPreviewModeToast('請先勾選要放進筆記的問答。'); return;}
+            if (book !== currentBook()) {goToBook(book, {id: file.fileId, step: action, turns}); return;}
+            if (action === 'new') {await toNote(file, {turnNumbers: turns}); return;}
+            pickedTurns = turns; picking = file.fileId; paintItem(file.fileId); return;
+        }
+        if (action === 'pick-cancel') {picking = ''; paintItem(file.fileId); return;}
+        if (action === 'done') {opened = ''; await mark(file, file.turns); return;}
+        if (action === 'undone') {await mark(file, 0); return;}
+        if (action === 'delete') await remove([file], '要刪除這一題嗎？\n（30 天內可以在 Google 雲端硬碟的垃圾桶找回來）');
+    }
+    let pickedTurns = null;
+    function start() {
+        const modal = $('askModal'); if (!modal || !box) return;
+        $('ask-list').addEventListener('click', event => void onClick(event).catch(error => {problem = error.message; status(); showPreviewModeToast(error.message);}));
+        $('ask-add').addEventListener('click', () => setView('paste'));
+        $('ask-back').addEventListener('click', () => setView('list'));
+        $('ask-helper').addEventListener('click', () => setView('help'));
+        $('ask-bookmark').href = box.bookmark();
+        $('ask-bookmark').addEventListener('click', event => {event.preventDefault(); showPreviewModeToast('請用滑鼠按住這顆按鈕，拖到瀏覽器上面的書籤列。');});
+        try {new BroadcastChannel('nd-ask').onmessage = () => void pull({force: true});} catch (_) {}
+        $('ask-reconnect').addEventListener('click', () => noteAuth.request('').then(() => pull({force: true}), () => {}));
+        document.addEventListener('keydown', event => {if (event.key === 'Escape' && isOpen() && !event.isComposing && !$('imageViewer')?.classList.contains('active')) {event.preventDefault(); if (view !== 'list') setView('list'); else close();}});
+        window.addEventListener('note-editor-closed', event => void editorClosed(event));
+        window.addEventListener('nd-ask-saved', () => void pull({force: true}));
+        window.addEventListener('focus', () => void pull());
+        document.addEventListener('visibilitychange', () => {if (!document.hidden) void pull();});
+        window.addEventListener('online', () => void pull({force: true}));
+        paintDot();
+        let next = null;
+        try {next = JSON.parse(sessionStorage.getItem(NEXT) || 'null'); sessionStorage.removeItem(NEXT);} catch (_) {}
+        const ready = async () => {
+            if (next && next.book && (next.book !== currentBook() || Date.now() - next.at > 120000)) next = null;
+            if (!next) {setTimeout(() => void pull({force: true}), 3000); return;}
+            if (!next.id) {open(); return;}
+            const file = files.find(f => f.fileId === next.id); if (!file) {open(); return;}
+            if (next.step === 'new') {await toNote(file, {turnNumbers: next.turns}); void pull({force: true}); return;}
+            await load(file); pickedTurns = next.turns; open({id: next.id, step: 'append'});
+        };
+        const wait = setInterval(() => {if (!window.noteDriveStartupComplete || !document.querySelector('#note-list .note-item') && !noteDriveCloud?.state?.().loaded) return; clearInterval(wait); void ready();}, 200);
+    }
+    return {start, open, close, isOpen, paintDot, pull};
+})();
+function openAskModal() {noteAskInbox.open();}
+function closeAskModal() {noteAskInbox.close();}
+noteAskInbox.start();
