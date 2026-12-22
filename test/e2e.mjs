@@ -678,7 +678,7 @@ try {
         check(saved.includes('Omeprazole') && !saved.includes('PASTED'), 'the undone content is what gets saved');
         await page.evaluate(t => {notesData.find(x => x.id === 'n1').text = t; autoSave(100);}, original);
     }
-    // Floating keyboard: 最近 is the second tab, and recently used symbols are shared between devices.
+    // Floating keyboard (more in test/keyboard.js): recently used symbols and pins are shared between devices.
     {
         const original = await page.evaluate(() => notesData.find(x => x.id === 'n1').text);
         await page.evaluate(() => openEditModal('n1'));
@@ -686,34 +686,19 @@ try {
         await page.click('#modal-text'); await page.keyboard.press('Control+End');
         await page.click('#note-keyboard-toggle');
         await page.waitForSelector('#nk-groups button');
-        const tabs = await page.$$eval('#nk-groups button', b => b.map(x => x.textContent.trim()));
-        const modes = await page.$$eval('#note-floating-keyboard [data-nk-mode]', b => b.map(x => x.textContent.trim()));
-        // 自訂 inside the symbols page: add one and type it; no 退格／空白 rows there.
-        await page.click('#nk-groups [data-nk-group="custom"]');
+        await page.click('#nk-groups [data-nk-group="mine"]'); await page.click('#note-floating-keyboard [data-nk-action="add"]');
         await page.fill('#nk-custom-value', '⇌Test'); await page.click('#nk-custom-save');
-        const customView = await page.evaluate(() => ({form: !document.getElementById('nk-custom').hidden, grid: document.getElementById('nk-symbol-grid').hidden, keys: [...document.querySelectorAll('#nk-custom-grid button')].map(b => b.textContent), edit: !!document.querySelector('#nk-symbols [data-nk-action="space"], #nk-symbols .nk-edit-row')}));
         await page.click('#modal-text'); await page.keyboard.press('Control+End');
-        await page.click('#nk-custom-grid button:has-text("⇌Test")');
+        await page.click('#nk-pins [data-nk-text="⇌Test"]');
         const typed = await page.$eval('#modal-text', el => el.textContent.includes('⇌Test'));
-        await page.click('#nk-groups [data-nk-group="physchem"]');
-        const phys = await page.$$eval('#nk-symbol-grid [data-nk-text]', b => b.map(x => x.dataset.nkText));
-        await page.screenshot({path: '/tmp/keyboard-phys.png'});
-        check(customView.form && customView.grid && customView.keys.includes('⇌Test') && !customView.edit && typed && phys.includes('⇌') && phys.includes('H₃O⁺') && phys.includes('t½') && phys.length > 60,
-            '自訂 lives in the symbols page (no 退格／空白); 物理／化學 symbols available: ' + JSON.stringify({customView, typed, phys: phys.length}));
-        await page.evaluate(() => {/* remove the test symbol */});
-        await page.click('#nk-groups [data-nk-group="math"]');
-        const fits = await page.evaluate(() => {const g = document.getElementById('nk-symbol-grid'), p = document.getElementById('note-floating-keyboard'), b = p.querySelector('.nk-body'); return {grid: g.scrollHeight <= g.clientHeight + 1, body: b.scrollHeight <= b.clientHeight + 1, edit: !!document.querySelector('#nk-symbols .nk-edit-row, #nk-symbols [data-nk-action="space"]'), n: g.children.length};});
-        await page.screenshot({path: '/tmp/keyboard.png'});
-        check(fits.grid && fits.body && !fits.edit && fits.n > 50, 'symbols all visible without scrolling; no 退格／空白 rows in the symbols view: ' + JSON.stringify(fits));
         await page.click('#nk-groups [data-nk-group="common"]');
         await page.click('#nk-symbol-grid [data-nk-text="※"]');
         await page.click('#nk-symbol-grid [data-nk-text="★"]');
         await page.waitForTimeout(2500);
-        const file = () => {const f = [...drive.files.values()].find(x => x.name === 'nd-keyboard-recent.json'); return f ? JSON.parse(f.content).items.map(i => i.text) : null;};
-        const shared = file();
+        const file = name => {const f = [...drive.files.values()].find(x => x.name === name); return f ? JSON.parse(f.content).items.map(i => i.text) : null;};
+        const shared = file('nd-keyboard-recent.json'), pinned = file('nd-keyboard-pins.json');
         await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
         await page.evaluate(t => {notesData.find(x => x.id === 'n1').text = t; autoSave(100);}, original);
-        // Another device sees the same 最近 list.
         const other = await open('keyboard-other');
         await signInAndWait(other.page);
         await other.page.waitForFunction(() => noteDriveCloud.state().loaded, null, {timeout: 60000});
@@ -722,11 +707,9 @@ try {
         await other.page.waitForSelector('#noteModal.active #modal-text');
         await other.page.click('#modal-text');
         await other.page.click('#note-keyboard-toggle');
-        await other.page.click('#nk-groups [data-nk-group="recent"]');
-        const otherRecent = await other.page.$$eval('#nk-symbol-grid [data-nk-text]', b => b.map(x => x.dataset.nkText).slice(0, 2));
+        const there = await other.page.$$eval('#nk-symbol-grid [data-nk-text]', b => b.map(x => x.dataset.nkText).slice(0, 3));
         await other.context.close();
-        check(tabs.join('|') === '最近|自訂|常用|希臘字母|物理／化學|數學／上下標|標點／單位' && modes.join('|') === '符號|英文／數字|注音' && shared?.slice(0, 2).join('') === '★※' && otherRecent.join('') === '★※',
-            'tabs 最近→自訂→常用→希臘字母→物理／化學→數學→標點; 自訂 is no longer a top tab; recent symbols are shared between devices: ' + JSON.stringify({tabs, modes, shared, otherRecent}));
+        check(typed && shared?.slice(0, 2).join('') === '★※' && pinned?.join() === '⇌Test' && there.join(' ') === '⇌Test ★ ※', 'floating keyboard: own words are pinned and typed; pins and recent symbols are shared between devices: ' + JSON.stringify({typed, shared, pinned, there}));
     }
     // Pictures added on a phone whose browser could not make a preview still show on the computer
     // (the computer makes the preview and saves it); Safari-style browsers now get JPEG previews.

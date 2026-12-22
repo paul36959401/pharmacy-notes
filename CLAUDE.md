@@ -88,6 +88,13 @@
   column; phone = a row of its own on top of the toolbar. The list of tools and their names (`TOOLS`) is also what the right-click
   bar shows. Tables have no controls of their own in the editor any more; `bindNoteTableElement` keeps a WeakSet, not an attribute
   (undo puts back copies, whose tools were dead before v56). Tests: the "pictures and tables" block of `test/quick-menu.js`.
+- 小鍵盤 (`src/app/95-note-keyboard.js`, right-click twice; rebuilt in v57): one row of tabs, 我的 = pins (fixed places) + recent, no
+  scrolling, every symbol in one place only (Δ excepted). Pins: Drive root file `nd-keyboard-pins.json` (per entry the newer
+  pin/removal wins, one order list; copy in localStorage `nd-keyboard-pins`), recent: `nd-keyboard-recent.json`. The 自訂 symbols of
+  v56 and older stay in `preferences.custom` and are copied into the pins once. It opens beside the mouse (`placeBesideMouse`: least
+  hidden text, never the line being written); `edge` = the side that stays put, so tabs do not move when a page is taller. Brackets
+  wrap selected words (`wrapSelection`), all other keys replace them: the owner turns 2+ into ²⁺ that way and does NOT want
+  上標／下標 buttons. He uses 英文 and 注音 now and then: keep them (the small A and ㄅ). Test: `node test/harness.mjs test/keyboard.js`.
 - 查結構 (`src/app/99-structure.js`): PubChem by English name, Chinese names through Wikidata (`haswbstatement:P662`, exact label or
   alias only, otherwise similar names as buttons). No AI and no key: the built-in 問 AI (Gemini) was removed in v52 at the
   owner's request, do not bring it back. The same file shows the old 便條紙 (`nd-ai-notes-<book>.json`, stars on paragraphs).

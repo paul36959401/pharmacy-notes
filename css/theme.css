@@ -539,13 +539,42 @@ body .category-manager-row {grid-template-columns: 130px minmax(130px, 1fr) auto
 #noteModal .editor-history-button:disabled {opacity: .35; cursor: default;}
 #noteModal .editor-history-divider {align-self: stretch; width: 1px; margin: 4px 2px; background: #e2e8f0;}
 
-/* 浮動鍵盤：符號一次全部顯示（不再需要上下捲動），沒有退格／空白那兩排 */
-#note-floating-keyboard #nk-symbol-grid {max-height: none; overflow: visible;}
-#note-floating-keyboard #nk-symbols {padding-bottom: 6px;}
-#note-floating-keyboard .nk-empty {grid-column: 1 / -1; margin: 6px 2px; color: #78716c; font-size: 12px;}
-#note-floating-keyboard #nk-custom-grid {max-height: none; overflow: visible; margin-top: 6px;}
+/* ---------- 浮動鍵盤（95-note-keyboard.js）：分頁一排、釘選＋最近，符號一次全部顯示，不用捲動 ---------- */
+#note-floating-keyboard .nk-tabs {display: flex; flex: none; gap: 3px; padding: 6px 7px 3px;}
+#nk-groups {display: flex; flex: 1; gap: 3px; min-width: 0;}
+#note-floating-keyboard .nk-tabs button {flex: 1 1 auto; height: 26px; padding: 0 2px; border-color: transparent; background: none; color: #45604f; font-size: var(--nk-tab-font, 12px); white-space: nowrap;}
+#note-floating-keyboard .nk-tabs button:hover {background: #eaf5ef;}
+#note-floating-keyboard .nk-tabs button[aria-pressed="true"] {border-color: #6ca58f; background: #deeee5; color: #0f6653; font-weight: 600;}
+#note-floating-keyboard .nk-tabs > button {flex: none; width: 25px; border-color: #dbe6e0; background: #fff; color: #7a8f84;}   /* A＝英文／數字、ㄅ＝注音 */
+#note-floating-keyboard.nk-compact :is(.nk-tabs, #nk-groups) {gap: 1px;}
+#note-floating-keyboard.nk-compact .nk-tabs button {padding: 0;}
+#note-floating-keyboard.nk-compact .nk-tabs > button {width: 21px;}
+#note-floating-keyboard .nk-body {padding: 2px 7px 0;}
+#note-floating-keyboard .nk-symbol-grid {display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--nk-cell, 32px), 1fr)); gap: 3px;}
+#note-floating-keyboard .nk-symbol-grid button {height: calc(var(--nk-key-height) - 1px); padding: 2px; overflow: hidden; font-size: var(--nk-phonetic-font); text-overflow: ellipsis; white-space: nowrap;}
 #note-floating-keyboard .nk-symbol-grid button.nk-long {font-size: 12px; letter-spacing: -.2px;}
-#note-floating-keyboard #nk-symbol-grid[hidden], #note-floating-keyboard #nk-custom[hidden] {display: none;}
+/* 上標、下標：字放大，旁邊淡淡的 x 看得出高低 */
+#note-floating-keyboard .nk-symbol-grid button.nk-script {font-size: calc(var(--nk-phonetic-font) + 4px);}
+.nk-base {color: #b7c6be; font-size: .78em;}
+.nk-part {display: flex; align-items: center; gap: 4px; min-height: 15px; margin: 4px 1px 2px; color: #7a8f84; font-size: 10.5px; line-height: 1.2;}
+.nk-symbol-grid + .nk-part {margin-top: 6px;}
+.nk-part:has(span:empty):not(:has(button)) {display: none;}
+.nk-part span {margin-right: auto;}
+#note-floating-keyboard :is(.nk-part, .nk-hint, .nk-banner, .nk-add) button {flex: none; padding: 3px 8px; border-color: #dbe6e0; border-radius: 999px; font-size: 10.5px; white-space: nowrap;}
+.nk-hint {grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin: 1px; color: #6d8376; font-size: 11px;}
+.nk-banner {display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; padding: 4px 5px 4px 9px; border-radius: 7px; background: #fff6df; color: #7a5a14; font-size: 11px;}
+.nk-banner span {flex: 1;}
+#note-floating-keyboard .nk-banner button {border-color: #0f766e; background: #0f766e; color: #fff;}
+.nk-add {display: flex; align-items: center; gap: 5px; margin-top: 6px;}
+#note-floating-keyboard .nk-add input {flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #b6cdbf; border-radius: 7px; background: #fff; color: #243c32; font: 13px system-ui, sans-serif;}
+#note-floating-keyboard .nk-moving {opacity: .55; cursor: grabbing;}
+#note-floating-keyboard #nk-resize-handle {position: absolute; right: 0; bottom: 0; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 0 0 10px 0; background: linear-gradient(135deg, transparent 58%, #a9c4b7 58%); cursor: nwse-resize; touch-action: none;}
+#note-floating-keyboard #nk-resize-handle:hover {background: linear-gradient(135deg, transparent 50%, #6c9481 50%);}
+/* 在那一行的上面打開時：往上長，分頁排在最下面（離滑鼠近，換頁也不會跑掉） */
+#note-floating-keyboard.nk-up .nk-content {flex-direction: column-reverse; padding: 5px 0 0;}
+#note-floating-keyboard.nk-up .nk-tabs {padding: 4px 7px 6px;}
+#note-floating-keyboard.nk-up #nk-resize-handle {top: 0; bottom: auto; border-radius: 0 10px 0 0; background: linear-gradient(45deg, transparent 58%, #a9c4b7 58%); cursor: nesw-resize;}
+@media (max-width: 650px) {#note-floating-keyboard .nk-add input {font-size: 16px;} #note-floating-keyboard .nk-tabs button {height: 34px;}}
 
 /* ---------- 公式（KaTeX 排版畫在 shadow DOM，存檔只有 LaTeX 原始碼） ---------- */
 span[data-note-math] { font-family: ui-monospace, Consolas, "Courier New", monospace; white-space: normal; text-indent: 0; }

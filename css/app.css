@@ -3339,59 +3339,13 @@ body.note-reader-docked .preview-mode-toast {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding-bottom: 17px;
-}
-#note-floating-keyboard .nk-tabs {
-  display: grid;
-  grid-template-columns: repeat(4,minmax(0,1fr));
-  flex: none;
-  gap: 4px;
-  padding: 6px 8px 4px;
-}
-#note-floating-keyboard .nk-tabs button {
-  padding: 5px 2px;
-  font-size: 12px;
+  padding-bottom: 7px;
 }
 #note-floating-keyboard .nk-body {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 4px 8px 0;
-}
-#nk-groups {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-#nk-groups button {
-  padding: 3px 6px;
-  font-size: 10px;
-}
-#note-floating-keyboard .nk-symbol-grid {
-  display: grid;
-  grid-template-columns: repeat(8,minmax(0,1fr));
-  gap: 4px;
-}
-#nk-symbol-grid {
-  max-height: calc(4 * var(--nk-key-height) + 12px);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-#note-floating-keyboard .nk-symbol-grid button {
-  height: var(--nk-key-height);
-  padding: 3px;
-  font-size: var(--nk-phonetic-font);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#nk-custom-grid {
-  max-height: calc(4 * var(--nk-key-height) + 16px);
-  overflow: auto;
-}
-#nk-custom-grid button {
-  font-size: var(--nk-key-font);
 }
 #note-floating-keyboard .nk-key-row {
   display: flex;
@@ -3423,9 +3377,6 @@ body.note-reader-docked .preview-mode-toast {
 }
 #note-floating-keyboard .nk-space-row {
   margin-top: 5px;
-}
-#note-floating-keyboard .nk-command-rows {
-  margin-top: 6px;
 }
 #note-floating-keyboard .nk-composition-row {
   display: flex;
@@ -3501,69 +3452,6 @@ body.note-reader-docked .preview-mode-toast {
 #nk-status:empty {
   display: none;
 }
-#note-floating-keyboard .nk-custom-form {
-  display: grid;
-  grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto;
-  gap: 5px;
-  align-items: end;
-}
-#note-floating-keyboard .nk-custom-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  font-size: 10px;
-}
-#note-floating-keyboard input[type="text"] {
-  width: 100%;
-  min-width: 0;
-  padding: 6px;
-  border: 1px solid #b6cdbf;
-  border-radius: 6px;
-  background: #fff;
-  color: #243c32;
-  font: 12px system-ui,sans-serif;
-}
-#note-floating-keyboard .nk-custom-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
-}
-#note-floating-keyboard .nk-custom-tools button {
-  padding: 4px 6px;
-  font-size: 10px;
-}
-#note-floating-keyboard .nk-hint {
-  grid-column: 1/-1;
-  color: #6d8376;
-  font-size: 10px;
-  margin: 6px 0;
-}
-#note-floating-keyboard .nk-remove {
-  color: #ad3838 !important;
-  border-color: #dfb9b9 !important;
-}
-#note-floating-keyboard #nk-resize-handle {
-  position: absolute;
-  bottom: 0;
-  right: 1px;
-  width: 24px;
-  height: 22px;
-  padding: 0 3px 1px 0;
-  border: 0;
-  border-radius: 6px 0 10px 0;
-  background: transparent;
-  color: #6c9481;
-  font-size: 18px;
-  line-height: 1;
-  text-align: right;
-  cursor: nwse-resize;
-  touch-action: none;
-}
-#note-floating-keyboard #nk-resize-handle:hover {
-  background: #dceee3;
-}
 #note-floating-keyboard.nk-resizing,
 #note-floating-keyboard.nk-resizing * {
   cursor: nwse-resize;
@@ -3573,9 +3461,6 @@ body.note-reader-docked .preview-mode-toast {
 #note-floating-keyboard.nk-dragging * {
   cursor: grabbing;
   user-select: none;
-}
-#note-floating-keyboard.nk-compact .nk-symbol-grid {
-  grid-template-columns: repeat(7,minmax(0,1fr));
 }
 #note-floating-keyboard.nk-compact .nk-key-row {
   gap: 2px;
@@ -3592,12 +3477,6 @@ body.note-reader-docked .preview-mode-toast {
 #note-floating-keyboard.nk-compact .nk-key-row [data-nk-action="backspace"],
 #note-floating-keyboard.nk-compact .nk-key-row [data-nk-action="shift"] {
   font-size: 16px;
-}
-#note-floating-keyboard.nk-compact .nk-custom-form {
-  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
-}
-#note-floating-keyboard.nk-compact #nk-custom-save {
-  grid-column: 1/-1;
 }
 @media print {
   #note-floating-keyboard {
