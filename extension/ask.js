@@ -255,10 +255,11 @@
     /* The page that saves opens in a new tab (only a tap may do that) and asks for the question when it is ready. */
     function handOver(found) {
         var win = window.open(RECEIVER + '#google', '_blank');
-        if (!win) {card('瀏覽器擋住了新分頁，請允許後再按一次。', '存到筆記', function () {handOver(found);}); return;}
+        var inAddress = async function () {location.href = RECEIVER + '#data=' + await packed(found);};
+        if (!win) {card('瀏覽器沒有讓新分頁打開，請按這裡換個方式存。', '存到筆記', inAddress); return;}
         // No answer from the new tab (a browser that cuts the link between tabs): offer to carry the question in the address.
         var late = setTimeout(function () {
-            card('新分頁沒有接上，請按這裡換個方式存。', '存到筆記', async function () {location.href = RECEIVER + '#data=' + await packed(found);});
+            card('新分頁沒有接上，請按這裡換個方式存。', '存到筆記', inAddress);
         }, 6000);
         window.addEventListener('message', function listen(event) {
             if (event.origin !== SITE || event.source !== win) return;

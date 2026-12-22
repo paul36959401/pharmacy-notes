@@ -71,7 +71,7 @@ try {
     check('bookmark: card shows what was read', /請回答這題並逐選項解析/.test(cardText) && /2 個問答、1 張圖片/.test(cardText), cardText);
     await shot(phone.page, 'phone-google');
     const [saver] = await Promise.all([phone.context.waitForEvent('page'), phone.page.locator('#nd-ask-card .g').click()]);
-    await saver.waitForFunction(() => document.getElementById('ask-result').dataset.state === 'wait', null, {timeout: 20000});
+    await saver.waitForFunction(() => document.getElementById('ask-result')?.dataset.state === 'wait', null, {timeout: 20000});
     check('ask.html without sign-in: kept on this device, one button to sign in', /已經存在這台裝置/.test(await saver.textContent('#ask-result-text')) && await saver.locator('#ask-line-list li').count() === 1 && inboxFiles().length === 0);
     await shot(saver, 'phone-wait');
     await phone.page.waitForFunction(() => /已存到筆記網站/.test(document.querySelector('#nd-ask-card')?.shadowRoot.textContent || ''));
@@ -80,7 +80,7 @@ try {
     await saver.waitForFunction(() => document.querySelectorAll('#ask-line-list li').length === 1);
     check('still there after the page was reloaded', true);
     await saver.getByText('登入並上傳').click();
-    await saver.waitForFunction(() => document.getElementById('ask-result').dataset.state === 'ok', null, {timeout: 20000});
+    await saver.waitForFunction(() => document.getElementById('ask-result')?.dataset.state === 'ok', null, {timeout: 20000});
     check('after sign-in: one file in Drive, nothing left waiting', inboxFiles().length === 1 && await saver.isHidden('#ask-line'));
     await shot(saver, 'phone-saved');
     const saved = json(inboxFiles()[0]), [t1, t2] = saved.turns;
@@ -97,8 +97,15 @@ try {
     await phone.page.locator('#nd-ask-card .g').click(); await phone.page.waitForURL(/ask\.html/); await phone.page.getByText('存進暫存區').first().waitFor();
     check('no link between the tabs: arrives through the address, asks before saving', /請回答這題/.test(await phone.page.textContent('#ask-result-text')) && !/data=/.test(phone.page.url()));
     await phone.page.locator('#ask-result').getByText('存進暫存區').click();
-    await phone.page.waitForFunction(() => document.getElementById('ask-result').dataset.state === 'ok', null, {timeout: 20000});
+    await phone.page.waitForFunction(() => document.getElementById('ask-result')?.dataset.state === 'ok', null, {timeout: 20000});
     check('the same question again: recognised, still one file', inboxFiles().length === 1 && /已經存過/.test(await phone.page.textContent('#ask-result-text')));
+
+    // a browser that does not open the new tab at all: the same second way
+    await phone.page.goto(AI); await phone.page.evaluate(() => {window.open = () => null;}); await tapBookmark(phone.page, code);
+    await phone.page.waitForFunction(() => /讀好了/.test(document.querySelector('#nd-ask-card')?.shadowRoot.textContent || ''), null, {timeout: 20000}); await phone.page.locator('#nd-ask-card .g').click();
+    await phone.page.waitForFunction(() => /換個方式存/.test(document.querySelector('#nd-ask-card')?.shadowRoot.textContent || '')); await phone.page.locator('#nd-ask-card .g').click();
+    await phone.page.waitForURL(/ask\.html/); await phone.page.locator('#ask-result').getByText('存進暫存區').waitFor();
+    check('new tab blocked: also arrives through the address', /請回答這題/.test(await phone.page.textContent('#ask-result-text')));
 
     /* 2. the same conversation on the computer through the extension's code: recognised */
     const pc = await device('pc');
@@ -169,10 +176,10 @@ try {
     check('paste form: text, picture and a clean answer (no colours from the dark page)', pasted.turns[0].images.length === 1 && /<h4>重點<\/h4>/.test(pasted.turns[0].a) && /<b>抑制<\/b> COX/.test(pasted.turns[0].a) && !/style|script|font/.test(pasted.turns[0].a), pasted.turns[0].a);
     await page.click('[data-ask="show-done"]'); await page.waitForSelector('.ask-done .ask-item:not(.ask-loading) .ask-title');
     const done = page.locator('.ask-done .ask-item').first(); await done.locator('.ask-head').click(); await page.locator('.ask-done .ask-open [data-ask="undone"]').click();
-    await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count').textContent === '2');
+    await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count')?.textContent === '2');
     check('已整理 → 放回暫存區', true);
     const before = inboxFiles().length; await page.locator('.ask-item', {hasText: '自己貼的題目'}).locator('.ask-head').click(); await page.locator('.ask-open [data-ask="delete"]').click();
-    await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count').textContent === '1');
+    await page.waitForFunction(() => document.querySelector('#dock-ask .dock-ask-count')?.textContent === '1');
     check('delete: the file goes to the Drive bin', inboxFiles().length === before - 1);
     await page.keyboard.press('Escape'); check('Esc closes the window', !(await page.locator('#askModal.active').count()));
 

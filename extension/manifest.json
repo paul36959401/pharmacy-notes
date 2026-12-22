@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "藥學筆記小幫手",
   "short_name": "筆記小幫手",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "在 Google「AI 模式」按一下，把題目、圖片和回答存進筆記網站的題目暫存區；在購物網站按一下，存進購物紀錄。都只存在你自己的 Google Drive。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsV0PwHhCHlK41/8Z1vCWJdlUEAEgQzXRHdW5NzS0fzz3TtCTqJKq1DEaplVw/f0WEUwtbtt/Cqh2AOC8TSRmG7fgrQEnOlN/2hTmpb9CJcX92XewIjIvhTMj7wKFrRG1no0uB/P+4kqreo3vJX5f/z2uDgU/02kgfyd6KcSw8jj3PvKzjTJUfue1ALbPgybMX8ICrs0Y1JChMhzb7wjREOaYWSWQ8N4RMXAEcM9wiXlLvr3oxeLvPLMy/IcuHm+cR2MNKIKc/JxioA3S3e7WnFIei1xKwkJx7kQ7N5X5Tdbt/CDd3lTYez58fggwhO/zqQlJ35srCIfSatXxviYWhwIDAQAB",
   "icons": {
