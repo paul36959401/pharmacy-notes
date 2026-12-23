@@ -1146,3 +1146,13 @@ body.inline-image-drag-active #object-tools {visibility: hidden !important;}
 /* 分類總覽：還沒分類 */
 .category-overview-top-actions {gap: 8px; flex-wrap: wrap;}
 #category-none:disabled {opacity: .55; cursor: default;}
+
+/* ==================== v61 ==================== */
+/* 上標、下標：不把那一行撐高（閱讀和編輯一樣）。 */
+:is(.note-text, #modal-text) :is(sup, sub) {line-height: 0;}
+/* 小鍵盤「上下標」頁最上面：任意文字的上標／下標 */
+#note-floating-keyboard .nk-symbol-grid button[data-nk-script] {display: flex; align-items: center; justify-content: center; gap: 10px; border-color: #b9d6c8; background: #f1f8f4; color: #0f6653; font-size: 13px;}
+#note-floating-keyboard .nk-symbol-grid button[data-nk-script][aria-pressed="true"] {border-color: #0f766e; background: #cfe8dc; font-weight: 600;}
+#note-floating-keyboard .nk-symbol-grid button[data-nk-script]:disabled {opacity: .45;}
+.nk-script-sample {font-size: 15px; line-height: 1;}
+.nk-script-sample :is(sup, sub) {font-size: 11px; line-height: 0;}

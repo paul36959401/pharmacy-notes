@@ -101,8 +101,12 @@
   pin/removal wins, one order list; copy in localStorage `nd-keyboard-pins`), recent: `nd-keyboard-recent.json`. The 自訂 symbols of
   v56 and older stay in `preferences.custom` and are copied into the pins once. It opens beside the mouse (`placeBesideMouse`: least
   hidden text, never the line being written); `edge` = the side that stays put, so tabs do not move when a page is taller. Brackets
-  wrap selected words (`wrapSelection`), all other keys replace them: the owner turns 2+ into ²⁺ that way and does NOT want
-  上標／下標 buttons. He uses 英文 and 注音 now and then: keep them (the small A and ㄅ). Test: `node test/harness.mjs test/keyboard.js`.
+  wrap selected words (`wrapSelection`), all other keys replace them: the owner turns 2+ into ²⁺ that way, keep all ready-made keys. He uses 英文 and 注音 now and then: keep them (the small A and ㄅ). Test: `node test/harness.mjs test/keyboard.js`.
+- 上標／下標 for any text (`src/app/34-note-scripts.js`, v61; he asked for it for formulas): two big keys on top of the 上下標 page, `<sup>` / `<sub>`.
+  Words selected = changed, caret behind them, same key again = back; nothing selected = writing mode (`writing`). Text typed behind a finished
+  one is normal (browsers would go on writing small). Zero-width holders keep the caret there: never remove one in an `input` handler
+  (Chrome's open typing command then swallows the next Enter), only before an arrow key / Backspace; saving strips them. `fitScriptKeys()`:
+  his Windows fonts are wider than the test ones, keys showed 「x…」. Test: `node test/harness.mjs test/scripts.js` (all must PASS; has a random-key test).
 - 查結構 (`src/app/99-structure.js`): PubChem by English name, Chinese names through Wikidata (`haswbstatement:P662`, exact label or
   alias only, otherwise similar names as buttons). No AI and no key: the built-in 問 AI (Gemini) was removed in v52 at the
   owner's request, do not bring it back. The same file shows the old 便條紙 (`nd-ai-notes-<book>.json`, stars on paragraphs).

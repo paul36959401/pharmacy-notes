@@ -5,7 +5,8 @@
  *  - Every symbol has one place only (Δ is the exception: Greek alphabet and 數學).
  *  - It opens beside the mouse, on the side where it hides the least, and never on the line that is being written.
  *  - A bracket key puts the brackets around selected words; every other key replaces them, like typing (the owner
- *    replaces 2+ with ²⁺ that way: keep the ready-made keys, he does not want 上標／下標 buttons for typed text).
+ *    replaces 2+ with ²⁺ that way: keep the ready-made keys).
+ *  - v61: two big keys on the 上下標 page raise or lower ANY words (he needs it for formulas): 34-note-scripts.js.
  * Zhuyin data derived from McBopomofo (https://github.com/openvanilla/McBopomofo).
  * MIT License, Copyright (c) 2011-2026 Mengjuei Hsieh et al.
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -190,6 +191,29 @@ const noteFloatingKeyboard=(()=>{
         }finally{ownEdit=false;noteEditorHistory.step();captureTarget();}
         return true;
     }
+    /* 上標／下標 for any words (v61). */
+    function applyScript(command){
+        const cells=getBulkFormatTableCells();
+        if(!cells.length){const host=restoreTarget();if(!host)return;if(host===title){message('標題不能改上下標，請用下面現成的 ² ₂。');return;}}
+        ownEdit=true;noteEditorHistory.step();const scroll=editor.scrollTop;
+        try{if(cells.length)applyCommandToTableCells(cells,command);else noteScripts.toggle(command,selectedEnds);editor.scrollTop=scroll;rememberEditorSelection();}
+        finally{ownEdit=false;noteEditorHistory.step();captureTarget();paintScripts();}
+    }
+    function paintScripts(){for(const key of panel?.querySelectorAll('[data-nk-script]')||[])key.setAttribute('aria-pressed',String(target?.kind==='body'&&noteScripts.isOn(key.dataset.nkScript)));}
+    function scriptKeys(){
+        return [['superscript','上標','sup'],['subscript','下標','sub']].map(([command,name,tag])=>{
+            const key=button('',{nkScript:command},name+'：選好字再按，那些字變成'+name+'；沒有選字，接下來打的字都是'+name+'，再按一次結束');
+            key.innerHTML='<span class="nk-script-sample">x<'+tag+'>字</'+tag+'></span>'+name;key.disabled=arranging;return key;
+        });
+    }
+    /* Symbols whose fonts are wider on this computer: first without the pale x, then smaller, never 「x…」. */
+    function fitScriptKeys(){
+        for(const key of panel.querySelectorAll('.nk-script')){
+            const tight=()=>key.scrollWidth>key.clientWidth;key.style.fontSize='';
+            if(tight()&&[...key.dataset.nkText].length>1)key.querySelector('.nk-base')?.remove();
+            for(let size=parseFloat(getComputedStyle(key).fontSize)-1;tight()&&size>=10;size--)key.style.fontSize=size+'px';
+        }
+    }
     function typeKey(text){const wrapped=PAIRS.has(text)?wrapSelection(PAIRS.get(text)):null;return wrapped===null?typeText(text):wrapped;}
     // Pinned symbols have their own fixed place: they do not push others out of 最近.
     function insertSymbol(text){if(typeKey(text)&&!pins.has(text)){preferences.recent=[text,...preferences.recent.filter(x=>x!==text)].slice(0,16);savePreferences();recentSync.used(text);}}
@@ -333,7 +357,11 @@ const noteFloatingKeyboard=(()=>{
             const banner=document.createElement('div');banner.className='nk-banner';const text=document.createElement('span');text.textContent=group==='mine'?'點一下＝釘上或拿掉；拖曳釘選的可以換位置':'點一下＝釘到「我的」，再點一下拿掉';banner.append(text,tool('完成','arrange'));box.append(banner);
         }
         if(group==='mine')renderMine(box);
-        else for(const [name,values] of symbolGroups[group].parts)box.append(...part(name,values.map(text=>symbolKey(text,'',symbolGroups[group].cell)),symbolGroups[group]));
+        else{
+            if(group==='script')box.append(...part('任意文字（選好字再按；沒選字＝接下來打的字）',scriptKeys(),{columns:2}));
+            for(const [name,values] of symbolGroups[group].parts)box.append(...part(name,values.map(text=>symbolKey(text,'',symbolGroups[group].cell)),symbolGroups[group]));
+        }
+        paintScripts();if(!panel.hidden)fitScriptKeys();
     }
     function renderEnglish(){
         if(englishShift===shift)return;englishShift=shift;
@@ -401,6 +429,7 @@ const noteFloatingKeyboard=(()=>{
         panel.style.setProperty('--nk-key-height',Math.round(Math.max(25,Math.min(48,visibleWidth*.075)))+'px');
         panel.style.setProperty('--nk-key-font',Math.round(Math.max(13,Math.min(23,visibleWidth*.037)))+'px');
         panel.style.setProperty('--nk-phonetic-font',Math.round(Math.max(15,Math.min(25,visibleWidth*.04)))+'px');
+        if(!panel.hidden)fitScriptKeys();
     }
     // `edge` stays, also when another page is taller; inside the window in any case.
     function reposition(){
@@ -501,6 +530,7 @@ const noteFloatingKeyboard=(()=>{
         const node=event.target.closest('button');if(!node||!panel.contains(node))return;
         if(node.dataset.nkMode)return setMode(mode===node.dataset.nkMode?'symbols':node.dataset.nkMode);   // (again = back to the symbols)
         if(node.dataset.nkGroup){group=node.dataset.nkGroup;setMode('symbols');return;}
+        if(node.dataset.nkScript)return applyScript(node.dataset.nkScript);
         if(node.dataset.nkText)return arranging?togglePin(node.dataset.nkText):insertSymbol(node.dataset.nkText);
         if(node.dataset.nkLetter)return typeKey(node.dataset.nkLetter);
         if(node.dataset.nkCandidate)return chooseCandidate(node.dataset.nkCandidate);
@@ -544,7 +574,7 @@ const noteFloatingKeyboard=(()=>{
         modal.addEventListener('contextmenu',toggleContext);panel.addEventListener('contextmenu',toggleContext);
         modal.addEventListener('pointerdown',event=>{if(event.button===2)captureTarget();},true);
         for(const type of ['select','input','keyup','pointerup','focus'])title.addEventListener(type,()=>{if(shown)captureTarget();});
-        document.addEventListener('selectionchange',()=>{if(shown&&!drag&&!sizing&&!panel.contains(document.activeElement))captureTarget();});
+        document.addEventListener('selectionchange',()=>{if(shown&&!drag&&!sizing&&!panel.contains(document.activeElement)){captureTarget();if(!ownEdit)paintScripts();}});
         modal.addEventListener('compositionstart',()=>physicalComposing=true,true);modal.addEventListener('compositionend',()=>{physicalComposing=false;captureTarget();},true);
         panel.addEventListener('pointerdown',event=>{
             if(event.button!==0||event.isPrimary===false||event.target.closest('input,textarea,select,#nk-resize-handle'))return;

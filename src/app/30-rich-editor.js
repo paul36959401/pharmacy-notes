@@ -2038,6 +2038,7 @@
         Array.from(clone.querySelectorAll('span, font')).reverse().forEach(element => {
             if (!element.textContent && !element.children.length) element.remove();
         });
+        noteScripts.clean(clone);
         noteFolds.toSaved(clone);
         return sanitizeNoteHtml(clone.innerHTML.trim());
     }
