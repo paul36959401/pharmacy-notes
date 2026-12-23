@@ -134,7 +134,8 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         anchorCell: null,
         focusCell: null,
         cells: [],
-        dragging: false
+        dragging: false,
+        caretInside: false   // the caret is (or was until this moment) in this table; cells can also be selected while it stays in the text
     };
 
     let pendingNoteLinkRange = null;

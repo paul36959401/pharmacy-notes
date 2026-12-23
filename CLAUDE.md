@@ -153,6 +153,8 @@
   `<colgroup class="note-cols">` in %. Pasted HTML tables become `.note-table-block` (`notePastedTables`); the owner did NOT want
   Markdown signs (`**`, `|---|`) converted or dark backgrounds of copied text removed: leave those alone.
   `45-note-merge.js` joins tables row by row and falls back to a clash when the grid would break.
+  Paste goes into a table only when the caret is in a cell or cells are selected; `tableSelectionState` is cleared as soon as the
+  caret leaves the table (v58: a table pasted below used to overwrite the cell used last). Test: `node test/harness.mjs test/table-paste.js`.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`

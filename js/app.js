@@ -135,7 +135,8 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         anchorCell: null,
         focusCell: null,
         cells: [],
-        dragging: false
+        dragging: false,
+        caretInside: false   // the caret is (or was until this moment) in this table; cells can also be selected while it stays in the text
     };
 
     let pendingNoteLinkRange = null;
@@ -4063,6 +4064,7 @@ const noteActions = (() => {
         tableSelectionState.focusCell = null;
         tableSelectionState.cells = [];
         tableSelectionState.dragging = false;
+        tableSelectionState.caretInside = false;
     }
 
     function setTableActiveCell(cell) {
@@ -4113,6 +4115,7 @@ const noteActions = (() => {
         tableSelectionState.anchorCell = anchorCell;
         tableSelectionState.focusCell = focusCell;
         tableSelectionState.cells = cells;
+        tableSelectionState.caretInside = wrapper.contains(getSelection()?.anchorNode || null);
     }
 
     function getSelectedTableCells() {
@@ -4568,6 +4571,7 @@ const noteActions = (() => {
                 clearTableCellSelection();
             }
             setTableActiveCell(cell);
+            tableSelectionState.caretInside = true;
         });
     }
 
@@ -4583,6 +4587,21 @@ const noteActions = (() => {
         document.addEventListener('pointercancel',stopTableSelection);
         window.addEventListener('blur',stopTableSelection);
         document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTableSelection();});
+
+        // The caret leaves the table → its blue frame and its selected cells go too; otherwise paste, bold, colours … would
+        // still work on those cells. Not on every selectionchange outside: cells can be selected with the mouse while the
+        // caret stays in the text, and the buttons put that caret back.
+        editor.addEventListener('pointerdown', event => {
+            if (tableSelectionState.wrapper && !tableSelectionState.wrapper.contains(event.target)) clearTableCellSelection();
+        }, true);
+        document.addEventListener('selectionchange', () => {
+            const wrapper = tableSelectionState.wrapper;
+            if (!wrapper) return;
+            const node = getSelection()?.anchorNode;
+            if (!node || !editor.contains(node)) return;
+            if (wrapper.contains(node)) tableSelectionState.caretInside = true;
+            else if (tableSelectionState.caretInside && !tableSelectionState.dragging) clearTableCellSelection();
+        });
 
         editor.addEventListener('copy', event => {
             const cells = getSelectedTableCells();
@@ -5628,10 +5647,12 @@ const noteActions = (() => {
         const editor = document.getElementById('modal-text');
         if (!editor.contains(e.target) || !clipboardData) return;
         rememberEditorSelection();
+        // Into the table only when the caret is in it, or while several cells are selected. (Until v57 the cell used last
+        // was enough: a table pasted below went into that cell and over the text there.)
         const targetCell = e.target.closest?.(
             '[data-note-table="1"] th, [data-note-table="1"] td'
         ) || (
-            tableSelectionState.focusCell?.isConnected
+            getBulkFormatTableCells().length && tableSelectionState.focusCell?.isConnected
                 ? tableSelectionState.focusCell
                 : null
         );
