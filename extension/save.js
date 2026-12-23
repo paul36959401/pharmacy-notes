@@ -340,7 +340,7 @@ export async function saveAsk(payload, {auth, fetchFn = (...a) => fetch(...a), c
     if (!turns.length) throw fail('這一頁沒有讀到題目和回答，沒有存。', 'INPUT');
     const drive = driveClient(auth, fetchFn);
     let folder = await askFolder(drive, cache);
-    const items = async () => drive.list("'" + folder + "' in parents and trashed=false", 'id,name,appProperties', 'createdTime desc');
+    const items = async () => drive.list("'" + folder + "' in parents and trashed=false", 'id,name,properties,appProperties', 'createdTime desc');
     let files;
     try {files = await items();} catch (error) {
         if (error.code === 'AUTH' || error.code === 'NETWORK') throw error;
@@ -348,10 +348,11 @@ export async function saveAsk(payload, {auth, fetchFn = (...a) => fetch(...a), c
     }
     const first = turns[0], key = await askKey(first);
     const sum = (await sha(JSON.stringify(turns.map(t => [t.q, t.a, t.images.length])))).slice(0, 40);
-    const old = files.find(f => f.appProperties?.ndKey === key && /^ask-[^i]/.test(f.name));
+    const marksOf = file => ({...file?.appProperties, ...file?.properties});   // properties: also seen with「保持登入」and by the phone
+    const old = files.find(f => marksOf(f).ndKey === key && /^ask-[^i]/.test(f.name));
     const title = text(first.q || first.a.replace(/<[^>]*>/g, ' '), 200) || '（只有圖片的題目）';
-    const known = Number(old?.appProperties.ndTurns);   // saved by ask.html (phone): its ndSum is not a checksum, the same number of questions is enough
-    if (old && (old.appProperties.ndSum === sum || known > turns.length || known === turns.length && !/^[0-9a-f]{40}$/.test(old.appProperties.ndSum || ''))) return {id: old.id, title, turns: turns.length, state: 'same'};
+    const known = Number(marksOf(old).ndTurns);   // saved by ask.html (phone): its ndSum is not a checksum, the same number of questions is enough
+    if (old && (marksOf(old).ndSum === sum || known > turns.length || known === turns.length && !/^[0-9a-f]{40}$/.test(marksOf(old).ndSum || ''))) return {id: old.id, title, turns: turns.length, state: 'same'};
     const id = old ? old.name.replace(/^ask-|\.json$/g, '') : Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8);
     let kept = [], savedAt = Date.now();
     if (old) {
@@ -372,13 +373,13 @@ export async function saveAsk(payload, {auth, fetchFn = (...a) => fetch(...a), c
         out.push({q: turn.q, images, a: turn.a});
     }
     const item = JSON.stringify({v: 1, id, from: 'google-ai', url: safeUrl(payload.url), title, savedAt, updatedAt: Date.now(), ...(payload.rough ? {rough: true} : {}), turns: out});
-    const marks = {ndKind: 'ask', ndKey: key, ndSum: sum, ndTurns: String(out.length)};
+    const marks = {ndKind: 'ask', ndKey: key, ndSum: sum, ndTurns: String(out.length), ndSize: String(new Blob([item]).size)};
     if (old) {
         await drive.http(UPLOAD + '/files/' + encodeURIComponent(old.id) + '?uploadType=media', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: item});
-        await drive.api('/files/' + encodeURIComponent(old.id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: marks})});
+        await drive.api('/files/' + encodeURIComponent(old.id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({properties: marks, appProperties: marks})});
         return {id: old.id, title, turns: out.length, more: out.length - kept.length, state: 'updated'};
     }
-    const made = await drive.uploadNew({name: 'ask-' + id + '.json', mimeType: 'application/json', parents: [folder], appProperties: marks}, new Blob([item], {type: 'application/json'}));
+    const made = await drive.uploadNew({name: 'ask-' + id + '.json', mimeType: 'application/json', parents: [folder], properties: marks, appProperties: marks}, new Blob([item], {type: 'application/json'}));
     return {id: made.id, title, turns: out.length, pictures: out.reduce((n, t) => n + t.images.length, 0), state: 'added'};
 }
 

@@ -382,6 +382,15 @@ try {
         const asked = asks()[0] && JSON.parse(asks()[0].content.toString('utf8'));
         check('extension click on a Google AI answer: question, picture and answer in the 題目暫存區', press3.shown && asked?.turns.length === 2 && asked.turns[0].images.length === 1 && /<table>/.test(asked.turns[0].a) && readCloud().length === shopBefore
             && drive.files.get(asks()[0].parents[0]).name === '題目暫存區', JSON.stringify(asked || press3.pressed).slice(0, 300));
+        // Google forbids selecting its formulas; the extension allows it, and Ctrl+C gives LaTeX
+        await ext.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: 'https://www.google.com'});
+        const g = press3.shop, copied = async () => {await g.keyboard.press('Control+c'); await g.waitForTimeout(120); return g.evaluate(() => navigator.clipboard.readText());};
+        await g.bringToFront(); await g.click('#k'); const one = await copied();
+        const from = await g.locator('#k').boundingBox(), row = await g.locator('#line').boundingBox();
+        await g.mouse.click(row.x + row.width - 20, row.y + 2); await g.mouse.move(from.x + 4, from.y + from.height / 2); await g.mouse.down(); await g.mouse.move(from.x + 60, from.y + from.height / 2, {steps: 8}); await g.mouse.up();
+        const dragged = await g.evaluate(() => {const s = getSelection(), r = s.rangeCount ? s.getRangeAt(0) : null; return r ? [r.intersectsNode(document.getElementById('k')), s.toString().replace(/\s+/g, '')] : null;});
+        check('extension: one click selects a formula on Google and Ctrl+C copies its LaTeX; a selection can begin on it', one === '\\(k\\)' && dragged?.[0] && /的算/.test(dragged[1]), JSON.stringify([one, dragged]));
+        await g.locator('#line').click({clickCount: 3, position: {x: 20, y: 10}}); check('extension: text without a formula or with words around it is left to Google', !/^\\\(/.test(await copied()));
         await press3.shop.close(); await press('https://www.google.com/search?udm=50&q=x'); await new Promise(r => setTimeout(r, 2500));
         check('extension: the same question again is not saved twice', asks().length === 1);
     } catch (error) {

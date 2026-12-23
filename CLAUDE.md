@@ -45,6 +45,9 @@
   `beforeinput` handler: a single Backspace/Delete never removes or joins a fold. When you write notes for the owner he likes
   these for original questions and answers. `follow()`: a fold opened by hand scrolls into view 0.22 s later (reading and
   editing; later than a double press, and never when it can all be seen). Test: `node test/harness.mjs test/folds.js` (all must PASS).
+  New fold (`insert()`, v62): exactly the selected characters (`selected` → `cutAt` / `splitUp`), in the nearest box that can hold it (`hostOf`: a list item, a gray box, the inside of a fold, the note). In a
+  list item it is a part of that item, a `<br>` stays in front of it. Lists with a fold in them, and items inside a fold that stands in an item, never go to the browser's list commands (they leave out
+  what is folded away and take the outer list apart): `unlist`, `shift`, `makeList`, `retag`, `newLineAt`; `getArrowNoteContext()` stops at the fold. The test ends with random keys.
 - localStorage is small (5 MB for the whole site) and must stay nearly empty: the emergency copy of a subject (`<scope>:draft`,
   `writeTail`) is removed by `dropTail` / `dropOtherTails` once IndexedDB has it. When it was full, every setting silently failed.
 - Copies in the browser: `tidyCache()` (50-drive-transport.js, called by `tidyThisDevice` in 60-persistence.js 40 s after start
@@ -102,6 +105,11 @@
   v56 and older stay in `preferences.custom` and are copied into the pins once. It opens beside the mouse (`placeBesideMouse`: least
   hidden text, never the line being written); `edge` = the side that stays put, so tabs do not move when a page is taller. Brackets
   wrap selected words (`wrapSelection`), all other keys replace them: the owner turns 2+ into ²⁺ that way, keep all ready-made keys. He uses 英文 and 注音 now and then: keep them (the small A and ㄅ). Test: `node test/harness.mjs test/keyboard.js`.
+- Pasting formulas (v62, `preparePaste` / `placeFormulas` in `99-math.js`): formulas become placeholder words first, the browser pastes those, then `placeFormulas`
+  swaps them for the real thing. NEVER give a finished `<span data-note-math contenteditable=false>` to `insertHTML`: in a line that already has text Chrome drops it and
+  everything behind it. Google「AI 模式」 (12/2026): `[data-xpm-copy-root]` = invisible picture with `data-xpm-latex` + MathML + drawn SVG letters, all `user-select: none`; its copy handler
+  writes `\(…\)` only when words around the formula are selected too, otherwise all those parts arrive raw. MathML without LaTeX → `texFromMathml`. The 小幫手 (1.2.0, `extension/formulas.js` +
+  `.css`, content script on Google's search pages) makes formulas selectable with one click and copies `\(LaTeX\)`. Test: `node test/harness.mjs test/formula-paste.js` (all must PASS; real clipboard contents).
 - 上標／下標 for any text (`src/app/34-note-scripts.js`, v61; he asked for it for formulas): two big keys on top of the 上下標 page, `<sup>` / `<sub>`.
   Words selected = changed, caret behind them, same key again = back; nothing selected = writing mode (`writing`). Text typed behind a finished
   one is normal (browsers would go on writing small). Zero-width holders keep the caret there: never remove one in an `input` handler

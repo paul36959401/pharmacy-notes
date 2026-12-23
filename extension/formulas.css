@@ -1,0 +1,3 @@
+/* Google「AI 模式」: formulas can be selected again (Google's page forbids it, so nothing could be copied). One click selects a whole formula. */
+[data-xpm-copy-root], [data-xpm-copy-root] * {-webkit-user-select: all !important; user-select: all !important;}
+[data-xpm-copy-root] {cursor: pointer;}

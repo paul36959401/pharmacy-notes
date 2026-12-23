@@ -137,13 +137,105 @@ const noteMath = (() => {
     const TOKEN = i => '⁣NDMATH' + i + '⁣';
     function texOf(element) {
         const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="TeX"]');
-        return clean(annotation?.textContent || element.getAttribute?.('alttext') || element.querySelector?.('math')?.getAttribute('alttext') || '');
+        const math = element.localName === 'math' ? element : element.querySelector?.('math');
+        return clean(annotation?.textContent || math?.getAttribute('alttext') || (math ? texFromMathml(math) : ''));
+    }
+    /* Google「AI 模式」: a formula is <div data-xpm-copy-root> with an invisible picture that holds the LaTeX (data-xpm-latex),
+       the same formula as MathML and as drawn letters (SVG). Google writes \\(…\\) into the clipboard only in some cases;
+       otherwise all of these parts arrive as they are, and nothing of them would be left after the clean-up. */
+    const PIECE = '[data-xpm-latex]';
+    function googleTex(element) {
+        const own = element.getAttribute('data-xpm-latex');
+        if (clean(own)) return clean(own);
+        const parts = [...element.querySelectorAll(PIECE)].filter(n => !n.parentElement.closest(PIECE)).map(n => n.getAttribute('data-xpm-latex'));
+        return clean(parts.join(' ').replace(/\\hphantom\{\}\s*/g, '')) || texOf(element) || texFromDrawing(element);
+    }
+    const plainLetters = text => text.replace(/[\u{1D400}-\u{1D7FF}\u210E]/gu, c => c.normalize('NFKC'));      // 𝐶 → C
+    /* Only the drawn letters are left: fine for letters with raised / lowered ones, but not for a fraction or a root. */
+    function texFromDrawing(element) {
+        const svg = element.querySelector('svg'); if (!svg || svg.querySelector('line, path, rect, use')) return '';
+        const letters = [...svg.querySelectorAll('text')].map(n => ({text: plainLetters(n.textContent), size: parseFloat(n.style.fontSize) || 1, y: parseFloat(/translate\([^,)]*,\s*([-\d.]+)/.exec(n.getAttribute('transform') || '')?.[1]) || 0}));
+        const base = Math.max(...letters.map(l => l.size)); let tex = '', level = '';
+        for (const l of letters) {
+            const now = l.size > base * .9 ? '' : l.y > 0 ? '_' : '^';
+            if (!now && Math.abs(l.y) > .05) return '';
+            if (now !== level) {if (level) tex += '}'; if (now) tex += now + '{'; level = now;}
+            tex += escapeTex(l.text);
+        }
+        return tex + (level ? '}' : '');
+    }
+
+    /* ---------- MathML without its LaTeX → LaTeX ---------- */
+    const FUNCTIONS = new Set('arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min Pr sec sin sinh sup tan tanh'.split(' '));
+    const SIGNS = {'−': '-', '⋅': '\\cdot ', '·': '\\cdot ', '×': '\\times ', '÷': '\\div ', '±': '\\pm ', '∓': '\\mp ', '≤': '\\le ', '≥': '\\ge ', '≠': '\\ne ', '≈': '\\approx ', '≡': '\\equiv ', '∝': '\\propto ', '∼': '\\sim ', '→': '\\rightarrow ', '⟶': '\\longrightarrow ', '←': '\\leftarrow ', '↔': '\\leftrightarrow ', '⇌': '\\rightleftharpoons ', '⇒': '\\Rightarrow ', '↑': '\\uparrow ', '↓': '\\downarrow ', '∞': '\\infty ', '∑': '\\sum ', '∏': '\\prod ', '∫': '\\int ', '∂': '\\partial ', '∇': '\\nabla ', '…': '\\dots ', '⋯': '\\cdots ', '∘': '\\circ ', '′': '\\prime ', '″': '\\prime\\prime ',
+        '\u2061': '', '\u2062': '', '\u2063': '', '\u2064': '', '\u200b': '', '\u2060': '', '\u00a0': '\\ '};
+    const GREEK = 'α alpha β beta γ gamma δ delta ε varepsilon ϵ epsilon ζ zeta η eta θ theta ι iota κ kappa λ lambda μ mu µ mu ν nu ξ xi π pi ρ rho σ sigma ς varsigma τ tau υ upsilon φ varphi ϕ phi χ chi ψ psi ω omega Γ Gamma Δ Delta Θ Theta Λ Lambda Ξ Xi Π Pi Σ Sigma Φ Phi Ψ Psi Ω Omega'.split(' ');
+    for (let i = 0; i < GREEK.length; i += 2) SIGNS[GREEK[i]] = '\\' + GREEK[i + 1] + ' ';
+    const ACCENTS = {'\u0304': 'bar', '¯': 'bar', '‾': 'bar', '\u0305': 'bar', 'ˉ': 'bar', '^': 'hat', 'ˆ': 'hat', '\u0302': 'hat', '~': 'tilde', '˜': 'tilde', '\u0303': 'tilde', '˙': 'dot', '\u0307': 'dot', '¨': 'ddot', '\u0308': 'ddot', '→': 'vec', '⃗': 'vec', '⏞': 'overbrace', '⏟': 'underbrace', '_': 'underline', '\u0332': 'underline'};
+    const escapeTex = text => [...text].map(c => SIGNS[c] ?? (c === '\\' ? '\\backslash ' : /[{}%#&_$]/.test(c) ? '\\' + c : c === '^' ? '\\hat{}' : c === '~' ? '\\sim ' : c)).join('');
+    const words = text => '\\text{' + text.replace(/[\\{}%#&_$^~]/g, c => /[\\^~]/.test(c) ? '' : '\\' + c) + '}';
+    function texFromMathml(node) {
+        if (node.nodeType === 3) return escapeTex(plainLetters(node.data.trim()));
+        if (node.nodeType !== 1) return '';
+        const name = node.localName, kids = [...node.children].filter(n => /^(m|semantics$|none$)/.test(n.localName)), all = list => list.map(texFromMathml).join('');
+        const text = plainLetters(node.textContent.replace(/\s+/g, ' ').trim()), arg = n => '{' + (n ? texFromMathml(n).trim() : '') + '}';
+        const base = n => {const tex = n ? texFromMathml(n).trim() : ''; return /^([A-Za-z0-9)\]]|\\[A-Za-z]+|\\(text|mathrm|bar|hat|vec|dot|tilde)\{[^{}]*\})$/.test(tex) ? tex : '{' + tex + '}';};
+        const limits = n => /^\s*(\\(sum|prod|int|lim|max|min|sup|inf|limsup|liminf|det|gcd|Pr))\s*$/.test(texFromMathml(n));
+        switch (name) {
+            case 'mi': case 'mo':
+                if ([...text].length > 1 && /^[A-Za-z]/.test(text)) return FUNCTIONS.has(text) ? '\\' + text + ' ' : name === 'mo' ? '\\operatorname{' + escapeTex(text) + '}' : '\\mathrm{' + escapeTex(text) + '}';
+                return name === 'mi' && node.getAttribute('mathvariant') === 'normal' && /^[A-Za-z]$/.test(text) ? '\\mathrm{' + text + '}' : escapeTex(text);
+            case 'mn': return escapeTex(text);
+            case 'mtext': case 'ms': {const raw = node.textContent.replace(/[ \t\r\n]+/g, ' ').replace(/[\u200b\u2060]/g, ''); return raw.trim() ? words(raw.replace(/\u00a0/g, ' ')) : raw ? '\\ ' : '';}
+            case 'mspace': {const width = parseFloat(node.getAttribute('width')) || 0; return width >= 1.8 ? '\\qquad ' : width >= .9 ? '\\quad ' : width > .1 ? '\\ ' : '';}
+            case 'mfrac': return /^0/.test(node.getAttribute('linethickness') || '') ? '\\genfrac{}{}{0pt}{}' + arg(kids[0]) + arg(kids[1]) : '\\frac' + arg(kids[0]) + arg(kids[1]);
+            case 'msqrt': return '\\sqrt{' + all(kids).trim() + '}';
+            case 'mroot': return '\\sqrt[' + texFromMathml(kids[1]).trim() + ']' + arg(kids[0]);
+            case 'msub': return base(kids[0]) + '_' + arg(kids[1]);
+            case 'msup': return base(kids[0]) + '^' + arg(kids[1]);
+            case 'msubsup': return base(kids[0]) + '_' + arg(kids[1]) + '^' + arg(kids[2]);
+            case 'munder': case 'mover': {
+                const sign = ACCENTS[(kids[1]?.textContent || '').trim()], over = name === 'mover';
+                if (sign) return '\\' + (sign === 'bar' && !over ? 'underline' : sign === 'bar' && (kids[0]?.textContent || '').trim().length > 1 ? 'overline' : sign) + arg(kids[0]);
+                return limits(kids[0]) ? texFromMathml(kids[0]).trim() + (over ? '^' : '_') + arg(kids[1]) : '\\' + (over ? 'overset' : 'underset') + arg(kids[1]) + arg(kids[0]);
+            }
+            case 'munderover': return limits(kids[0]) ? texFromMathml(kids[0]).trim() + '_' + arg(kids[1]) + '^' + arg(kids[2]) : '\\overset' + arg(kids[2]) + '{\\underset' + arg(kids[1]) + arg(kids[0]) + '}';
+            case 'mmultiscripts': {
+                const split = kids.findIndex(n => n.localName === 'mprescripts'), after = kids.slice(1, split < 0 ? undefined : split), before = split < 0 ? [] : kids.slice(split + 1);
+                const pairs = list => {let tex = ''; for (let i = 0; i < list.length; i += 2) {const [low, high] = [list[i], list[i + 1]].map(n => n && n.localName !== 'none' ? texFromMathml(n).trim() : ''); tex += (low ? '_{' + low + '}' : '') + (high ? '^{' + high + '}' : '');} return tex;};
+                return (before.length ? '{}' + pairs(before) : '') + base(kids[0]) + pairs(after);
+            }
+            case 'mtable': {
+                const rows = kids.map(row => [...row.children].filter(n => n.localName === 'mtd').map(n => texFromMathml(n).trim()).join(' & ')), kind = /right\s+left/.test(node.getAttribute('columnalign') || '') ? 'aligned' : 'matrix';
+                return '\\begin{' + kind + '}' + rows.join(' \\\\ ') + '\\end{' + kind + '}';
+            }
+            case 'mfenced': {const cut = (node.getAttribute('separators') ?? ',').trim()[0] || ''; return escapeTex(node.getAttribute('open') ?? '(') + kids.map(texFromMathml).join(cut) + escapeTex(node.getAttribute('close') ?? ')');}
+            case 'menclose': {const how = node.getAttribute('notation') || ''; return /strike/.test(how) ? '\\cancel{' + all(kids) + '}' : /box/.test(how) ? '\\boxed{' + all(kids) + '}' : all(kids);}
+            case 'mphantom': return '\\phantom{' + all(kids) + '}';
+            case 'semantics': return kids[0] ? texFromMathml(kids[0]) : '';
+            default: return all(kids);
+        }
     }
     // Replace math in pasted HTML with placeholders; after the normal clean-up they become formulas.
     function preparePaste(html) {
-        if (!/katex|<math|\$\$|\\\[|\\\(/i.test(html)) return null;
-        const doc = new DOMParser().parseFromString(html, 'text/html'), found = [];
-        const take = (element, block) => {const tex = texOf(element); if (!tex) return false; element.replaceWith(doc.createTextNode(TOKEN(found.length))); found.push({tex, block}); return true;};
+        if (!/katex|<math|data-xpm-|data-note-math|\$\$|\\\[|\\\(/i.test(html)) return null;
+        const doc = new DOMParser().parseFromString(html, 'text/html'), found = []; let lost = 0;
+        const take = (element, block, tex = texOf(element)) => {if (!tex) return false; element.replaceWith(doc.createTextNode(TOKEN(found.length))); found.push({tex, block}); return true;};
+        if (doc.querySelector(PIECE + ',[data-xpm-copy-root],[data-xpm-math-type]')) {
+            doc.querySelectorAll('[data-xpm-last-chunk]').forEach(n => n.replaceWith(...n.childNodes));
+            // Whole formulas; then pieces of one (the selection began or ended inside it): neighbours are one formula again.
+            for (const el of [...doc.querySelectorAll('[data-xpm-copy-root]')]) if (el.isConnected && !take(el, false, googleTex(el))) {if (el.querySelector('svg')) lost++; el.remove();}
+            for (const el of [...doc.querySelectorAll('[data-xpm-math-type],' + PIECE)]) {
+                if (!el.isConnected) continue;
+                const tex = googleTex(el), before = el.previousSibling; if (!tex) {if (el.querySelector('svg')) lost++; el.remove(); continue;}
+                for (let n = el.nextSibling; n?.nodeType === 1 && !n.matches(PIECE + ',[data-xpm-math-type]') && (n.localName === 'svg' || n.querySelector('math')); n = el.nextSibling) n.remove();   // the same formula once more
+                if (before?.nodeType === 3 && before.data === TOKEN(found.length - 1) && found.at(-1).piece) {found.at(-1).tex += ' ' + tex; el.remove();}
+                else {take(el, false, tex); found.at(-1).piece = true;}
+            }
+            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+            for (let n; (n = walker.nextNode());) if (n.data.includes('\u2060')) n.data = n.data.replace(/\u2060/g, '');
+        }
+        for (const el of [...doc.querySelectorAll(SELECTOR)]) take(el, el.getAttribute('data-note-math') === 'block', clean(el.textContent));   // copied from another note
         for (const el of [...doc.querySelectorAll('.katex-display')]) take(el, true);
         for (const el of [...doc.querySelectorAll('.katex')]) if (el.isConnected) take(el, false);
         for (const el of [...doc.querySelectorAll('math')]) if (el.isConnected) take(el, el.getAttribute('display') === 'block');
@@ -151,11 +243,27 @@ const noteMath = (() => {
         const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT), texts = [];
         for (let n; (n = walker.nextNode());) if (/\$\$|\\\[|\\\(/.test(n.data) && !n.parentElement?.closest('code,pre')) texts.push(n);
         for (const node of texts) node.data = node.data.replace(DELIMITERS, (all, a, b, c) => {const tex = a ?? b ?? c; if (!clean(tex)) return all; found.push({tex, block: c == null}); return TOKEN(found.length - 1);});
-        if (!found.length) return null;
+        if (lost) showPreviewModeToast('有 ' + lost + ' 個公式沒有複製完整。請連公式前後的字一起選，再複製一次。');
+        if (!found.length && !lost) return null;
         return {html: doc.body.innerHTML, found};
     }
     function finishPaste(html, found) {
         return html.replace(/⁣NDMATH(\d+)⁣/g, (all, i) => found[i] ? hostHtml(found[i].tex, found[i].block) : '');
+    }
+    /* The same for something that is already in the note. The browser's own paste (insertHTML) must never see a finished formula:
+       in a line that already has text it threw away the formula and all words behind it, up to the end of the paragraph.
+       So the placeholders are pasted as plain words and become formulas afterwards. */
+    function placeFormulas(root, found) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [], mark = /⁣NDMATH(\d+)⁣/; let last = null;
+        for (let n; (n = walker.nextNode());) if (mark.test(n.data)) nodes.push(n);
+        for (let node of nodes) for (let m; (m = mark.exec(node.data));) {
+            const word = node.splitText(m.index), rest = word.splitText(m[0].length), one = found[m[1]];   // (the caret moves along with its text)
+            if (one) word.before(last = makeHost(one.tex, one.block));
+            word.remove(); if (!node.data) node.remove();
+            node = rest; if (!rest.data) {rest.remove(); break;}
+        }
+        const selection = getSelection();
+        if (last && selection.isCollapsed && selection.anchorNode === last.parentNode && last.parentNode.childNodes[selection.anchorOffset - 1] === last) caretAfter(last);
     }
     // Plain text (for example Markdown copied from Claude): $$…$$, \[…\], \(…\), and $…$ that is clearly math.
     function preparePlain(text) {
@@ -278,7 +386,7 @@ const noteMath = (() => {
             input.focus(); input.setSelectionRange(caret, caret); preview();
         }));
     }
-    return {start, render, refit, load, convertDelimiters, preparePaste, finishPaste, preparePlain, makeHost, openDialog, closeDialog};
+    return {start, render, refit, load, convertDelimiters, preparePaste, texFromMathml, finishPaste, placeFormulas, preparePlain, makeHost, openDialog, closeDialog};
 })();
 function closeMathModal() {noteMath.closeDialog();}
 noteMath.start();

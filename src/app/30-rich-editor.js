@@ -425,8 +425,20 @@
         }
 
         restoreEditorSelection();
+        if (/^insert(Uno|O)rderedList$/.test(command) && toggleListInFold(command === 'insertOrderedList' ? 'OL' : 'UL')) return;
         document.execCommand(command, false, value);
         rememberEditorSelection();
+    }
+    /* 清單裡有摺疊區、或摺疊區放在項目裡面時，瀏覽器會拆掉外層清單、丟掉收起來的內容；改成自己處理。 */
+    function toggleListInFold(tag) {
+        const context = getArrowNoteContext();
+        if (!context) return false;
+        const done = !context.item ? noteFolds.makeList(tag, false)
+            : context.list?.tagName === tag ? noteFolds.unlist(context.item) : noteFolds.retag(context.item, tag);
+        if (!done) return false;
+        rememberEditorSelection();
+        context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
     }
 
     function getFirstSelectedCellFontSize(cells) {
@@ -621,7 +633,8 @@
 
     function clipboardHtmlTableMatrix(html,plainText=null) {
         if (!html) return null;
-        const documentFragment = new DOMParser().parseFromString(sanitizePastedCellHtml(html,plainText), 'text/html');
+        const math = noteMath.preparePaste(html); if (math) plainText = null;   // formulas stay formulas in the cells, too
+        const documentFragment = new DOMParser().parseFromString(math ? noteMath.finishPaste(sanitizePastedCellHtml(math.html, null), math.found) : sanitizePastedCellHtml(html,plainText), 'text/html');
         const table = documentFragment.querySelector('table');
         if (!table) return null;
         const plainRows=typeof plainText==='string'?plainText.replace(/\r\n?/g,'\n').split('\n').map(line=>line.split('\t')):[];if(plainRows.length===table.rows.length+1&&plainRows.at(-1).length===1&&plainRows.at(-1)[0]==='')plainRows.pop();
@@ -640,6 +653,12 @@
         return rows.length ? rows : null;
     }
 
+    function clipboardCellHtml(value) {
+        const math = noteMath.preparePlain(value);
+        const html = escapeHtml(math ? math.text : value).replace(/\n/g, '<br>');
+        return math ? noteMath.finishPaste(html, math.found) : html;
+    }
+
     function clipboardTextTableMatrix(plainText) {
         const textValue = String(plainText || '').replace(/\r/g, '');
         if (!textValue.trim()) return null;
@@ -648,7 +667,7 @@
             return textValue.split('\n').map(line =>
                 line.split('\t').map(value => ({
                     text: value,
-                    html: escapeHtml(value).replace(/\n/g, '<br>')
+                    html: clipboardCellHtml(value)
                 }))
             );
         }
@@ -673,7 +692,7 @@
         return withoutSeparator.map(row =>
             row.map(value => ({
                 text: value,
-                html: escapeHtml(value)
+                html: clipboardCellHtml(value)
             }))
         );
     }
@@ -687,10 +706,11 @@
         const textMatrix = clipboardTextTableMatrix(plainText);
         if (textMatrix) return { matrix: textMatrix, structured: true };
 
+        const math = html ? noteMath.preparePaste(html) : null;
         return {
             matrix: [[{
                 text: plainText,
-                html: escapeHtml(plainText).replace(/\n/g, '<br>')
+                html: math ? noteMath.finishPaste(sanitizePastedCellHtml(math.html, null), math.found) : clipboardCellHtml(plainText)
             }]],
             structured: false
         };
@@ -1950,7 +1970,7 @@
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
             // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
-            const clean = !html ? '' : mathHtml ? noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
             const tables = html ? notePastedTables.prepare(clean) : null;
             if (tables?.only) {
                 const range = savedEditorRange?.cloneRange();
@@ -1964,7 +1984,7 @@
             } else if (mathHtml) {
                 document.execCommand('insertHTML', false, clean);
             } else if (mathText) {
-                document.execCommand('insertHTML', false, noteMath.finishPaste(noteClipboardContent.text(mathText.text), mathText.found));
+                document.execCommand('insertHTML', false, noteClipboardContent.text(mathText.text));
             } else if (html) {
                 document.execCommand('insertHTML', false, clean);
             } else {
@@ -1975,6 +1995,12 @@
                 );
             }
 
+            // 公式最後才放進去：直接交給瀏覽器貼上的話，公式和它後面的字會不見。
+            const math = mathHtml || mathText;
+            if (math) {
+                noteMath.placeFormulas(editor, math.found);
+                editor.dispatchEvent(new Event('input', {bubbles: true}));
+            }
             noteFolds.prepare();   // a copied 摺疊區
             prepareInlineImagesInEditor();
             rememberEditorSelection();

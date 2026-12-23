@@ -404,11 +404,14 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
                 boundary = boundary.firstChild;
             }
         }
-        const item = element?.closest('li');
+        // 摺疊區放在項目裡面時，裡面的文字自成一區：外面那個項目不算。
+        const fold = element?.closest('.note-fold');
+        const within = node => node && (!fold || fold.contains(node)) ? node : null;
+        const item = within(element?.closest('li'));
         const list = item?.parentElement;
-        const arrow = list?.closest('ul.note-arrow-list');
+        const arrow = within(list?.closest('ul.note-arrow-list'));
         return {
-            editor, range, host, element,
+            editor, range, host, element, fold,
             item: item && host.contains(item) ? item : null,
             list: list && host.contains(list) ? list : null,
             arrow: arrow && host.contains(arrow) ? arrow : null
@@ -483,6 +486,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function cancelArrowNoteLine() {
         let context = getArrowNoteContext();
         if (!context?.arrow) return false;
+        if (noteFolds.unlist(context.item)) {
+            tidyArrowNoteBranches();
+            updateArrowNoteTools();
+            context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
         arrowNoteEditInProgress = true;
         try {
             // 一次取消到一般段落；子清單與其他行的內容都交由原生復原紀錄保留。
@@ -522,7 +531,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             event.preventDefault();
             // 空白箭頭 Enter：內層退一層，最外層回到一般文字。
             const parentList = context.list.parentElement?.closest('ul, ol');
-            if (parentList && context.host.contains(parentList)) {
+            if (parentList && context.host.contains(parentList) && (!context.fold || context.fold.contains(parentList))) {
                 rememberEditorSelection();
                 changeArrowNoteIndent(-1);
             } else {
@@ -543,6 +552,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function convertSelectionToArrowNotes() {
         let context = getArrowNoteContext();
         if (!context) return;
+        if (!context.item && noteFolds.makeList('UL', true)) {
+            prepareArrowNoteLists();
+            context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+        }
+        if (context.list?.tagName === 'OL' && noteFolds.retag(context.item, 'UL')) context = getArrowNoteContext();
         const previousLists = new Set(context.host.querySelectorAll('ul'));
         // 已有一般項目清單時直接換符號，不觸發原生「取消清單」。
         if (!document.queryCommandState('insertUnorderedList')) {
@@ -607,6 +622,13 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         restoreEditorSelection();
         const before = getArrowNoteContext();
         if (!before?.item) return false;
+        // 清單裡有摺疊區時不交給瀏覽器（收起來的內容會不見）。
+        if (noteFolds.shift(before.item, direction)) {
+            prepareArrowNoteLists();
+            rememberEditorSelection();
+            before.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
         document.execCommand(direction > 0 ? 'indent' : 'outdent', false, null);
         // 一般項目清單只調層級；箭頭清單的新層也要是箭頭。
         if (before.arrow) {
@@ -4206,8 +4228,20 @@ const noteActions = (() => {
         }
 
         restoreEditorSelection();
+        if (/^insert(Uno|O)rderedList$/.test(command) && toggleListInFold(command === 'insertOrderedList' ? 'OL' : 'UL')) return;
         document.execCommand(command, false, value);
         rememberEditorSelection();
+    }
+    /* 清單裡有摺疊區、或摺疊區放在項目裡面時，瀏覽器會拆掉外層清單、丟掉收起來的內容；改成自己處理。 */
+    function toggleListInFold(tag) {
+        const context = getArrowNoteContext();
+        if (!context) return false;
+        const done = !context.item ? noteFolds.makeList(tag, false)
+            : context.list?.tagName === tag ? noteFolds.unlist(context.item) : noteFolds.retag(context.item, tag);
+        if (!done) return false;
+        rememberEditorSelection();
+        context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
     }
 
     function getFirstSelectedCellFontSize(cells) {
@@ -4402,7 +4436,8 @@ const noteActions = (() => {
 
     function clipboardHtmlTableMatrix(html,plainText=null) {
         if (!html) return null;
-        const documentFragment = new DOMParser().parseFromString(sanitizePastedCellHtml(html,plainText), 'text/html');
+        const math = noteMath.preparePaste(html); if (math) plainText = null;   // formulas stay formulas in the cells, too
+        const documentFragment = new DOMParser().parseFromString(math ? noteMath.finishPaste(sanitizePastedCellHtml(math.html, null), math.found) : sanitizePastedCellHtml(html,plainText), 'text/html');
         const table = documentFragment.querySelector('table');
         if (!table) return null;
         const plainRows=typeof plainText==='string'?plainText.replace(/\r\n?/g,'\n').split('\n').map(line=>line.split('\t')):[];if(plainRows.length===table.rows.length+1&&plainRows.at(-1).length===1&&plainRows.at(-1)[0]==='')plainRows.pop();
@@ -4421,6 +4456,12 @@ const noteActions = (() => {
         return rows.length ? rows : null;
     }
 
+    function clipboardCellHtml(value) {
+        const math = noteMath.preparePlain(value);
+        const html = escapeHtml(math ? math.text : value).replace(/\n/g, '<br>');
+        return math ? noteMath.finishPaste(html, math.found) : html;
+    }
+
     function clipboardTextTableMatrix(plainText) {
         const textValue = String(plainText || '').replace(/\r/g, '');
         if (!textValue.trim()) return null;
@@ -4429,7 +4470,7 @@ const noteActions = (() => {
             return textValue.split('\n').map(line =>
                 line.split('\t').map(value => ({
                     text: value,
-                    html: escapeHtml(value).replace(/\n/g, '<br>')
+                    html: clipboardCellHtml(value)
                 }))
             );
         }
@@ -4454,7 +4495,7 @@ const noteActions = (() => {
         return withoutSeparator.map(row =>
             row.map(value => ({
                 text: value,
-                html: escapeHtml(value)
+                html: clipboardCellHtml(value)
             }))
         );
     }
@@ -4468,10 +4509,11 @@ const noteActions = (() => {
         const textMatrix = clipboardTextTableMatrix(plainText);
         if (textMatrix) return { matrix: textMatrix, structured: true };
 
+        const math = html ? noteMath.preparePaste(html) : null;
         return {
             matrix: [[{
                 text: plainText,
-                html: escapeHtml(plainText).replace(/\n/g, '<br>')
+                html: math ? noteMath.finishPaste(sanitizePastedCellHtml(math.html, null), math.found) : clipboardCellHtml(plainText)
             }]],
             structured: false
         };
@@ -5731,7 +5773,7 @@ const noteActions = (() => {
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
             // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
-            const clean = !html ? '' : mathHtml ? noteMath.finishPaste(sanitizePastedCellHtml(mathHtml.html, null), mathHtml.found) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
             const tables = html ? notePastedTables.prepare(clean) : null;
             if (tables?.only) {
                 const range = savedEditorRange?.cloneRange();
@@ -5745,7 +5787,7 @@ const noteActions = (() => {
             } else if (mathHtml) {
                 document.execCommand('insertHTML', false, clean);
             } else if (mathText) {
-                document.execCommand('insertHTML', false, noteMath.finishPaste(noteClipboardContent.text(mathText.text), mathText.found));
+                document.execCommand('insertHTML', false, noteClipboardContent.text(mathText.text));
             } else if (html) {
                 document.execCommand('insertHTML', false, clean);
             } else {
@@ -5756,6 +5798,12 @@ const noteActions = (() => {
                 );
             }
 
+            // 公式最後才放進去：直接交給瀏覽器貼上的話，公式和它後面的字會不見。
+            const math = mathHtml || mathText;
+            if (math) {
+                noteMath.placeFormulas(editor, math.found);
+                editor.dispatchEvent(new Event('input', {bubbles: true}));
+            }
             noteFolds.prepare();   // a copied 摺疊區
             prepareInlineImagesInEditor();
             rememberEditorSelection();
@@ -6633,6 +6681,11 @@ const noteFolds = (() => {
         if (!line) {line = newLine(); node.after(line);}
         return line;
     }
+    /* Where to go on below a fold. At the end of a list item: the next item. */
+    function below(fold) {
+        const item = fold.parentElement; if (item.tagName !== 'LI' || real(fold.nextSibling, 1)) return lineAfter(fold);
+        const next = document.createElement('li'); next.append(document.createElement('br')); item.after(next); return next;
+    }
     function backspace(range, area) {
         if (area?.matches(TITLE)) {
             if (beside(range, area, -1)) return false;
@@ -6644,7 +6697,7 @@ const noteFolds = (() => {
             return true;
         }
         const previous = beside(range, area || editor(), -1), line = lineOf(range.startContainer, area || editor());
-        if (line?.tagName === 'LI') return false;                                   // first Backspace: leaves the list, as always
+        if (line?.tagName === 'LI' && !beside(range, line, -1)) return unlist(line);   // first Backspace: leaves the list, as always (false = the browser does it)
         if (!previous) {
             if (!area) return false;
             const title = titleOf(area.parentElement);
@@ -6669,19 +6722,32 @@ const noteFolds = (() => {
         if (area.matches(TITLE)) {
             if (!beside(range, area, -1) && visible(area.textContent)) {fold.before(newLine()); show(area);}   // at the very start: a new line above
             else if (isOpen(fold)) moveTo(bodyOf(fold), false);
-            else {const line = lineAfter(fold); moveTo(line, false);}
+            else moveTo(below(fold), false);
             return true;
         }
         const line = lineOf(range.startContainer, area);
         if (/^(LI|T[DH])$/.test(line?.tagName || '')) return false;
         if (line && isEmpty(line) && !beside(range, area, 1) && beside(range, area, -1)) {    // Enter on the empty last line: out of the fold
-            line.remove(); moveTo(lineAfter(fold), false); return true;
+            line.remove(); moveTo(below(fold), false); return true;
         }
+        if (itemFold(area.firstChild || area)) {newLineAt(range, line, area); return true;}
         const box = line || area, parts = [...box.childNodes], lines = parts.some((n, i) => n.nodeName === 'BR' && parts.slice(i + 1).some(m => !nothing(m)));
         if (box === area || lines || /background|padding|border/.test(box.getAttribute('style') || '')) {
             splitLines(box); document.execCommand('insertParagraph'); return true;
         }
         return false;
+    }
+    /* Enter in a fold that stands in a list item: the browser would cut the item itself in two. Bold, colours … go on in the new line. */
+    function newLineAt(range, line, area) {
+        if (!line) {splitLines(area); range = caretRange(); line = lineOf(range.startContainer, area);}
+        else if ([...line.children].some(isLine) || BOXED.test(line.getAttribute('style') || '')) {splitLines(line); range = caretRange(); line = lineOf(range.startContainer, area);}
+        if (!line) return;
+        const at = {startContainer: range.startContainer, startOffset: range.startOffset}, before = beside(at, line, -1), after = beside(at, line, 1);
+        if (before && after) {const ref = cutAt(at.startContainer, at.startOffset, line.parentNode); moveTo(ref, false); return;}
+        let inner = document.createElement('br');
+        for (let n = at.startContainer.nodeType === 1 ? at.startContainer : at.startContainer.parentElement; n && n !== line; n = n.parentElement) if (INLINE.has(n.tagName) && !/^(A|SUB|SUP|CODE)$/.test(n.tagName) && !n.matches(ATOMIC)) {const copy = n.cloneNode(false); copy.append(inner); inner = copy;}
+        const next = line.cloneNode(false); next.removeAttribute('id'); next.append(inner);
+        if (before || !after) {line.after(next); moveTo(next, false);} else line.before(next);
     }
     /* A selection that begins and ends in different parts: delete the text, keep the parts. */
     function deleteAcross(range) {
@@ -6716,6 +6782,9 @@ const noteFolds = (() => {
             if ((back || forward || enters || type === 'insertText' || type === 'deleteByCut') && (done = deleteAcross(range))) {
                 if (type === 'insertText' && event.data) document.execCommand('insertText', false, event.data);
                 if (enters && !enter(caretRange(), region(caretRange().startContainer), type)) document.execCommand(type);
+            } else if (type === 'insertParagraph' && itemFold(range.startContainer)) {
+                document.execCommand('delete'); done = true;
+                if (!enter(caretRange(), region(caretRange().startContainer), type)) document.execCommand(type);
             }
         } else {
             const area = region(range.startContainer);
@@ -6764,10 +6833,82 @@ const noteFolds = (() => {
         const fold = current; if (!fold?.isConnected) return;
         noteEditorHistory.step();
         if (action === 'open') dissolve(fold);
-        else {const line = lineAfter(fold); fold.remove(); caretIn(line, false); repair(); showPreviewModeToast('摺疊區刪掉了，按 Ctrl+Z 可以復原。');}
+        else {
+            const item = fold.parentElement.tagName === 'LI' ? fold.parentElement : null, before = item && real(fold.previousSibling, -1), after = item && real(fold.nextSibling, 1), line = item ? null : lineAfter(fold);
+            fold.remove();
+            if (before) moveTo(before, true); else if (after) moveTo(after, false); else {if (item) item.append(document.createElement('br')); caretIn(line || item, false);}
+            repair(); showPreviewModeToast('摺疊區刪掉了，按 Ctrl+Z 可以復原。');
+        }
         editor().dispatchEvent(new InputEvent('input', {bubbles: true})); noteEditorHistory.step(); placeTools();
     }
-    /* Toolbar: put the selected lines into a new fold, or start an empty one. The caret waits in the title. */
+    /* ---------- cutting the text at a place (new fold, lists inside a fold) ---------- */
+    const SOLID = ATOMIC + ',[data-inline-image]', BOXED = /background|padding|border/;
+    const real = (node, dir) => {while (node && nothing(node)) node = dir < 0 ? node.previousSibling : node.nextSibling; return node || null;};
+    /* The box a fold can stand in: a list item, a gray box, the inside of a fold (area) or the note itself. A line of text
+       (<div>…</div>), a list and bold / coloured words are cut in two instead. */
+    function hostOf(node, area) {
+        for (let n = node.nodeType === 1 ? node : node.parentElement; n && n !== area; n = n.parentElement) {
+            if (n.tagName === 'LI') return n;
+            if (/^(DIV|BLOCKQUOTE)$/.test(n.tagName) && !n.matches(FOLD + ',' + TITLE) && ([...n.children].some(isLine) || BOXED.test(n.getAttribute('style') || ''))) return n;
+        }
+        return area;
+    }
+    /* Cut everything between `parent` and `host` in front of `ref` (null = at the end of parent); gives the first node behind
+       the cut in host. Nothing is cut where one side would stay empty. afterText: the <br> that ends the line goes in front. */
+    function splitUp(parent, ref, host, afterText = false) {
+        let item = null;
+        for (;;) {
+            if (afterText) {const next = real(ref, 1); if (next?.nodeName === 'BR') {ref = next.nextSibling; afterText = false;}}
+            if (parent === host) return ref;
+            const before = real(ref ? ref.previousSibling : parent.lastChild, -1), after = real(ref, 1), box = parent;
+            if (isLine(box)) afterText = false;
+            if (!after) ref = box.nextSibling;
+            else if (!before) ref = box;
+            else {
+                const rest = box.cloneNode(false); rest.removeAttribute('id'); rest.removeAttribute('value');
+                while (ref) {const next = ref.nextSibling; rest.append(ref); ref = next;}
+                box.after(rest); ref = rest;
+                if (box.tagName === 'OL') rest.start = box.start + [...box.children].filter(n => n.tagName === 'LI').length - (item && rest.firstElementChild === item ? 1 : 0);   // the numbers go on
+                item = box.tagName === 'LI' ? rest : null;
+            }
+            parent = box.parentNode;
+        }
+    }
+    const cutAt = (node, offset, host, afterText) => node.nodeType !== 3 ? splitUp(node, node.childNodes[offset] || null, host, afterText)
+        : splitUp(node.parentNode, offset <= 0 ? node : offset >= node.data.length ? node.nextSibling : node.splitText(offset), host, afterText);
+    /* What is really selected: from the first to the last visible character (or picture, table, fold: always as a whole). */
+    function selected(range, area) {
+        let first = null, last = null;
+        (function walk(parent) {
+            for (const node of parent.childNodes) {
+                if (!range.intersectsNode(node)) continue;
+                if (node.nodeType === 3) {
+                    const from = node === range.startContainer ? range.startOffset : 0, to = node === range.endContainer ? range.endOffset : node.data.length;
+                    if (visible(node.data.slice(from, to))) {first ||= [node, from]; last = [node, to];}
+                } else if (node.nodeType === 1 && node.matches(SOLID)) {const at = [...parent.childNodes].indexOf(node); first ||= [parent, at]; last = [parent, at + 1];}
+                else if (node.nodeType === 1) walk(node);
+            }
+        })(area);
+        if (!first) return null;
+        const part = document.createRange(); part.setStart(...first); part.setEnd(...last); return {first, last, inside: part.commonAncestorContainer};
+    }
+    /* The end of the line with the caret: {parent, ref} = right behind it, br = the line break there, empty = nothing stands behind the caret. */
+    function lineEnd(range, host) {
+        let parent = range.startContainer, ref, empty = true;
+        if (parent.nodeType === 3) {empty = !visible(parent.data.slice(range.startOffset)); ref = parent.nextSibling; parent = parent.parentNode;} else ref = parent.childNodes[range.startOffset] || null;
+        for (;;) {
+            for (; ref; ref = ref.nextSibling) {
+                const br = ref.nodeName === 'BR' ? ref : ref.nodeType === 1 && !isLine(ref) && !ref.matches(SOLID) ? ref.querySelector('br') : null;
+                if (br) return {parent: br.parentNode, ref: br.nextSibling, br, empty: empty && br === ref};
+                if (isLine(ref)) return {parent, ref, empty};
+                if (!nothing(ref)) empty = false;
+            }
+            if (parent === host || isLine(parent)) return {parent, ref: null, empty};
+            ref = parent.nextSibling; parent = parent.parentNode;
+        }
+    }
+    /* Toolbar: put exactly what is selected into a new fold, or start an empty one below the line with the caret.
+       It stays where the text is: in a list item it becomes a part of that item. The caret waits in the title. */
     function insert() {
         restoreEditorSelection();
         const root = editor(); let range = caretRange();
@@ -6776,22 +6917,118 @@ const noteFolds = (() => {
         noteEditorHistory.step();
         const area = up(range.commonAncestorContainer, BODY) || root, made = document.createElement('template'); made.innerHTML = html('', ''); toEditor(made.content);
         const fold = made.content.firstElementChild, inside = bodyOf(fold).firstElementChild; fold.classList.add(OPEN);
-        // The box that holds the lines: the inside of a fold can have one gray box around them.
-        let box = area; while (box.children.length === 1 && box.firstElementChild.tagName === 'DIV' && [...box.firstElementChild.children].some(isLine) && box.firstElementChild.contains(range.commonAncestorContainer) && box.firstElementChild !== range.commonAncestorContainer) box = box.firstElementChild;
-        const childOf = node => {if (node === box) return null; while (node && node.parentNode !== box) node = node.parentNode; return node;};
-        let first = childOf(range.startContainer) || box.childNodes[range.startOffset] || box.lastChild, last = range.collapsed ? first : childOf(range.endContainer) || box.childNodes[range.endOffset - 1] || first;
-        if (!range.collapsed && last !== first && !beside({startContainer: range.endContainer, startOffset: range.endOffset}, isLine(last) ? last : box, -1)) last = last.previousSibling || last;
-        if (up(range.startContainer, TITLE)) {const outer = up(range.startContainer, FOLD); outer.after(fold);}
-        else if (range.collapsed) {
-            const line = first && isLine(first) ? first : null;
-            if (!first) box.append(fold); else if (line && isEmpty(line) && !line.matches(FOLD)) line.replaceWith(fold); else first.after(fold);
-        } else {
-            first.before(fold); inside.replaceChildren();
-            for (let node = fold.nextSibling, next; node; node = next) {next = node.nextSibling; inside.append(node); if (node === last) break;}
+        const title = up(range.startContainer, TITLE), part = range.collapsed || title?.contains(range.endContainer) ? null : selected(range, area);
+        if (title && !part) up(title, FOLD).after(fold);
+        else if (part) {
+            const host = hostOf(part.inside, area), end = cutAt(...part.last, host, true), first = cutAt(...part.first, host);
+            host.insertBefore(fold, first); inside.replaceChildren();
+            for (let node = first; node && node !== end;) {const next = node.nextSibling; inside.append(node); node = next;}
             splitLines(inside);
+        } else {
+            const host = hostOf(range.startContainer, area), line = lineOf(range.startContainer, area);
+            if (line && line !== host && line.parentNode === host && isEmpty(line)) line.replaceWith(fold);
+            else {
+                const {parent, ref, br, empty} = lineEnd(range, host), before = beside(range, host, -1);
+                if (empty && br && parent === host && (!before || before.nodeName === 'BR' || isLine(before))) br.replaceWith(fold);   // an empty line in a list item: the fold takes its place
+                else host.insertBefore(fold, splitUp(parent, ref, host));
+            }
         }
+        // The words in front of it keep their own line, also when the fold is taken away again.
+        const before = real(fold.previousSibling, -1);
+        if (before && !isLine(before) && before.nodeName !== 'BR') fold.before(document.createElement('br'));
+        else if (before && isLine(before) && before.lastChild?.nodeName === 'BR' && !isEmpty(before)) before.lastChild.remove();
         repair(); caretIn(titleOf(fold), true); show(fold); placeTools();
         root.dispatchEvent(new InputEvent('input', {bubbles: true})); noteEditorHistory.step();
+    }
+
+    /* ---------- lists inside a fold that itself stands in a list item ----------
+       The browser takes every line in there for a part of the outer item: its list commands would take the outer list apart. */
+    const itemFold = node => {const fold = up(node, FOLD); return fold && bodyOf(fold)?.contains(node) && fold.parentElement.closest('li') ? fold : null;};
+    /* The selected lines become items of a list (arrow: with ↳). */
+    function makeList(tag, arrow) {
+        const range = caretRange(), fold = range && itemFold(range.startContainer); if (!fold || up(range.startContainer, 'li') && fold.contains(up(range.startContainer, 'li'))) return false;
+        noteEditorHistory.step();
+        const body = bodyOf(fold); let box = hostOf(range.commonAncestorContainer, body); if (box === body && !lineOf(range.startContainer, body)) splitLines(body); else if (!lineOf(range.startContainer, box)) splitLines(box);
+        const now = caretRange(), at = [now.startContainer, now.startOffset, now.endContainer, now.endOffset];
+        const lines = [...box.children].filter(n => isLine(n) && !n.matches(FOLD + ',ul,ol,table,hr') && now.intersectsNode(n)); if (!lines.length) return true;
+        let list = lines[0].previousElementSibling; if (!(list?.tagName === tag && list.classList.contains('note-arrow-list') === arrow)) {list = document.createElement(tag); lines[0].before(list);}
+        if (arrow) markArrowNoteList(list);
+        for (const line of lines) {const item = document.createElement('li'); item.append(...line.childNodes); if (!item.firstChild) item.append(document.createElement('br')); at.forEach((n, i) => {if (n === line) at[i] = item;}); list.append(item); line.remove();}
+        const next = document.createRange(); next.setStart(at[0], at[1]); next.setEnd(at[2], at[3]); getSelection().removeAllRanges(); getSelection().addRange(next); rememberEditorSelection(); noteEditorHistory.step();
+        return true;
+    }
+    /* ---------- items of a list that has a fold in it, and items inside such a fold ----------
+       The browser moves such items paragraph by paragraph: it leaves out what is folded away and takes the outer list apart.
+       So arrow off / one level more or less is done here; every other list still goes to the browser. */
+    const isList = node => /^(UL|OL)$/.test(node?.tagName || '');
+    function topList(item) {
+        const edge = up(item, FOLD); let top = null;
+        for (let n = item?.parentElement; n && n !== edge && n !== editor(); n = n.parentElement) if (isList(n)) top = n;
+        return top && (itemFold(item) || top.querySelector(FOLD)) ? top : null;
+    }
+    /* The items whose own text is touched by the selection. */
+    function items(first) {
+        const range = caretRange(), top = topList(first); if (!top) return null;
+        if (!range || range.collapsed) return [first];
+        const own = item => {const part = document.createRange(), list = [...item.childNodes].find(isList); part.setStart(item, 0); if (list) part.setEndBefore(list); else part.setEnd(item, item.childNodes.length); return part.compareBoundaryPoints(Range.END_TO_START, range) < 0 && part.compareBoundaryPoints(Range.START_TO_END, range) > 0;};
+        const found = [...top.querySelectorAll('li')].filter(item => up(item, FOLD) === up(first, FOLD) && own(item)); return found.length ? found : [first];
+    }
+    function keepSelection(work) {
+        const range = caretRange(), at = range && [[range.startContainer, range.startOffset], [range.endContainer, range.endOffset]];
+        noteEditorHistory.step(); const moved = work() || new Map();
+        if (at) {
+            const next = document.createRange(), [a, b] = at.map(([node, offset]) => moved.has(node) ? [moved.get(node), 0] : [node, offset]);
+            if (a[0].isConnected && b[0].isConnected) {next.setStart(a[0], Math.min(a[1], a[0].nodeType === 3 ? a[0].data.length : a[0].childNodes.length)); next.setEnd(b[0], Math.min(b[1], b[0].nodeType === 3 ? b[0].data.length : b[0].childNodes.length)); getSelection().removeAllRanges(); getSelection().addRange(next); rememberEditorSelection();}
+        }
+        noteEditorHistory.step(); return true;
+    }
+    /* Items become ordinary lines again; the lists below them stay lists. */
+    function unlist(item) {
+        const list = item && items(item); if (!list) return false;
+        return keepSelection(() => {
+            const moved = new Map();
+            for (const one of list) {
+                let top = null; const edge = up(one, FOLD); for (let n = one.parentElement; n && n !== edge && n !== editor(); n = n.parentElement) if (isList(n)) top = n;
+                if (!top) continue;
+                const parent = one.parentNode; splitUp(parent, one.nextSibling, top.parentNode); const piece = splitUp(parent, one, top.parentNode);
+                let line = null, first = null;
+                for (const node of [...one.childNodes]) {
+                    if (isLine(node)) {piece.before(node); line = null; first ||= node;}
+                    else if (line || !nothing(node)) {if (!line) {line = document.createElement('div'); piece.before(line); first ||= line;} line.append(node);}
+                }
+                if (!first) {first = newLine(); piece.before(first);}
+                moved.set(one, first); piece.remove();
+            }
+            return moved;
+        });
+    }
+    /* One level more (1) or less (-1). */
+    function shift(item, direction) {
+        const list = item && items(item); if (!list) return false;
+        if (direction < 0 && list.some(one => {const outer = one.parentElement.parentElement?.closest('ul,ol'), edge = up(one, FOLD); return !outer || edge && !edge.contains(outer) || !editor().contains(outer);})) return unlist(item);
+        return keepSelection(() => {
+            const chosen = list.filter(one => !list.some(other => other !== one && other.contains(one)));   // what stands below a chosen item comes along
+            for (const one of chosen) {
+                const parent = one.parentNode;
+                if (direction > 0) {
+                    const before = one.previousElementSibling; let inner = isList(before) ? before : [...(before?.children || [])].filter(isList).at(-1);
+                    if (!inner || real(inner.nextSibling, 1)) {
+                        inner = parent.cloneNode(false); inner.removeAttribute('start');
+                        if (before?.tagName === 'LI') before.append(inner); else {const holder = document.createElement('li'); holder.append(inner); one.before(holder);}
+                    }
+                    inner.append(one);
+                } else {
+                    const outer = parent.parentElement.closest('ul,ol');
+                    splitUp(parent, one.nextSibling, outer); const piece = splitUp(parent, one, outer);
+                    if (piece !== one) {piece.before(one); piece.remove();}
+                }
+            }
+        });
+    }
+    /* ● ↔ 1. in such a list */
+    function retag(item, tag) {
+        const top = item && topList(item), list = item?.parentElement; if (!top || !isList(list) || list.tagName === tag) return false;
+        return keepSelection(() => {const made = document.createElement(tag); made.append(...list.childNodes); list.replaceWith(made);});
     }
 
     function start() {
@@ -6817,7 +7054,7 @@ const noteFolds = (() => {
         window.addEventListener('resize', () => {if (current) placeTools();});
         new MutationObserver(() => {if (!modal.classList.contains('active') && !tools.hidden) {tools.hidden = true; current = null;}}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen};
+    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen, itemFold, makeList, unlist, shift, retag};
 })();
 function insertNoteFold() {noteFolds.insert();}
 noteFolds.start();
@@ -13969,13 +14206,105 @@ const noteMath = (() => {
     const TOKEN = i => '⁣NDMATH' + i + '⁣';
     function texOf(element) {
         const annotation = element.querySelector('annotation[encoding="application/x-tex"], annotation[encoding="TeX"]');
-        return clean(annotation?.textContent || element.getAttribute?.('alttext') || element.querySelector?.('math')?.getAttribute('alttext') || '');
+        const math = element.localName === 'math' ? element : element.querySelector?.('math');
+        return clean(annotation?.textContent || math?.getAttribute('alttext') || (math ? texFromMathml(math) : ''));
+    }
+    /* Google「AI 模式」: a formula is <div data-xpm-copy-root> with an invisible picture that holds the LaTeX (data-xpm-latex),
+       the same formula as MathML and as drawn letters (SVG). Google writes \\(…\\) into the clipboard only in some cases;
+       otherwise all of these parts arrive as they are, and nothing of them would be left after the clean-up. */
+    const PIECE = '[data-xpm-latex]';
+    function googleTex(element) {
+        const own = element.getAttribute('data-xpm-latex');
+        if (clean(own)) return clean(own);
+        const parts = [...element.querySelectorAll(PIECE)].filter(n => !n.parentElement.closest(PIECE)).map(n => n.getAttribute('data-xpm-latex'));
+        return clean(parts.join(' ').replace(/\\hphantom\{\}\s*/g, '')) || texOf(element) || texFromDrawing(element);
+    }
+    const plainLetters = text => text.replace(/[\u{1D400}-\u{1D7FF}\u210E]/gu, c => c.normalize('NFKC'));      // 𝐶 → C
+    /* Only the drawn letters are left: fine for letters with raised / lowered ones, but not for a fraction or a root. */
+    function texFromDrawing(element) {
+        const svg = element.querySelector('svg'); if (!svg || svg.querySelector('line, path, rect, use')) return '';
+        const letters = [...svg.querySelectorAll('text')].map(n => ({text: plainLetters(n.textContent), size: parseFloat(n.style.fontSize) || 1, y: parseFloat(/translate\([^,)]*,\s*([-\d.]+)/.exec(n.getAttribute('transform') || '')?.[1]) || 0}));
+        const base = Math.max(...letters.map(l => l.size)); let tex = '', level = '';
+        for (const l of letters) {
+            const now = l.size > base * .9 ? '' : l.y > 0 ? '_' : '^';
+            if (!now && Math.abs(l.y) > .05) return '';
+            if (now !== level) {if (level) tex += '}'; if (now) tex += now + '{'; level = now;}
+            tex += escapeTex(l.text);
+        }
+        return tex + (level ? '}' : '');
+    }
+
+    /* ---------- MathML without its LaTeX → LaTeX ---------- */
+    const FUNCTIONS = new Set('arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min Pr sec sin sinh sup tan tanh'.split(' '));
+    const SIGNS = {'−': '-', '⋅': '\\cdot ', '·': '\\cdot ', '×': '\\times ', '÷': '\\div ', '±': '\\pm ', '∓': '\\mp ', '≤': '\\le ', '≥': '\\ge ', '≠': '\\ne ', '≈': '\\approx ', '≡': '\\equiv ', '∝': '\\propto ', '∼': '\\sim ', '→': '\\rightarrow ', '⟶': '\\longrightarrow ', '←': '\\leftarrow ', '↔': '\\leftrightarrow ', '⇌': '\\rightleftharpoons ', '⇒': '\\Rightarrow ', '↑': '\\uparrow ', '↓': '\\downarrow ', '∞': '\\infty ', '∑': '\\sum ', '∏': '\\prod ', '∫': '\\int ', '∂': '\\partial ', '∇': '\\nabla ', '…': '\\dots ', '⋯': '\\cdots ', '∘': '\\circ ', '′': '\\prime ', '″': '\\prime\\prime ',
+        '\u2061': '', '\u2062': '', '\u2063': '', '\u2064': '', '\u200b': '', '\u2060': '', '\u00a0': '\\ '};
+    const GREEK = 'α alpha β beta γ gamma δ delta ε varepsilon ϵ epsilon ζ zeta η eta θ theta ι iota κ kappa λ lambda μ mu µ mu ν nu ξ xi π pi ρ rho σ sigma ς varsigma τ tau υ upsilon φ varphi ϕ phi χ chi ψ psi ω omega Γ Gamma Δ Delta Θ Theta Λ Lambda Ξ Xi Π Pi Σ Sigma Φ Phi Ψ Psi Ω Omega'.split(' ');
+    for (let i = 0; i < GREEK.length; i += 2) SIGNS[GREEK[i]] = '\\' + GREEK[i + 1] + ' ';
+    const ACCENTS = {'\u0304': 'bar', '¯': 'bar', '‾': 'bar', '\u0305': 'bar', 'ˉ': 'bar', '^': 'hat', 'ˆ': 'hat', '\u0302': 'hat', '~': 'tilde', '˜': 'tilde', '\u0303': 'tilde', '˙': 'dot', '\u0307': 'dot', '¨': 'ddot', '\u0308': 'ddot', '→': 'vec', '⃗': 'vec', '⏞': 'overbrace', '⏟': 'underbrace', '_': 'underline', '\u0332': 'underline'};
+    const escapeTex = text => [...text].map(c => SIGNS[c] ?? (c === '\\' ? '\\backslash ' : /[{}%#&_$]/.test(c) ? '\\' + c : c === '^' ? '\\hat{}' : c === '~' ? '\\sim ' : c)).join('');
+    const words = text => '\\text{' + text.replace(/[\\{}%#&_$^~]/g, c => /[\\^~]/.test(c) ? '' : '\\' + c) + '}';
+    function texFromMathml(node) {
+        if (node.nodeType === 3) return escapeTex(plainLetters(node.data.trim()));
+        if (node.nodeType !== 1) return '';
+        const name = node.localName, kids = [...node.children].filter(n => /^(m|semantics$|none$)/.test(n.localName)), all = list => list.map(texFromMathml).join('');
+        const text = plainLetters(node.textContent.replace(/\s+/g, ' ').trim()), arg = n => '{' + (n ? texFromMathml(n).trim() : '') + '}';
+        const base = n => {const tex = n ? texFromMathml(n).trim() : ''; return /^([A-Za-z0-9)\]]|\\[A-Za-z]+|\\(text|mathrm|bar|hat|vec|dot|tilde)\{[^{}]*\})$/.test(tex) ? tex : '{' + tex + '}';};
+        const limits = n => /^\s*(\\(sum|prod|int|lim|max|min|sup|inf|limsup|liminf|det|gcd|Pr))\s*$/.test(texFromMathml(n));
+        switch (name) {
+            case 'mi': case 'mo':
+                if ([...text].length > 1 && /^[A-Za-z]/.test(text)) return FUNCTIONS.has(text) ? '\\' + text + ' ' : name === 'mo' ? '\\operatorname{' + escapeTex(text) + '}' : '\\mathrm{' + escapeTex(text) + '}';
+                return name === 'mi' && node.getAttribute('mathvariant') === 'normal' && /^[A-Za-z]$/.test(text) ? '\\mathrm{' + text + '}' : escapeTex(text);
+            case 'mn': return escapeTex(text);
+            case 'mtext': case 'ms': {const raw = node.textContent.replace(/[ \t\r\n]+/g, ' ').replace(/[\u200b\u2060]/g, ''); return raw.trim() ? words(raw.replace(/\u00a0/g, ' ')) : raw ? '\\ ' : '';}
+            case 'mspace': {const width = parseFloat(node.getAttribute('width')) || 0; return width >= 1.8 ? '\\qquad ' : width >= .9 ? '\\quad ' : width > .1 ? '\\ ' : '';}
+            case 'mfrac': return /^0/.test(node.getAttribute('linethickness') || '') ? '\\genfrac{}{}{0pt}{}' + arg(kids[0]) + arg(kids[1]) : '\\frac' + arg(kids[0]) + arg(kids[1]);
+            case 'msqrt': return '\\sqrt{' + all(kids).trim() + '}';
+            case 'mroot': return '\\sqrt[' + texFromMathml(kids[1]).trim() + ']' + arg(kids[0]);
+            case 'msub': return base(kids[0]) + '_' + arg(kids[1]);
+            case 'msup': return base(kids[0]) + '^' + arg(kids[1]);
+            case 'msubsup': return base(kids[0]) + '_' + arg(kids[1]) + '^' + arg(kids[2]);
+            case 'munder': case 'mover': {
+                const sign = ACCENTS[(kids[1]?.textContent || '').trim()], over = name === 'mover';
+                if (sign) return '\\' + (sign === 'bar' && !over ? 'underline' : sign === 'bar' && (kids[0]?.textContent || '').trim().length > 1 ? 'overline' : sign) + arg(kids[0]);
+                return limits(kids[0]) ? texFromMathml(kids[0]).trim() + (over ? '^' : '_') + arg(kids[1]) : '\\' + (over ? 'overset' : 'underset') + arg(kids[1]) + arg(kids[0]);
+            }
+            case 'munderover': return limits(kids[0]) ? texFromMathml(kids[0]).trim() + '_' + arg(kids[1]) + '^' + arg(kids[2]) : '\\overset' + arg(kids[2]) + '{\\underset' + arg(kids[1]) + arg(kids[0]) + '}';
+            case 'mmultiscripts': {
+                const split = kids.findIndex(n => n.localName === 'mprescripts'), after = kids.slice(1, split < 0 ? undefined : split), before = split < 0 ? [] : kids.slice(split + 1);
+                const pairs = list => {let tex = ''; for (let i = 0; i < list.length; i += 2) {const [low, high] = [list[i], list[i + 1]].map(n => n && n.localName !== 'none' ? texFromMathml(n).trim() : ''); tex += (low ? '_{' + low + '}' : '') + (high ? '^{' + high + '}' : '');} return tex;};
+                return (before.length ? '{}' + pairs(before) : '') + base(kids[0]) + pairs(after);
+            }
+            case 'mtable': {
+                const rows = kids.map(row => [...row.children].filter(n => n.localName === 'mtd').map(n => texFromMathml(n).trim()).join(' & ')), kind = /right\s+left/.test(node.getAttribute('columnalign') || '') ? 'aligned' : 'matrix';
+                return '\\begin{' + kind + '}' + rows.join(' \\\\ ') + '\\end{' + kind + '}';
+            }
+            case 'mfenced': {const cut = (node.getAttribute('separators') ?? ',').trim()[0] || ''; return escapeTex(node.getAttribute('open') ?? '(') + kids.map(texFromMathml).join(cut) + escapeTex(node.getAttribute('close') ?? ')');}
+            case 'menclose': {const how = node.getAttribute('notation') || ''; return /strike/.test(how) ? '\\cancel{' + all(kids) + '}' : /box/.test(how) ? '\\boxed{' + all(kids) + '}' : all(kids);}
+            case 'mphantom': return '\\phantom{' + all(kids) + '}';
+            case 'semantics': return kids[0] ? texFromMathml(kids[0]) : '';
+            default: return all(kids);
+        }
     }
     // Replace math in pasted HTML with placeholders; after the normal clean-up they become formulas.
     function preparePaste(html) {
-        if (!/katex|<math|\$\$|\\\[|\\\(/i.test(html)) return null;
-        const doc = new DOMParser().parseFromString(html, 'text/html'), found = [];
-        const take = (element, block) => {const tex = texOf(element); if (!tex) return false; element.replaceWith(doc.createTextNode(TOKEN(found.length))); found.push({tex, block}); return true;};
+        if (!/katex|<math|data-xpm-|data-note-math|\$\$|\\\[|\\\(/i.test(html)) return null;
+        const doc = new DOMParser().parseFromString(html, 'text/html'), found = []; let lost = 0;
+        const take = (element, block, tex = texOf(element)) => {if (!tex) return false; element.replaceWith(doc.createTextNode(TOKEN(found.length))); found.push({tex, block}); return true;};
+        if (doc.querySelector(PIECE + ',[data-xpm-copy-root],[data-xpm-math-type]')) {
+            doc.querySelectorAll('[data-xpm-last-chunk]').forEach(n => n.replaceWith(...n.childNodes));
+            // Whole formulas; then pieces of one (the selection began or ended inside it): neighbours are one formula again.
+            for (const el of [...doc.querySelectorAll('[data-xpm-copy-root]')]) if (el.isConnected && !take(el, false, googleTex(el))) {if (el.querySelector('svg')) lost++; el.remove();}
+            for (const el of [...doc.querySelectorAll('[data-xpm-math-type],' + PIECE)]) {
+                if (!el.isConnected) continue;
+                const tex = googleTex(el), before = el.previousSibling; if (!tex) {if (el.querySelector('svg')) lost++; el.remove(); continue;}
+                for (let n = el.nextSibling; n?.nodeType === 1 && !n.matches(PIECE + ',[data-xpm-math-type]') && (n.localName === 'svg' || n.querySelector('math')); n = el.nextSibling) n.remove();   // the same formula once more
+                if (before?.nodeType === 3 && before.data === TOKEN(found.length - 1) && found.at(-1).piece) {found.at(-1).tex += ' ' + tex; el.remove();}
+                else {take(el, false, tex); found.at(-1).piece = true;}
+            }
+            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+            for (let n; (n = walker.nextNode());) if (n.data.includes('\u2060')) n.data = n.data.replace(/\u2060/g, '');
+        }
+        for (const el of [...doc.querySelectorAll(SELECTOR)]) take(el, el.getAttribute('data-note-math') === 'block', clean(el.textContent));   // copied from another note
         for (const el of [...doc.querySelectorAll('.katex-display')]) take(el, true);
         for (const el of [...doc.querySelectorAll('.katex')]) if (el.isConnected) take(el, false);
         for (const el of [...doc.querySelectorAll('math')]) if (el.isConnected) take(el, el.getAttribute('display') === 'block');
@@ -13983,11 +14312,27 @@ const noteMath = (() => {
         const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT), texts = [];
         for (let n; (n = walker.nextNode());) if (/\$\$|\\\[|\\\(/.test(n.data) && !n.parentElement?.closest('code,pre')) texts.push(n);
         for (const node of texts) node.data = node.data.replace(DELIMITERS, (all, a, b, c) => {const tex = a ?? b ?? c; if (!clean(tex)) return all; found.push({tex, block: c == null}); return TOKEN(found.length - 1);});
-        if (!found.length) return null;
+        if (lost) showPreviewModeToast('有 ' + lost + ' 個公式沒有複製完整。請連公式前後的字一起選，再複製一次。');
+        if (!found.length && !lost) return null;
         return {html: doc.body.innerHTML, found};
     }
     function finishPaste(html, found) {
         return html.replace(/⁣NDMATH(\d+)⁣/g, (all, i) => found[i] ? hostHtml(found[i].tex, found[i].block) : '');
+    }
+    /* The same for something that is already in the note. The browser's own paste (insertHTML) must never see a finished formula:
+       in a line that already has text it threw away the formula and all words behind it, up to the end of the paragraph.
+       So the placeholders are pasted as plain words and become formulas afterwards. */
+    function placeFormulas(root, found) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [], mark = /⁣NDMATH(\d+)⁣/; let last = null;
+        for (let n; (n = walker.nextNode());) if (mark.test(n.data)) nodes.push(n);
+        for (let node of nodes) for (let m; (m = mark.exec(node.data));) {
+            const word = node.splitText(m.index), rest = word.splitText(m[0].length), one = found[m[1]];   // (the caret moves along with its text)
+            if (one) word.before(last = makeHost(one.tex, one.block));
+            word.remove(); if (!node.data) node.remove();
+            node = rest; if (!rest.data) {rest.remove(); break;}
+        }
+        const selection = getSelection();
+        if (last && selection.isCollapsed && selection.anchorNode === last.parentNode && last.parentNode.childNodes[selection.anchorOffset - 1] === last) caretAfter(last);
     }
     // Plain text (for example Markdown copied from Claude): $$…$$, \[…\], \(…\), and $…$ that is clearly math.
     function preparePlain(text) {
@@ -14110,7 +14455,7 @@ const noteMath = (() => {
             input.focus(); input.setSelectionRange(caret, caret); preview();
         }));
     }
-    return {start, render, refit, load, convertDelimiters, preparePaste, finishPaste, preparePlain, makeHost, openDialog, closeDialog};
+    return {start, render, refit, load, convertDelimiters, preparePaste, texFromMathml, finishPaste, placeFormulas, preparePlain, makeHost, openDialog, closeDialog};
 })();
 function closeMathModal() {noteMath.closeDialog();}
 noteMath.start();

@@ -403,11 +403,14 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
                 boundary = boundary.firstChild;
             }
         }
-        const item = element?.closest('li');
+        // 摺疊區放在項目裡面時，裡面的文字自成一區：外面那個項目不算。
+        const fold = element?.closest('.note-fold');
+        const within = node => node && (!fold || fold.contains(node)) ? node : null;
+        const item = within(element?.closest('li'));
         const list = item?.parentElement;
-        const arrow = list?.closest('ul.note-arrow-list');
+        const arrow = within(list?.closest('ul.note-arrow-list'));
         return {
-            editor, range, host, element,
+            editor, range, host, element, fold,
             item: item && host.contains(item) ? item : null,
             list: list && host.contains(list) ? list : null,
             arrow: arrow && host.contains(arrow) ? arrow : null
@@ -482,6 +485,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function cancelArrowNoteLine() {
         let context = getArrowNoteContext();
         if (!context?.arrow) return false;
+        if (noteFolds.unlist(context.item)) {
+            tidyArrowNoteBranches();
+            updateArrowNoteTools();
+            context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
         arrowNoteEditInProgress = true;
         try {
             // 一次取消到一般段落；子清單與其他行的內容都交由原生復原紀錄保留。
@@ -521,7 +530,7 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
             event.preventDefault();
             // 空白箭頭 Enter：內層退一層，最外層回到一般文字。
             const parentList = context.list.parentElement?.closest('ul, ol');
-            if (parentList && context.host.contains(parentList)) {
+            if (parentList && context.host.contains(parentList) && (!context.fold || context.fold.contains(parentList))) {
                 rememberEditorSelection();
                 changeArrowNoteIndent(-1);
             } else {
@@ -542,6 +551,12 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
     function convertSelectionToArrowNotes() {
         let context = getArrowNoteContext();
         if (!context) return;
+        if (!context.item && noteFolds.makeList('UL', true)) {
+            prepareArrowNoteLists();
+            context.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+        }
+        if (context.list?.tagName === 'OL' && noteFolds.retag(context.item, 'UL')) context = getArrowNoteContext();
         const previousLists = new Set(context.host.querySelectorAll('ul'));
         // 已有一般項目清單時直接換符號，不觸發原生「取消清單」。
         if (!document.queryCommandState('insertUnorderedList')) {
@@ -606,6 +621,13 @@ const SCRIPT_URL = '';  // 舊 Apps Script 網址已不再使用（保留名稱�
         restoreEditorSelection();
         const before = getArrowNoteContext();
         if (!before?.item) return false;
+        // 清單裡有摺疊區時不交給瀏覽器（收起來的內容會不見）。
+        if (noteFolds.shift(before.item, direction)) {
+            prepareArrowNoteLists();
+            rememberEditorSelection();
+            before.editor.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
         document.execCommand(direction > 0 ? 'indent' : 'outdent', false, null);
         // 一般項目清單只調層級；箭頭清單的新層也要是箭頭。
         if (before.arrow) {

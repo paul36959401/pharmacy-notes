@@ -230,6 +230,11 @@ const noteFolds = (() => {
         if (!line) {line = newLine(); node.after(line);}
         return line;
     }
+    /* Where to go on below a fold. At the end of a list item: the next item. */
+    function below(fold) {
+        const item = fold.parentElement; if (item.tagName !== 'LI' || real(fold.nextSibling, 1)) return lineAfter(fold);
+        const next = document.createElement('li'); next.append(document.createElement('br')); item.after(next); return next;
+    }
     function backspace(range, area) {
         if (area?.matches(TITLE)) {
             if (beside(range, area, -1)) return false;
@@ -241,7 +246,7 @@ const noteFolds = (() => {
             return true;
         }
         const previous = beside(range, area || editor(), -1), line = lineOf(range.startContainer, area || editor());
-        if (line?.tagName === 'LI') return false;                                   // first Backspace: leaves the list, as always
+        if (line?.tagName === 'LI' && !beside(range, line, -1)) return unlist(line);   // first Backspace: leaves the list, as always (false = the browser does it)
         if (!previous) {
             if (!area) return false;
             const title = titleOf(area.parentElement);
@@ -266,19 +271,32 @@ const noteFolds = (() => {
         if (area.matches(TITLE)) {
             if (!beside(range, area, -1) && visible(area.textContent)) {fold.before(newLine()); show(area);}   // at the very start: a new line above
             else if (isOpen(fold)) moveTo(bodyOf(fold), false);
-            else {const line = lineAfter(fold); moveTo(line, false);}
+            else moveTo(below(fold), false);
             return true;
         }
         const line = lineOf(range.startContainer, area);
         if (/^(LI|T[DH])$/.test(line?.tagName || '')) return false;
         if (line && isEmpty(line) && !beside(range, area, 1) && beside(range, area, -1)) {    // Enter on the empty last line: out of the fold
-            line.remove(); moveTo(lineAfter(fold), false); return true;
+            line.remove(); moveTo(below(fold), false); return true;
         }
+        if (itemFold(area.firstChild || area)) {newLineAt(range, line, area); return true;}
         const box = line || area, parts = [...box.childNodes], lines = parts.some((n, i) => n.nodeName === 'BR' && parts.slice(i + 1).some(m => !nothing(m)));
         if (box === area || lines || /background|padding|border/.test(box.getAttribute('style') || '')) {
             splitLines(box); document.execCommand('insertParagraph'); return true;
         }
         return false;
+    }
+    /* Enter in a fold that stands in a list item: the browser would cut the item itself in two. Bold, colours … go on in the new line. */
+    function newLineAt(range, line, area) {
+        if (!line) {splitLines(area); range = caretRange(); line = lineOf(range.startContainer, area);}
+        else if ([...line.children].some(isLine) || BOXED.test(line.getAttribute('style') || '')) {splitLines(line); range = caretRange(); line = lineOf(range.startContainer, area);}
+        if (!line) return;
+        const at = {startContainer: range.startContainer, startOffset: range.startOffset}, before = beside(at, line, -1), after = beside(at, line, 1);
+        if (before && after) {const ref = cutAt(at.startContainer, at.startOffset, line.parentNode); moveTo(ref, false); return;}
+        let inner = document.createElement('br');
+        for (let n = at.startContainer.nodeType === 1 ? at.startContainer : at.startContainer.parentElement; n && n !== line; n = n.parentElement) if (INLINE.has(n.tagName) && !/^(A|SUB|SUP|CODE)$/.test(n.tagName) && !n.matches(ATOMIC)) {const copy = n.cloneNode(false); copy.append(inner); inner = copy;}
+        const next = line.cloneNode(false); next.removeAttribute('id'); next.append(inner);
+        if (before || !after) {line.after(next); moveTo(next, false);} else line.before(next);
     }
     /* A selection that begins and ends in different parts: delete the text, keep the parts. */
     function deleteAcross(range) {
@@ -313,6 +331,9 @@ const noteFolds = (() => {
             if ((back || forward || enters || type === 'insertText' || type === 'deleteByCut') && (done = deleteAcross(range))) {
                 if (type === 'insertText' && event.data) document.execCommand('insertText', false, event.data);
                 if (enters && !enter(caretRange(), region(caretRange().startContainer), type)) document.execCommand(type);
+            } else if (type === 'insertParagraph' && itemFold(range.startContainer)) {
+                document.execCommand('delete'); done = true;
+                if (!enter(caretRange(), region(caretRange().startContainer), type)) document.execCommand(type);
             }
         } else {
             const area = region(range.startContainer);
@@ -361,10 +382,82 @@ const noteFolds = (() => {
         const fold = current; if (!fold?.isConnected) return;
         noteEditorHistory.step();
         if (action === 'open') dissolve(fold);
-        else {const line = lineAfter(fold); fold.remove(); caretIn(line, false); repair(); showPreviewModeToast('摺疊區刪掉了，按 Ctrl+Z 可以復原。');}
+        else {
+            const item = fold.parentElement.tagName === 'LI' ? fold.parentElement : null, before = item && real(fold.previousSibling, -1), after = item && real(fold.nextSibling, 1), line = item ? null : lineAfter(fold);
+            fold.remove();
+            if (before) moveTo(before, true); else if (after) moveTo(after, false); else {if (item) item.append(document.createElement('br')); caretIn(line || item, false);}
+            repair(); showPreviewModeToast('摺疊區刪掉了，按 Ctrl+Z 可以復原。');
+        }
         editor().dispatchEvent(new InputEvent('input', {bubbles: true})); noteEditorHistory.step(); placeTools();
     }
-    /* Toolbar: put the selected lines into a new fold, or start an empty one. The caret waits in the title. */
+    /* ---------- cutting the text at a place (new fold, lists inside a fold) ---------- */
+    const SOLID = ATOMIC + ',[data-inline-image]', BOXED = /background|padding|border/;
+    const real = (node, dir) => {while (node && nothing(node)) node = dir < 0 ? node.previousSibling : node.nextSibling; return node || null;};
+    /* The box a fold can stand in: a list item, a gray box, the inside of a fold (area) or the note itself. A line of text
+       (<div>…</div>), a list and bold / coloured words are cut in two instead. */
+    function hostOf(node, area) {
+        for (let n = node.nodeType === 1 ? node : node.parentElement; n && n !== area; n = n.parentElement) {
+            if (n.tagName === 'LI') return n;
+            if (/^(DIV|BLOCKQUOTE)$/.test(n.tagName) && !n.matches(FOLD + ',' + TITLE) && ([...n.children].some(isLine) || BOXED.test(n.getAttribute('style') || ''))) return n;
+        }
+        return area;
+    }
+    /* Cut everything between `parent` and `host` in front of `ref` (null = at the end of parent); gives the first node behind
+       the cut in host. Nothing is cut where one side would stay empty. afterText: the <br> that ends the line goes in front. */
+    function splitUp(parent, ref, host, afterText = false) {
+        let item = null;
+        for (;;) {
+            if (afterText) {const next = real(ref, 1); if (next?.nodeName === 'BR') {ref = next.nextSibling; afterText = false;}}
+            if (parent === host) return ref;
+            const before = real(ref ? ref.previousSibling : parent.lastChild, -1), after = real(ref, 1), box = parent;
+            if (isLine(box)) afterText = false;
+            if (!after) ref = box.nextSibling;
+            else if (!before) ref = box;
+            else {
+                const rest = box.cloneNode(false); rest.removeAttribute('id'); rest.removeAttribute('value');
+                while (ref) {const next = ref.nextSibling; rest.append(ref); ref = next;}
+                box.after(rest); ref = rest;
+                if (box.tagName === 'OL') rest.start = box.start + [...box.children].filter(n => n.tagName === 'LI').length - (item && rest.firstElementChild === item ? 1 : 0);   // the numbers go on
+                item = box.tagName === 'LI' ? rest : null;
+            }
+            parent = box.parentNode;
+        }
+    }
+    const cutAt = (node, offset, host, afterText) => node.nodeType !== 3 ? splitUp(node, node.childNodes[offset] || null, host, afterText)
+        : splitUp(node.parentNode, offset <= 0 ? node : offset >= node.data.length ? node.nextSibling : node.splitText(offset), host, afterText);
+    /* What is really selected: from the first to the last visible character (or picture, table, fold: always as a whole). */
+    function selected(range, area) {
+        let first = null, last = null;
+        (function walk(parent) {
+            for (const node of parent.childNodes) {
+                if (!range.intersectsNode(node)) continue;
+                if (node.nodeType === 3) {
+                    const from = node === range.startContainer ? range.startOffset : 0, to = node === range.endContainer ? range.endOffset : node.data.length;
+                    if (visible(node.data.slice(from, to))) {first ||= [node, from]; last = [node, to];}
+                } else if (node.nodeType === 1 && node.matches(SOLID)) {const at = [...parent.childNodes].indexOf(node); first ||= [parent, at]; last = [parent, at + 1];}
+                else if (node.nodeType === 1) walk(node);
+            }
+        })(area);
+        if (!first) return null;
+        const part = document.createRange(); part.setStart(...first); part.setEnd(...last); return {first, last, inside: part.commonAncestorContainer};
+    }
+    /* The end of the line with the caret: {parent, ref} = right behind it, br = the line break there, empty = nothing stands behind the caret. */
+    function lineEnd(range, host) {
+        let parent = range.startContainer, ref, empty = true;
+        if (parent.nodeType === 3) {empty = !visible(parent.data.slice(range.startOffset)); ref = parent.nextSibling; parent = parent.parentNode;} else ref = parent.childNodes[range.startOffset] || null;
+        for (;;) {
+            for (; ref; ref = ref.nextSibling) {
+                const br = ref.nodeName === 'BR' ? ref : ref.nodeType === 1 && !isLine(ref) && !ref.matches(SOLID) ? ref.querySelector('br') : null;
+                if (br) return {parent: br.parentNode, ref: br.nextSibling, br, empty: empty && br === ref};
+                if (isLine(ref)) return {parent, ref, empty};
+                if (!nothing(ref)) empty = false;
+            }
+            if (parent === host || isLine(parent)) return {parent, ref: null, empty};
+            ref = parent.nextSibling; parent = parent.parentNode;
+        }
+    }
+    /* Toolbar: put exactly what is selected into a new fold, or start an empty one below the line with the caret.
+       It stays where the text is: in a list item it becomes a part of that item. The caret waits in the title. */
     function insert() {
         restoreEditorSelection();
         const root = editor(); let range = caretRange();
@@ -373,22 +466,118 @@ const noteFolds = (() => {
         noteEditorHistory.step();
         const area = up(range.commonAncestorContainer, BODY) || root, made = document.createElement('template'); made.innerHTML = html('', ''); toEditor(made.content);
         const fold = made.content.firstElementChild, inside = bodyOf(fold).firstElementChild; fold.classList.add(OPEN);
-        // The box that holds the lines: the inside of a fold can have one gray box around them.
-        let box = area; while (box.children.length === 1 && box.firstElementChild.tagName === 'DIV' && [...box.firstElementChild.children].some(isLine) && box.firstElementChild.contains(range.commonAncestorContainer) && box.firstElementChild !== range.commonAncestorContainer) box = box.firstElementChild;
-        const childOf = node => {if (node === box) return null; while (node && node.parentNode !== box) node = node.parentNode; return node;};
-        let first = childOf(range.startContainer) || box.childNodes[range.startOffset] || box.lastChild, last = range.collapsed ? first : childOf(range.endContainer) || box.childNodes[range.endOffset - 1] || first;
-        if (!range.collapsed && last !== first && !beside({startContainer: range.endContainer, startOffset: range.endOffset}, isLine(last) ? last : box, -1)) last = last.previousSibling || last;
-        if (up(range.startContainer, TITLE)) {const outer = up(range.startContainer, FOLD); outer.after(fold);}
-        else if (range.collapsed) {
-            const line = first && isLine(first) ? first : null;
-            if (!first) box.append(fold); else if (line && isEmpty(line) && !line.matches(FOLD)) line.replaceWith(fold); else first.after(fold);
-        } else {
-            first.before(fold); inside.replaceChildren();
-            for (let node = fold.nextSibling, next; node; node = next) {next = node.nextSibling; inside.append(node); if (node === last) break;}
+        const title = up(range.startContainer, TITLE), part = range.collapsed || title?.contains(range.endContainer) ? null : selected(range, area);
+        if (title && !part) up(title, FOLD).after(fold);
+        else if (part) {
+            const host = hostOf(part.inside, area), end = cutAt(...part.last, host, true), first = cutAt(...part.first, host);
+            host.insertBefore(fold, first); inside.replaceChildren();
+            for (let node = first; node && node !== end;) {const next = node.nextSibling; inside.append(node); node = next;}
             splitLines(inside);
+        } else {
+            const host = hostOf(range.startContainer, area), line = lineOf(range.startContainer, area);
+            if (line && line !== host && line.parentNode === host && isEmpty(line)) line.replaceWith(fold);
+            else {
+                const {parent, ref, br, empty} = lineEnd(range, host), before = beside(range, host, -1);
+                if (empty && br && parent === host && (!before || before.nodeName === 'BR' || isLine(before))) br.replaceWith(fold);   // an empty line in a list item: the fold takes its place
+                else host.insertBefore(fold, splitUp(parent, ref, host));
+            }
         }
+        // The words in front of it keep their own line, also when the fold is taken away again.
+        const before = real(fold.previousSibling, -1);
+        if (before && !isLine(before) && before.nodeName !== 'BR') fold.before(document.createElement('br'));
+        else if (before && isLine(before) && before.lastChild?.nodeName === 'BR' && !isEmpty(before)) before.lastChild.remove();
         repair(); caretIn(titleOf(fold), true); show(fold); placeTools();
         root.dispatchEvent(new InputEvent('input', {bubbles: true})); noteEditorHistory.step();
+    }
+
+    /* ---------- lists inside a fold that itself stands in a list item ----------
+       The browser takes every line in there for a part of the outer item: its list commands would take the outer list apart. */
+    const itemFold = node => {const fold = up(node, FOLD); return fold && bodyOf(fold)?.contains(node) && fold.parentElement.closest('li') ? fold : null;};
+    /* The selected lines become items of a list (arrow: with ↳). */
+    function makeList(tag, arrow) {
+        const range = caretRange(), fold = range && itemFold(range.startContainer); if (!fold || up(range.startContainer, 'li') && fold.contains(up(range.startContainer, 'li'))) return false;
+        noteEditorHistory.step();
+        const body = bodyOf(fold); let box = hostOf(range.commonAncestorContainer, body); if (box === body && !lineOf(range.startContainer, body)) splitLines(body); else if (!lineOf(range.startContainer, box)) splitLines(box);
+        const now = caretRange(), at = [now.startContainer, now.startOffset, now.endContainer, now.endOffset];
+        const lines = [...box.children].filter(n => isLine(n) && !n.matches(FOLD + ',ul,ol,table,hr') && now.intersectsNode(n)); if (!lines.length) return true;
+        let list = lines[0].previousElementSibling; if (!(list?.tagName === tag && list.classList.contains('note-arrow-list') === arrow)) {list = document.createElement(tag); lines[0].before(list);}
+        if (arrow) markArrowNoteList(list);
+        for (const line of lines) {const item = document.createElement('li'); item.append(...line.childNodes); if (!item.firstChild) item.append(document.createElement('br')); at.forEach((n, i) => {if (n === line) at[i] = item;}); list.append(item); line.remove();}
+        const next = document.createRange(); next.setStart(at[0], at[1]); next.setEnd(at[2], at[3]); getSelection().removeAllRanges(); getSelection().addRange(next); rememberEditorSelection(); noteEditorHistory.step();
+        return true;
+    }
+    /* ---------- items of a list that has a fold in it, and items inside such a fold ----------
+       The browser moves such items paragraph by paragraph: it leaves out what is folded away and takes the outer list apart.
+       So arrow off / one level more or less is done here; every other list still goes to the browser. */
+    const isList = node => /^(UL|OL)$/.test(node?.tagName || '');
+    function topList(item) {
+        const edge = up(item, FOLD); let top = null;
+        for (let n = item?.parentElement; n && n !== edge && n !== editor(); n = n.parentElement) if (isList(n)) top = n;
+        return top && (itemFold(item) || top.querySelector(FOLD)) ? top : null;
+    }
+    /* The items whose own text is touched by the selection. */
+    function items(first) {
+        const range = caretRange(), top = topList(first); if (!top) return null;
+        if (!range || range.collapsed) return [first];
+        const own = item => {const part = document.createRange(), list = [...item.childNodes].find(isList); part.setStart(item, 0); if (list) part.setEndBefore(list); else part.setEnd(item, item.childNodes.length); return part.compareBoundaryPoints(Range.END_TO_START, range) < 0 && part.compareBoundaryPoints(Range.START_TO_END, range) > 0;};
+        const found = [...top.querySelectorAll('li')].filter(item => up(item, FOLD) === up(first, FOLD) && own(item)); return found.length ? found : [first];
+    }
+    function keepSelection(work) {
+        const range = caretRange(), at = range && [[range.startContainer, range.startOffset], [range.endContainer, range.endOffset]];
+        noteEditorHistory.step(); const moved = work() || new Map();
+        if (at) {
+            const next = document.createRange(), [a, b] = at.map(([node, offset]) => moved.has(node) ? [moved.get(node), 0] : [node, offset]);
+            if (a[0].isConnected && b[0].isConnected) {next.setStart(a[0], Math.min(a[1], a[0].nodeType === 3 ? a[0].data.length : a[0].childNodes.length)); next.setEnd(b[0], Math.min(b[1], b[0].nodeType === 3 ? b[0].data.length : b[0].childNodes.length)); getSelection().removeAllRanges(); getSelection().addRange(next); rememberEditorSelection();}
+        }
+        noteEditorHistory.step(); return true;
+    }
+    /* Items become ordinary lines again; the lists below them stay lists. */
+    function unlist(item) {
+        const list = item && items(item); if (!list) return false;
+        return keepSelection(() => {
+            const moved = new Map();
+            for (const one of list) {
+                let top = null; const edge = up(one, FOLD); for (let n = one.parentElement; n && n !== edge && n !== editor(); n = n.parentElement) if (isList(n)) top = n;
+                if (!top) continue;
+                const parent = one.parentNode; splitUp(parent, one.nextSibling, top.parentNode); const piece = splitUp(parent, one, top.parentNode);
+                let line = null, first = null;
+                for (const node of [...one.childNodes]) {
+                    if (isLine(node)) {piece.before(node); line = null; first ||= node;}
+                    else if (line || !nothing(node)) {if (!line) {line = document.createElement('div'); piece.before(line); first ||= line;} line.append(node);}
+                }
+                if (!first) {first = newLine(); piece.before(first);}
+                moved.set(one, first); piece.remove();
+            }
+            return moved;
+        });
+    }
+    /* One level more (1) or less (-1). */
+    function shift(item, direction) {
+        const list = item && items(item); if (!list) return false;
+        if (direction < 0 && list.some(one => {const outer = one.parentElement.parentElement?.closest('ul,ol'), edge = up(one, FOLD); return !outer || edge && !edge.contains(outer) || !editor().contains(outer);})) return unlist(item);
+        return keepSelection(() => {
+            const chosen = list.filter(one => !list.some(other => other !== one && other.contains(one)));   // what stands below a chosen item comes along
+            for (const one of chosen) {
+                const parent = one.parentNode;
+                if (direction > 0) {
+                    const before = one.previousElementSibling; let inner = isList(before) ? before : [...(before?.children || [])].filter(isList).at(-1);
+                    if (!inner || real(inner.nextSibling, 1)) {
+                        inner = parent.cloneNode(false); inner.removeAttribute('start');
+                        if (before?.tagName === 'LI') before.append(inner); else {const holder = document.createElement('li'); holder.append(inner); one.before(holder);}
+                    }
+                    inner.append(one);
+                } else {
+                    const outer = parent.parentElement.closest('ul,ol');
+                    splitUp(parent, one.nextSibling, outer); const piece = splitUp(parent, one, outer);
+                    if (piece !== one) {piece.before(one); piece.remove();}
+                }
+            }
+        });
+    }
+    /* ● ↔ 1. in such a list */
+    function retag(item, tag) {
+        const top = item && topList(item), list = item?.parentElement; if (!top || !isList(list) || list.tagName === tag) return false;
+        return keepSelection(() => {const made = document.createElement(tag); made.append(...list.childNodes); list.replaceWith(made);});
     }
 
     function start() {
@@ -414,7 +603,7 @@ const noteFolds = (() => {
         window.addEventListener('resize', () => {if (current) placeTools();});
         new MutationObserver(() => {if (!modal.classList.contains('active') && !tools.hidden) {tools.hidden = true; current = null;}}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen};
+    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen, itemFold, makeList, unlist, shift, retag};
 })();
 function insertNoteFold() {noteFolds.insert();}
 noteFolds.start();
