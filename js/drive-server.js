@@ -168,6 +168,17 @@ const noteDriveServer = (() => {
             {method: 'PATCH', headers: {'Content-Type': mime}, body}))).json();
     }
 
+    /* ---------- marks on files ----------
+       Small marks beside a file (done, how many questions, whose turn). Drive shows `appProperties` only to the app that wrote
+       them, and with 保持登入 the token comes from the owner's Apps Script, which is another app than this site's own sign-in.
+       So marks are written to `properties` (every app of the owner sees them) and, for the 小幫手 and tabs from before v59, to
+       `appProperties` as well; `properties` count when both exist. shareMarks() copies the old ones once per device. */
+    const MARKS = 'properties,appProperties';
+    const marksOf = file => ({...file?.appProperties, ...file?.properties});
+    const withMarks = marks => ({properties: marks, appProperties: marks});
+    const setMarks = (id, marks, field = withMarks(marks)) => api('/files/' + encodeURIComponent(id) + '?fields=id',
+        {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(field)});
+
     /* ---------- workspace discovery (replaces script properties) ---------- */
     async function findRoot() {
         const saved = localStorage.getItem('nd-root');
@@ -449,7 +460,7 @@ const noteDriveServer = (() => {
         const id = knownPointer(book); let head = null, wait = 0;
         if (id && pointerSums.has(book.id)) {
             let now = null;
-            try {now = await api('/files/' + encodeURIComponent(id) + '?fields=trashed,sha256Checksum,appProperties');} catch (error) {if (error.status !== 404) throw error;}
+            try {now = await api('/files/' + encodeURIComponent(id) + '?fields=trashed,sha256Checksum,properties');} catch (error) {if (error.status !== 404) throw error;}
             wait = othersTurn(book, now);
             if (!now || now.trashed) forgetPointer(book);
             else if (now.sha256Checksum && now.sha256Checksum === pointerSums.get(book.id)) head = headCache.get(book.id)?.head;
@@ -467,26 +478,26 @@ const noteDriveServer = (() => {
     const TURN_MS = 40000, me = uuid().slice(0, 8), turnSeen = new Map();
     let myTurn = '', askedAt = 0;
     function othersTurn(book, file) {
-        const value = file?.appProperties?.ndTurn || '';
+        const value = file?.properties?.ndTurn || '';
         if (!value || value.startsWith(me + '.')) {turnSeen.delete(book.id); return 0;}
         if (turnSeen.get(book.id)?.value !== value) turnSeen.set(book.id, {value, since: Date.now()});
         return Math.max(0, TURN_MS - (Date.now() - turnSeen.get(book.id).since));
     }
-    const setTurn = (id, value) => api('/files/' + encodeURIComponent(id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: {ndTurn: value}})});
+    const setTurn = (id, value) => setMarks(id, {ndTurn: value});
     async function askTurn(book) {
         guardWrite();
         const id = knownPointer(book);
         if (!id) return {success: true};
         // One at a time: a hand that is already up is never replaced; this device asks again when it is down.
-        const now = await api('/files/' + encodeURIComponent(id) + '?fields=appProperties'), up = now.appProperties?.ndTurn;
+        const now = await api('/files/' + encodeURIComponent(id) + '?fields=properties'), up = now.properties?.ndTurn;
         if (othersTurn(book, now) > 0 || (up && up === myTurn && Date.now() - askedAt < 30000)) return {success: true};
         myTurn = me + '.' + uuid().slice(0, 6); askedAt = Date.now();
         await setTurn(id, myTurn);
         return {success: true};
     }
     async function dropTurn(id, value) {
-        const now = await api('/files/' + encodeURIComponent(id) + '?fields=appProperties');
-        if (now.appProperties?.ndTurn === value) await setTurn(id, null);
+        const now = await api('/files/' + encodeURIComponent(id) + '?fields=properties');
+        if (now.properties?.ndTurn === value) await setTurn(id, null);
     }
     async function endTurn(book) {
         const id = knownPointer(book), mine = myTurn; if (!id || !mine) return {success: true};
@@ -656,7 +667,7 @@ const noteDriveServer = (() => {
 
     /* ---------- 題目暫存區 (questions asked to an AI, waiting to be turned into notes) ----------
        Folder 題目暫存區 in the workspace: one file per item (ask-<id>.json), written by the 小幫手 extension or by this
-       site, so devices never overwrite each other. Marks that change later are outside the text, in appProperties:
+       site, so devices never overwrite each other. Marks that change later are outside the text (see "marks on files"):
        ndTurns = how many questions, ndDone = how many there were when it was dealt with (ndDone >= ndTurns = done). */
     const ASK_FOLDER_NAME = '題目暫存區';
     /* Pictures without a question: sent from the iPhone's photo album (tools/photo-inbox.gs, photo-<group>-<number>.<ext>)
@@ -675,8 +686,28 @@ const noteDriveServer = (() => {
             const first = group[0].f, photos = group.map(p => p.f.id);
             // A picture that arrives after the others were dealt with makes the group open again: nothing is hidden unseen.
             return {fileId: first.id, id: first.id, createdAt: Date.parse(first.createdTime) || 0, sum: 'photos-' + photos.length + '-' + photos.at(-1), turns: 1,
-                done: group.every(p => Number(p.f.appProperties?.ndDone) > 0) ? 1 : 0, photos};
+                done: group.every(p => Number(marksOf(p.f).ndDone) > 0) ? 1 : 0, photos};
         });
+    }
+    /* The 小幫手 (up to 1.1.1) leaves its marks only in appProperties, which this device may not see, and ndSize tells when it
+       has put a longer conversation into the file: then the text itself says how many questions there are. */
+    const ASK_ITEM = /^ask-(?!img-).+\.json$/;
+    async function readMarks(file) {
+        const old = marksOf(file); let marks = {ndSize: String(file.size)};
+        if (!old.ndSize && old.ndTurns) marks = {...old, ...marks};   // saved before v59: the marks are right, only copy them
+        else {
+            const item = JSON.parse(await mediaText(file.id)), turns = Array.isArray(item?.turns) ? item.turns : [];
+            Object.assign(marks, {ndKind: 'ask', ndTurns: String(turns.length || 1), ndSum: file.name.slice(4, -5) + '-' + turns.length + '-' + file.size});
+            const key = old.ndKey || (item.from === 'google-ai' && turns[0] ? await window.NoteAskBox?.keyOf(turns[0]) : ''); if (key) marks.ndKey = key;
+            if (old.ndDone) marks.ndDone = old.ndDone;
+        }
+        file.properties = {...file.properties, ...marks};
+        if (!readOnly) await setMarks(file.id, null, {properties: marks});   // (the 小幫手 compares its own ndSum: leave that alone)
+    }
+    async function askFiles() {
+        const files = (await Promise.all((await askFolderIds(false)).map(id => list("'" + id + "' in parents and trashed=false", 'id,name,mimeType,createdTime,modifiedTime,size,' + MARKS, 'createdTime desc')))).flat();
+        await limit(files.filter(f => ASK_ITEM.test(f.name) && marksOf(f).ndSize !== String(f.size)), f => readMarks(f).catch(() => {}), 4);
+        return files;
     }
     let askFolders = null;
     async function askFolderIds(create) {
@@ -692,10 +723,9 @@ const noteDriveServer = (() => {
     const ask = {
         async list() {
             await ready();
-            const folders = await askFolderIds(false);
-            const files = (await Promise.all(folders.map(id => list("'" + id + "' in parents and trashed=false", 'id,name,mimeType,createdTime,modifiedTime,appProperties', 'createdTime desc')))).flat();
-            return photoGroups(files).concat(files.filter(f => /^ask-(?!img-).+\.json$/.test(f.name)).map(f => ({fileId: f.id, id: f.name.slice(4, -5), createdAt: Date.parse(f.createdTime) || 0,
-                sum: f.appProperties?.ndSum || '', turns: Number(f.appProperties?.ndTurns) || 1, done: Number(f.appProperties?.ndDone) || 0})));
+            const files = await askFiles();
+            return photoGroups(files).concat(files.filter(f => ASK_ITEM.test(f.name)).map(f => {const m = marksOf(f); return {fileId: f.id, id: f.name.slice(4, -5), createdAt: Date.parse(f.createdTime) || 0,
+                sum: m.ndSum || '', turns: Number(m.ndTurns) || 1, done: Number(m.ndDone) || 0};}));
         },
         async read(fileId) {await ready(); return JSON.parse(await mediaText(fileId));},
         async picture(fileId) {await ready(); return mediaBlob(fileId);},
@@ -704,24 +734,24 @@ const noteDriveServer = (() => {
         async save(item, pictures = [], {key = item.id} = {}) {
             await ready(); guardWrite();
             const parents = [(await askFolderIds(true))[0]];
-            const files = (await Promise.all((await askFolderIds(false)).map(id => list("'" + id + "' in parents and trashed=false", 'id,name,appProperties', 'createdTime desc')))).flat();
-            const old = files.find(f => f.appProperties?.ndKind === 'ask' && f.appProperties.ndKey === key);
-            if (old && Number(old.appProperties.ndTurns) >= item.turns.length) return {fileId: old.id, state: 'same'};
+            const old = (await askFiles()).find(f => ASK_ITEM.test(f.name) && marksOf(f).ndKey === key);
+            if (old && Number(marksOf(old).ndTurns) >= item.turns.length) return {fileId: old.id, state: 'same'};
             for (const [n, p] of pictures.entries()) {
                 const file = await createFile({name: 'ask-img-' + item.id + '-' + (n + 1) + (p.blob.type === 'image/png' ? '.png' : '.jpg'), parents, mimeType: p.blob.type || 'image/jpeg'}, p.blob, p.blob.type || 'image/jpeg', 'id');
                 item.turns[p.turn].images[p.index].file = file.id;
             }
-            const marks = {ndKind: 'ask', ndKey: key, ndTurns: String(item.turns.length), ndSum: item.id + '-' + item.turns.length};
+            const text = JSON.stringify(old ? {...item, id: old.name.slice(4, -5)} : item);
+            const marks = {ndKind: 'ask', ndKey: key, ndTurns: String(item.turns.length), ndSum: item.id + '-' + item.turns.length, ndSize: String(enc.encode(text).length)};
             if (old) {
-                await replaceContent(old.id, JSON.stringify({...item, id: old.name.slice(4, -5)}), 'application/json');
-                await api('/files/' + encodeURIComponent(old.id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: marks})});
+                await replaceContent(old.id, text, 'application/json');
+                await setMarks(old.id, marks);
                 return {fileId: old.id, state: 'updated'};
             }
-            return {fileId: (await createFile({name: 'ask-' + item.id + '.json', parents, mimeType: 'application/json', appProperties: marks}, JSON.stringify(item), 'application/json', 'id')).id, state: 'added'};
+            return {fileId: (await createFile({name: 'ask-' + item.id + '.json', parents, mimeType: 'application/json', ...withMarks(marks)}, text, 'application/json', 'id')).id, state: 'added'};
         },
         async mark(fileIds, done) {
             await ready(); guardWrite();
-            for (const fileId of [fileIds].flat()) await api('/files/' + encodeURIComponent(fileId) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({appProperties: {ndDone: String(done)}})});
+            for (const fileId of [fileIds].flat()) await setMarks(fileId, {ndDone: String(done)});
         },
         async trash(fileIds) {await ready(); for (const id of fileIds) await trashFile(id).catch(error => {if (error.status !== 404) throw error;});}
     };
@@ -745,9 +775,9 @@ const noteDriveServer = (() => {
     async function listBackups(book) {
         const folder = await backupFolder(false);
         if (!folder) return [];
-        const files = await list("'" + folder + "' in parents and name contains 'backup-" + q(book.id) + "-' and trashed=false", 'id,name,createdTime,appProperties', 'createdTime desc', 100);
-        return files.filter(f => f.name.startsWith('backup-' + book.id + '-')).map(f => ({id: f.id, name: f.name, createdTime: f.appProperties?.ndCreatedAt || f.createdTime,
-            count: Number(f.appProperties?.ndCount || 0), kind: f.appProperties?.ndKind || 'weekly'}));
+        const files = await list("'" + folder + "' in parents and name contains 'backup-" + q(book.id) + "-' and trashed=false", 'id,name,createdTime,' + MARKS, 'createdTime desc', 100);
+        return files.filter(f => f.name.startsWith('backup-' + book.id + '-')).map(f => ({f, m: marksOf(f)})).map(({f, m}) => ({id: f.id, name: f.name, createdTime: m.ndCreatedAt || f.createdTime,
+            count: Number(m.ndCount || 0), kind: m.ndKind || 'weekly'}));
     }
     function backupNow(book, kind = 'manual') {
         return serialize(async () => {
@@ -757,7 +787,7 @@ const noteDriveServer = (() => {
             const folder = await backupFolder(true), now = new Date();
             const day = new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
             await createFile({name: 'backup-' + book.id + '-' + day + '-' + head.revision.slice(0, 8) + '.json', parents: [folder], mimeType: 'application/json',
-                appProperties: {ndApp: APP, ndKind: kind, ndCount: String(head.count || 0), ndRevision: head.revision, ndCreatedAt: now.toISOString()}},
+                ...withMarks({ndApp: APP, ndKind: kind, ndCount: String(head.count || 0), ndRevision: head.revision, ndCreatedAt: now.toISOString()})},
                 JSON.stringify({format: APP, kind: 'backup', book: book.id, createdAt: now.toISOString(), head}), 'application/json', 'id');
             const backups = await listBackups(book);
             await limit(backups.slice(KEEP_BACKUPS), b => trashFile(b.id), 4);   // to Drive trash, recoverable for 30 days
@@ -961,14 +991,14 @@ const noteDriveServer = (() => {
     /* ---------- Images dragged in from other websites (Yamol, Google Images, ...).
        Browsers may not read another site's image bytes, so a small Apps Script proxy owned
        by the user downloads them (tools/image-proxy.gs). The proxy only serves the owner:
-       it checks this site's Google sign-in token before fetching anything. ---------- */
+       it checks this site's Google sign-in token (or the key of a device that stays signed in) before fetching anything. ---------- */
     async function externalImage(url) {
         const proxy = window.NOTE_SITE_CONFIG?.imageProxyUrl;
         if (!proxy) throw fail('圖片代理尚未設定；圖片連結與筆記都會保留。截圖貼上或「複製圖片」再貼上仍可使用。', 'EXTERNAL_IMAGE_PROXY', false);
         let response;
         try {
             response = await fetch(proxy, {method: 'POST', credentials: 'omit', redirect: 'follow',
-                headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({url, token: await noteAuth.getToken()})});
+                headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(noteAuth.keepKey() ? {url, device: noteAuth.keepKey()} : {url, token: await noteAuth.getToken()})});
         } catch (_) {throw fail('無法連到圖片代理，請檢查網路；圖片連結仍保留。', 'EXTERNAL_IMAGE_PROXY');}
         if (!response.ok) throw fail('圖片代理回覆 ' + response.status + '；圖片連結仍保留。', 'EXTERNAL_IMAGE_PROXY');
         let value;
@@ -976,6 +1006,17 @@ const noteDriveServer = (() => {
         catch (_) {throw fail('圖片代理回覆格式不正確（請確認部署的存取權是「所有人」）。', 'EXTERNAL_IMAGE_PROXY', false);}
         if (!value?.success) throw fail(value?.error || '圖片讀取失敗。', value?.code || 'EXTERNAL_IMAGE_HTTP', value?.retryable !== false);
         return value;
+    }
+
+    /* Before this device changes to 保持登入: marks only the site's own sign-in can see are copied to where every sign-in
+       sees them. Only what is missing is written, so it can run any number of times. */
+    async function shareMarks() {
+        await ready(); if (readOnly) return 0;
+        const folders = [...await askFolderIds(false), await backupFolder(false)].filter(Boolean);
+        const files = (await Promise.all(folders.map(id => list("'" + id + "' in parents and trashed=false", 'id,' + MARKS)))).flat();
+        const todo = files.map(f => [f.id, Object.fromEntries(Object.entries(f.appProperties || {}).filter(([k]) => /^nd/.test(k) && !(k in (f.properties || {}))))]).filter(([, marks]) => Object.keys(marks).length);
+        await limit(todo, ([id, marks]) => setMarks(id, null, {properties: marks}), 4);
+        return todo.length;
     }
 
     /* ---------- entry point ---------- */
@@ -1051,6 +1092,6 @@ const noteDriveServer = (() => {
         return root;
     }
     function setReadOnly(value) {readOnly = !!value;}
-    return {initialize, call, uploadBlob, downloadBlob, setReadOnly, isReadOnly: () => readOnly, rootJsonRead, rootJsonUpdate, rootJsonTrash, ask,
+    return {initialize, call, uploadBlob, downloadBlob, setReadOnly, isReadOnly: () => readOnly, rootJsonRead, rootJsonUpdate, rootJsonTrash, ask, shareMarks,
         forgetPages: keys => keys.length ? pageCache.forget(keys) : Promise.resolve()};   // copies on this device only
 })();

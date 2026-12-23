@@ -8724,27 +8724,27 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
  * The checking and merging is done in 60-persistence.js. */
 const noteCloudNews = (() => {
     'use strict';
-    let box = null, timer = 0, onClick = null, dismissed = new Set(), current = new Set(), kind = '';
+    let box = null, timer = 0, onClick = null, onClose = null, dismissed = new Set(), current = new Set(), kind = '';
     function element() {
         if (box) return box;
         box = document.createElement('div');
         box.id = 'note-cloud-news'; box.hidden = true; box.setAttribute('role', 'status');
         box.innerHTML = '<button type="button" class="cloud-news-main"><span class="cloud-news-text"></span><span class="cloud-news-action"></span></button><button type="button" class="cloud-news-close" aria-label="關閉提示">×</button>';
         box.querySelector('.cloud-news-main').addEventListener('click', () => onClick?.());
-        box.querySelector('.cloud-news-close').addEventListener('click', () => {dismissed = current; hide();});
+        box.querySelector('.cloud-news-close').addEventListener('click', () => {if (onClose) onClose(); else dismissed = current; hide();});
         document.body.append(box);
         return box;
     }
-    function display(text, action = '', click = null, {title = '', seconds = 0, type = ''} = {}) {
+    function display(text, action = '', click = null, {title = '', seconds = 0, type = '', close = null} = {}) {
         const el = element();
-        clearTimeout(timer); onClick = click; kind = type;
+        clearTimeout(timer); onClick = click; onClose = close; kind = type;
         el.querySelector('.cloud-news-text').textContent = text;
         el.querySelector('.cloud-news-action').textContent = action;
         const main = el.querySelector('.cloud-news-main'); main.disabled = !click; main.title = title;
         el.dataset.type = type; el.hidden = false;
         if (seconds) timer = setTimeout(hide, seconds * 1000);
     }
-    function hide() {clearTimeout(timer); onClick = null; kind = ''; if (box) box.hidden = true;}
+    function hide() {clearTimeout(timer); onClick = onClose = null; kind = ''; if (box) box.hidden = true;}
     const short = title => title.length > 12 ? title.slice(0, 12) + '…' : title;
     const names = news => [...news.added, ...news.updated].map(n => n.title).slice(0, 10).join('\n');
     function wording(news) {
@@ -8790,7 +8790,17 @@ const noteCloudNews = (() => {
     }
     const say = text => display(text, '', null, {seconds: 8, type: 'done'});
     const isShown = () => kind === 'news' && !!box && !box.hidden;
-    return {show, applied, clash, say, outdated, isShown, hide: () => {if (kind === 'news') hide();}};
+    /* 保持登入 (js/keep-login.js): one question, only while nothing else is shown and no window is open. */
+    function askToStay(start, never) {
+        if ((box && !box.hidden) || document.querySelector('.modal-overlay.active')) {setTimeout(() => askToStay(start, never), 5000); return;}
+        const question = () => display('要讓這台裝置一直保持登入嗎？公用電腦請按 ×', '保持登入', async () => {
+            display('設定中…', '', null, {type: 'busy-keep'});
+            try {await start(); display('好了，這台裝置以後不用再登入 Google', '', null, {seconds: 8, type: 'keep'});}
+            catch (error) {display('還沒設定成功：' + error.message, '再試一次', question, {type: 'keep'});}
+        }, {type: 'keep', close: never});
+        question();
+    }
+    return {show, applied, clash, say, outdated, isShown, askToStay, hide: () => {if (kind === 'news') hide();}};
 })();
 /* Source: 70-workspace-and-pagination.js */
 function initializeDriveWorkspace(){

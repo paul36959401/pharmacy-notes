@@ -8,7 +8,7 @@
     const fromGoogle = !!window.opener && location.hash === '#google';
     const googlePage = origin => /^https:\/\/www\.google\.[a-z.]{2,7}$/.test(origin);
     let driveReady = null;
-    noteAuth.loadLibrary().catch(() => {});   // so that the sign-in window can open straight from a tap
+    if (!noteAuth.keepKey()) noteAuth.loadLibrary().catch(() => {});   // so that the sign-in window can open straight from a tap
     noteDriveServer.setReadOnly(localStorage.getItem('nd-allow-write') === '0');
 
     function drive() {

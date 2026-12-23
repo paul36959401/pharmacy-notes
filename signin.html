@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="ask-page">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
+<title>保持登入｜藥學筆記雲端</title>
+<link rel="stylesheet" href="css/ask.css?v=2026-12-23-pages-v59">
+<script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';}catch(e){}</script>
+</head>
+<body data-page="signin">
+<main>
+  <h1>保持登入</h1>
+  <section id="keep-card" class="ask-card" role="status" aria-live="polite">
+    <p id="keep-text">正在檢查…</p>
+    <div id="keep-actions" class="ask-form-actions"></div>
+  </section>
+  <details id="keep-setup" class="ask-card" data-no-renew>
+    <summary>設定步驟（用電腦做，只要一次）</summary>
+    <p>你的 Google 帳號裡已經有一支小程式，負責抓阿摩和 Google 的圖片。把它換成新版，它就會順便幫忙續約登入。</p>
+    <ol>
+      <li>按這裡：<button type="button" id="keep-copy" class="ask-button ask-main">複製小程式</button><span id="keep-copied" role="status"></span></li>
+      <li>打開 <a href="https://script.google.com/home" target="_blank" rel="noopener noreferrer">Google Apps Script 的專案清單</a>（要用<b>存放筆記的那個 Google 帳號</b>），點開抓圖片的那一支。
+        <p class="keep-which"><b>認法：</b>打開後，程式最上面第一行寫著「<b>筆記圖片代理</b>」。<br>如果寫的是「從 iPhone 相簿把圖片直接丟進…」，那是另一支，<b>不要改它</b>。</p></li>
+      <li>點一下寫程式的地方 → <b>Ctrl+A</b> 全選 → <b>Ctrl+V</b> 貼上 → <b>Ctrl+S</b> 儲存。</li>
+      <li>按上面的「<b>執行</b>」（旁邊的選單要是 <b>checkSetup</b>）→「<b>審查權限</b>」→ 選你的帳號。看到「Google 尚未驗證這個應用程式」時：按「<b>進階</b>」→「<b>前往…（不安全）</b>」。有方格就<b>全部打勾</b> →「<b>繼續</b>」或「<b>允許</b>」。這是你自己的小程式，所以 Google 沒有驗證過。</li>
+      <li>下面的「執行記錄」出現「<b>✅ 可以了！</b>」。如果是 ❌，照後面寫的做，再按一次「執行」。</li>
+      <li>右上角「<b>部署</b>」→「<b>管理部署作業</b>」→ 鉛筆 ✎ →「版本」選「<b>新版本</b>」→「<b>部署</b>」。（<b>不要</b>按「新增部署作業」，那樣網址會變，抓圖片會壞掉。）</li>
+      <li>回到這一頁：<button type="button" id="keep-again" class="ask-button">我做好了，檢查看看</button></li>
+    </ol>
+  </details>
+  <section class="ask-card">
+    <h2>設定好以後</h2>
+    <ul>
+      <li>每台裝置（電腦、手機）只要按一次「保持登入」，以後打開就直接是筆記，不會再跳 Google 視窗。</li>
+      <li><b>公用電腦不要按。</b>保持登入的裝置，任何人打開都看得到你的筆記。</li>
+      <li>裝置不見了：用另一台打開這一頁，按「登出其他裝置」。</li>
+      <li>一年沒用的裝置會自動登出。</li>
+    </ul>
+  </section>
+  <p class="ask-links"><a href="./">回到筆記網站 →</a></p>
+</main>
+<script src="js/config.js?v=2026-12-23-pages-v59"></script>
+<script src="js/auth.js?v=2026-12-23-pages-v59"></script>
+<script src="js/drive-server.js?v=2026-12-23-pages-v59"></script>
+<script src="js/ask-box.js?v=2026-12-23-pages-v59"></script>
+<script src="js/keep-login.js?v=2026-12-23-pages-v59"></script>
+<script src="js/signin-page.js?v=2026-12-23-pages-v59"></script>
+</body>
+</html>

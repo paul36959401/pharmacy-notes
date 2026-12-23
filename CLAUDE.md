@@ -103,6 +103,19 @@
   on open from the layout size (offsetHeight minus padding; not getBoundingClientRect, the opening zoom animation would
   shrink it) and clears them on close; the 找不到 line is absolutely positioned inside `.category-search`.
 
+- 保持登入 (v59; `js/auth.js`, `js/keep-login.js`, `signin.html` + `js/signin-page.js`, the owner's Apps Script `tools/image-proxy.gs`): a
+  device that was allowed once keeps a random key (localStorage `nd-keep-v1`); the script stores only its SHA-256 (script property
+  `device-…`) and answers `{action: 'token'}` with its OWN access token (`ScriptApp.getOAuthToken()`), so no client secret, no refresh token
+  and no publishing in the Google console. `hasToken()` = usable without a Google window (valid token OR key); `hasValidToken()` = a token now.
+  - That token belongs to another app (the script's project) than the site's client id. Drive shows `appProperties` per app, so every mark
+    goes through `marksOf` / `withMarks` / `setMarks` (`properties` first, `appProperties` for old readers): never read or write
+    `appProperties` directly. `shareMarks()` copies old marks before a device changes over; `readMarks()` handles items of the 小幫手.
+  - NEVER call Google's `revoke` with that token: it would take away the script's own permission (all devices, and picture fetching).
+  - `start()` tries the new token on the notes folder first; when anything fails, the usual sign-in stays. When the script is down, the banner
+    「重新連線」 offers the usual window and it goes on trying quietly.
+  - `pair` / `status` need a token of the site's client id AND the owner's address. When `image-proxy.gs` changes, the owner pastes it again and
+    deploys a new version of the SAME deployment (same as photo-inbox.gs). Test: `node test/keep-login.mjs` (all must PASS; runs the real .gs).
+
 - Several devices at once (the owner's top requirement: computer, phone and Claude may edit at the same time and nothing
   typed may be lost):
   - `nd-pointer-<book>.json` in Drive holds the current version incl. its whole index (`head`); every version lists the ones

@@ -161,12 +161,12 @@ html.ask-page[data-theme="dark"] img {filter: invert(1) hue-rotate(180deg);}
 .ask-card {margin-bottom: 12px; padding: 14px 16px; border: 1px solid #dbe4df; border-radius: 14px; background: #fff; line-height: 1.75;}
 .ask-card[hidden] {display: none;}
 .ask-card > p {margin: 0 0 8px;}
-#ask-result {border-width: 2px;}
-#ask-result[data-state="ok"] {border-color: #6fbf9b; background: #f0faf5;}
-#ask-result[data-state="wait"] {border-color: #ecc77a; background: #fffaf0;}
-#ask-result-text {margin: 0; font-size: 1.05rem; font-weight: 600; white-space: pre-line; overflow-wrap: anywhere;}
-#ask-result-actions:not(:empty) {margin-top: 12px; justify-content: stretch;}
-#ask-result-actions .ask-button {flex: 1; min-height: 48px; font-size: 1rem;}
+:is(#ask-result, #keep-card) {border-width: 2px;}
+:is(#ask-result, #keep-card)[data-state="ok"] {border-color: #6fbf9b; background: #f0faf5;}
+:is(#ask-result, #keep-card)[data-state="wait"] {border-color: #ecc77a; background: #fffaf0;}
+:is(#ask-result-text, #keep-text) {margin: 0; font-size: 1.05rem; font-weight: 600; white-space: pre-line; overflow-wrap: anywhere;}
+:is(#ask-result-actions, #keep-actions):not(:empty) {margin-top: 12px; justify-content: stretch;}
+:is(#ask-result-actions, #keep-actions) .ask-button {flex: 1; min-height: 48px; font-size: 1rem;}
 #ask-line-list {margin: 0; padding-left: 1.3em;}
 .ask-page body[data-receiving] .ask-links, .ask-page body[data-from-google] :is(#ask-paste, #ask-setup, #photo-setup) {display: none;}   /* only the result */
 .ask-page summary {font-weight: 700; cursor: pointer;}
@@ -175,7 +175,12 @@ html.ask-page[data-theme="dark"] img {filter: invert(1) hue-rotate(180deg);}
 .ask-page .ask-form-actions .ask-button {min-height: 46px;}
 .ask-muted {color: #71827a; font-size: .88rem;}
 #photo-setup h2 {margin: 18px 0 8px; color: #1f4d42;}
-#photo-setup > p {margin: 8px 0;}
+#photo-setup > p, #keep-setup > p {margin: 8px 0;}
+#keep-setup .ask-button {min-height: 38px; margin: 2px 0;}
+.keep-which {margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; background: #fff7e6; color: #7a5200; font-size: .92rem;}
+.ask-card > ul {margin: 0; padding-left: 1.3em;}
+.ask-card > ul li {margin-bottom: 4px;}
+#keep-setup a {color: #0f766e; font-weight: 700;}
 #photo-setup a {color: #0f766e; font-weight: 700;}
 .photo-blocks {display: grid; gap: 6px; max-width: 340px; margin: 0 0 14px; padding: 12px; border-radius: 14px; background: #eef2f0; font-size: .92rem; line-height: 1.7;}
 .photo-blocks > div {padding: 7px 12px; border-radius: 10px; background: #fff;}

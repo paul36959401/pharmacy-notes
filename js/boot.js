@@ -25,6 +25,7 @@
         panel.hidden = false; gate.hidden = true;
     }
     document.getElementById('drive-start-reload').onclick = () => location.reload();
+    document.getElementById('drive-keep').onclick = () => window.open('signin.html', 'nd-signin');
 
     function readOnlyBanner() {
         // Verification is finished (2026-11-16), so editing is on by default. Setting
@@ -52,6 +53,7 @@
         await window.noteDriveStart();
         window.noteDriveStartupComplete = true;
         cacheLoadedFiles();
+        setTimeout(() => void noteKeepLogin.offer((start, never) => noteCloudNews.askToStay(start, never)), 12000);
     }
 
     /* Home-screen app + offline: the service worker keeps the site's own files on this device. */
@@ -129,7 +131,7 @@
         return;
     }
     if (navigator.onLine === false && localStorage.getItem('nd-root')) {offlineStart().catch(startupError); return;}
-    noteAuth.loadLibrary().catch(error => say(error.message));
+    if (!noteAuth.keepKey()) noteAuth.loadLibrary().catch(error => say(error.message));   // 保持登入 needs no Google window
     gateButton.onclick = () => signIn(localStorage.getItem('nd-login-hint') ? '' : 'consent');
     if (noteAuth.hasToken()) (localStorage.getItem('nd-root') ? quickStart() : afterSignIn()).catch(startupError);
     else say('用你的 Google 帳號登入，網站會直接讀取你 Google Drive 裡的筆記。', '用 Google 登入');

@@ -1,24 +1,49 @@
-/* 筆記圖片代理（給 GitHub Pages 版筆記網站用）
+/* 筆記網站的小程式（給 GitHub Pages 版筆記網站用）
  *
- * 用途：把「從阿摩、Google 圖片或其他網站拖進筆記的圖片」下載下來，交給筆記網站存進你的 Google Drive。
- * 瀏覽器不能直接讀別的網站的圖片內容，所以需要這個小代理幫忙。
+ * 做兩件事：
+ *  1. 抓圖片：把「從阿摩、Google 圖片或其他網站拖進筆記的圖片」下載下來，交給筆記網站存進你的 Google Drive。
+ *     （瀏覽器不能直接讀別的網站的圖片內容，所以需要它幫忙。）
+ *  2. 保持登入：你按過「保持登入」的裝置，每小時自動向這裡換一次新的登入憑證，不用再跳 Google 視窗。
+ *
+ * 第一次設定／更新：貼上全部的程式 → 儲存 → 按上面的「執行」（跑 checkSetup）→ 允許 → 下面出現 ✅
+ *   → 部署 → 管理部署作業 → 鉛筆 → 版本選「新版本」→ 部署。（網址不會變）
  *
  * 安全：
- *  - 只替「這個 Apps Script 的擁有者本人」服務：每次請求都要附上筆記網站的 Google 登入憑證，
- *    代理會向 Google 確認憑證屬於本人、而且是發給筆記網站的，才會幫忙下載。
- *  - 不讀寫你的 Google Drive，也不碰筆記資料；憑證只用來確認身分。
- *  - 只回傳真正的圖片（檢查檔案開頭），最大 16 MB。
+ *  - 只替「這個小程式的擁有者本人」服務。裝置第一次要保持登入時，必須先在筆記網站用你的 Google 帳號登入，
+ *    這裡會向 Google 確認是你本人、而且是筆記網站發出的，才記住那台裝置。
+ *  - 每台裝置有自己的鑰匙（隨機、猜不到），這裡只存鑰匙的指紋，不存鑰匙本身。
+ *  - 一年沒用的裝置會自動忘記；筆記網站的「保持登入」那一頁可以登出這台或其他全部裝置。
+ *  - 想全部停掉：Google 帳戶 → 安全性 → 第三方應用程式與服務，移除這個小程式的存取權。
+ *  - 抓圖片只回傳真正的圖片（檢查檔案開頭），最大 16 MB。
  *
- * 部署：部署 → 新增部署作業 → 網頁應用程式；執行身分「我」；存取權「所有人」。
+ * 部署：網頁應用程式；執行身分「我」；誰可以存取「所有人」。
  */
+/* 按「執行」就是跑這個：允許權限，並檢查「保持登入」能不能用。 */
+function checkSetup() {
+  var state = ready_();
+  if (state === 'READY') console.log('✅ 可以了！接著按右上角「部署」→「管理部署作業」→ 鉛筆 → 版本選「新版本」→「部署」。');
+  else if (state === 'DRIVE_API') console.log('❌ 還差一步：左邊「服務」旁邊的 ＋ → 選「Google Drive API」→「新增」，再按一次「執行」。');
+  else console.log('❌ 還沒有允許使用 Google 雲端硬碟。請再按一次「執行」，視窗跳出來時按「允許」。（' + state + '）');
+}
+
 var NOTE_SITE_CLIENT_ID = '763409300868-6vuidharbkm839vkag59kft4h1a02c6m.apps.googleusercontent.com';
+var DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+var DEVICE_PREFIX = 'device-', DEVICE_DAYS = 365, MAX_DEVICES = 20;
 
 function doPost(e) {
   var out;
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    checkCaller_(body.token);
-    out = fetchImage_(body.url);
+    switch (body.action || 'image') {
+      case 'image':
+        if (body.device) device_(body.device); else checkCaller_(body.token);
+        out = fetchImage_(body.url); break;
+      case 'status': checkCaller_(body.token); out = {success: true, keep: 1, state: ready_()}; break;
+      case 'pair': checkCaller_(body.token); out = pair_(body.device, body.name); break;
+      case 'token': out = token_(body.device); break;
+      case 'forget': out = forget_(body.device, body.others === true); break;
+      default: throw fail_('不支援的動作。', 'ACTION', false);
+    }
   } catch (err) {
     out = {success: false, code: err.code || 'EXTERNAL_IMAGE', error: String(err.message || err).slice(0, 300), retryable: err.retryable !== false};
   }
@@ -26,23 +51,80 @@ function doPost(e) {
 }
 
 function doGet() {
-  return ContentService.createTextOutput(JSON.stringify({success: true, service: 'note-image-proxy'})).setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify({success: true, service: 'note-image-proxy', keep: 1})).setMimeType(ContentService.MimeType.JSON);
 }
 
-/* Only the owner, signed in on the notes website, may use the proxy. */
+/* Never called. Apps Script reads the code to find out which permission it has to ask for: this line = Google Drive. */
+function drivePermission_() {DriveApp.createFile('', '');}
+
+/* ---------- 保持登入 ---------- */
+function tokenInfo_(token) {
+  var info = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(token), {muteHttpExceptions: true});
+  return info.getResponseCode() === 200 ? JSON.parse(info.getContentText()) : null;
+}
+
+/* Can this script's own permission really be used for the notes? */
+function ready_() {
+  var token = ScriptApp.getOAuthToken(), info = tokenInfo_(token);
+  if (!info || String(info.scope || '').split(' ').indexOf(DRIVE_SCOPE) < 0) return 'DRIVE_SCOPE';
+  var about = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {headers: {Authorization: 'Bearer ' + token}, muteHttpExceptions: true});
+  return about.getResponseCode() === 200 ? 'READY' : 'DRIVE_API';
+}
+
+function print_(key) {
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)) throw fail_('這台裝置還沒有設定保持登入。', 'DEVICE_UNKNOWN', false);
+  return DEVICE_PREFIX + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key).map(function (v) {var h = ((v + 256) % 256).toString(16); return h.length < 2 ? '0' + h : h;}).join('');
+}
+
+/* The device this key belongs to; an unknown or forgotten key stops here. */
+function device_(key) {
+  var props = PropertiesService.getScriptProperties(), name = print_(key), saved = props.getProperty(name);
+  if (!saved) throw fail_('這台裝置還沒有設定保持登入，或已經登出。', 'DEVICE_UNKNOWN', false);
+  var device = JSON.parse(saved), now = Date.now();
+  if (now - device.seen > DEVICE_DAYS * 86400000) {props.deleteProperty(name); throw fail_('這台裝置太久沒有使用，已經登出。', 'DEVICE_UNKNOWN', false);}
+  if (now - device.seen > 86400000) {device.seen = now; props.setProperty(name, JSON.stringify(device));}
+  return name;
+}
+
+function pair_(key, label) {
+  var state = ready_();
+  if (state !== 'READY') throw fail_('小程式還沒有允許使用 Google 雲端硬碟。', state, false);
+  var props = PropertiesService.getScriptProperties(), name = print_(key), now = Date.now(), all = props.getProperties();
+  var others = Object.keys(all).filter(function (k) {return k.indexOf(DEVICE_PREFIX) === 0;})
+    .map(function (k) {return {k: k, seen: Number(JSON.parse(all[k]).seen) || 0};}).sort(function (a, b) {return a.seen - b.seen;});
+  while (others.length >= MAX_DEVICES) props.deleteProperty(others.shift().k);
+  props.setProperty(name, JSON.stringify({name: String(label || '').slice(0, 60), at: now, seen: now}));
+  return {success: true};
+}
+
+function token_(key) {
+  device_(key);
+  var token = ScriptApp.getOAuthToken(), info = tokenInfo_(token);
+  if (!info || String(info.scope || '').split(' ').indexOf(DRIVE_SCOPE) < 0) throw fail_('小程式還沒有允許使用 Google 雲端硬碟。', 'DRIVE_SCOPE', false);
+  return {success: true, token: token, expiresIn: Number(info.expires_in) || 0};
+}
+
+function forget_(key, others) {
+  var props = PropertiesService.getScriptProperties(), mine = device_(key), count = 0;
+  Object.keys(props.getProperties()).forEach(function (k) {
+    if (k.indexOf(DEVICE_PREFIX) === 0 && (others ? k !== mine : k === mine)) {props.deleteProperty(k); count++;}
+  });
+  return {success: true, count: count};
+}
+
+/* Only the owner, signed in on the notes website. */
 function checkCaller_(token) {
   if (typeof token !== 'string' || token.length < 20 || token.length > 4096) throw fail_('缺少登入憑證，請重新整理筆記網站。', 'PROXY_AUTH', false);
   var cache = CacheService.getScriptCache();
   var key = 'ok-' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token));
   if (cache.get(key)) return;
-  var info = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(token), {muteHttpExceptions: true});
-  if (info.getResponseCode() !== 200) throw fail_('登入憑證已過期，請在筆記網站重新連線。', 'PROXY_AUTH', false);
-  var data = JSON.parse(info.getContentText());
+  var data = tokenInfo_(token);
+  if (!data) throw fail_('登入憑證已過期，請在筆記網站重新連線。', 'PROXY_AUTH', false);
   if (data.aud !== NOTE_SITE_CLIENT_ID && data.azp !== NOTE_SITE_CLIENT_ID) throw fail_('登入憑證不是筆記網站發出的。', 'PROXY_AUTH', false);
   var about = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {headers: {Authorization: 'Bearer ' + token}, muteHttpExceptions: true});
   if (about.getResponseCode() !== 200) throw fail_('無法確認登入身分。', 'PROXY_AUTH', false);
   var email = String(JSON.parse(about.getContentText()).user.emailAddress || '').toLowerCase();
-  if (!email || email !== String(Session.getEffectiveUser().getEmail()).toLowerCase()) throw fail_('這個圖片代理只供擁有者本人使用。', 'PROXY_AUTH', false);
+  if (!email || email !== String(Session.getEffectiveUser().getEmail()).toLowerCase()) throw fail_('這個小程式只供擁有者本人使用。', 'PROXY_AUTH', false);
   cache.put(key, '1', Math.max(60, Math.min(1800, Number(data.expires_in || 0) - 60)));
 }
 

@@ -1487,7 +1487,7 @@
     window.noteShopping = {state, merge, compactItem, serialize};   // for the tests
     if (!config.clientId) {say('網站還沒設定 Google 登入（config.js 的 clientId 是空的）。'); return;}
     if (navigator.onLine === false) {void offlineStart(); return;}
-    noteAuth.loadLibrary().catch(error => say(error.message));
+    if (!noteAuth.keepKey()) noteAuth.loadLibrary().catch(error => say(error.message));
     gateButton.onclick = () => signIn(localStorage.getItem('nd-login-hint') ? '' : 'consent');
     if (noteAuth.hasToken()) start().catch(error => say(error.message, '再試一次'));
     else say('用你的 Google 帳號登入，網站會直接讀取你 Google Drive 裡的購物紀錄。', '用 Google 登入');

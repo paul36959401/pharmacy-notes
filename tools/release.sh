@@ -9,9 +9,9 @@ if ! grep -q "\"version\": \"v$((n+1))\"" assets/manual.json; then
   echo "Add the v$((n+1)) entry (user-facing, 繁體中文) to assets/manual.json changelog first; update the features/Q&A if needed." >&2
   exit 1
 fi
-sed -i -E "s/[0-9]{4}-[0-9]{2}-[0-9]{2}-$old/$day-$new/g" index.html shopping.html ask.html js/config.js
+sed -i -E "s/[0-9]{4}-[0-9]{2}-[0-9]{2}-$old/$day-$new/g" index.html shopping.html ask.html signin.html js/config.js
 node tools/build.mjs >/dev/null
-cp -r .gitignore CLAUDE.md README.md index.html shopping.html ask.html manifest.webmanifest sw.js js css assets extension src tools test /home/claude/pharmacy-notes/
+cp -r .gitignore CLAUDE.md README.md index.html shopping.html ask.html signin.html manifest.webmanifest sw.js js css assets extension src tools test /home/claude/pharmacy-notes/
 rm -f /home/claude/pharmacy-notes/test/.seed.json
 cd /home/claude/pharmacy-notes && git add -A && git commit -q -m "$1
 

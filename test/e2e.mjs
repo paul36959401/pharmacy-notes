@@ -140,6 +140,7 @@ try {
     await context.route('https://script.google.com/macros/s/TEST/exec', async route => {
         const body = JSON.parse(route.request().postData() || '{}'); proxied.push(body); await new Promise(r => setTimeout(r, 1500));
         if (!body.token) return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({success: false, error: 'no token'})});
+        if (!body.url) return route.fulfill({status: 200, contentType: 'application/json', headers: {'access-control-allow-origin': '*'}, body: JSON.stringify({success: false, code: 'EXTERNAL_IMAGE_URL', error: '圖片網址格式不正確。'})});   // 保持登入 asks the script what it can do; this one is the old script
         if (body.url.includes('blocked')) return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({success: false, code: 'EXTERNAL_IMAGE_HTTP', error: '來源網站限制', retryable: false})});
         route.fulfill({status: 200, contentType: 'application/json', headers: {'access-control-allow-origin': '*'}, body: JSON.stringify({success: true, mime: 'image/png', bytes: fullPng.length, key: drive.sha(fullPng), data: fullPng.toString('base64')})});
     });
@@ -1288,20 +1289,20 @@ try {
             'a note from another device is announced by name after ' + first + ' ms; × keeps quiet about it; the sync panel shows both counts and updates: ' + JSON.stringify({before, after}));
         const calls = []; const watch = r => {if (/googleapis\.com/.test(r.url()) && r.method() !== 'OPTIONS') calls.push(decodeURIComponent(r.url()));};
         await page.waitForTimeout(8000); page.on('request', watch); await page.waitForTimeout(12000); page.off('request', watch);
-        const small = calls.filter(u => /fields=trashed,sha256Checksum,appProperties$/.test(u)).length;   // (the once-a-day page check may fall into these seconds too)
+        const small = calls.filter(u => /fields=trashed,sha256Checksum,properties$/.test(u)).length;   // (the once-a-day page check may fall into these seconds too)
         check(small >= 1 && small <= 6 && calls.filter(u => /alt=media/.test(u)).length <= 1, 'while nothing changes, only a tiny checksum request every few seconds: ' + small + ' in 12 s');
         // A slow device that keeps losing the race raises its hand (ndTurn): the others let it save first …
         const pointer = () => [...drive.files.values()].find(f => f.name === 'nd-pointer-pharmacology.json');
-        const hand = v => {const p = pointer(); p.appProperties = {...p.appProperties}; if (v) p.appProperties.ndTurn = v; else delete p.appProperties.ndTurn;};
+        const hand = v => {const p = pointer(); p.properties = {...p.properties}; if (v) p.properties.ndTurn = v; else delete p.properties.ndTurn;};
         const inCloud = () => {const head = JSON.parse(pointer().content.toString()).head; return head.count;};
         const status = () => page.evaluate(() => document.getElementById('status-text').textContent);
         const n0 = inCloud(); hand('slowone1.aaaaaa'); await add(page, '讓路一'); await page.waitForTimeout(6000);
-        await page.evaluate(() => noteDriveCloud.askTurn()); const kept = pointer().appProperties.ndTurn === 'slowone1.aaaaaa';   // (never replaces a hand that is up)
+        await page.evaluate(() => noteDriveCloud.askTurn()); const kept = pointer().properties.ndTurn === 'slowone1.aaaaaa';   // (never replaces a hand that is up)
         const held = inCloud() === n0, said = await status(); hand(''); const t1 = Date.now(); await page.waitForFunction(() => /同步完成/.test(document.getElementById('status-text').textContent), null, {timeout: 30000}); const went = Date.now() - t1;
         // … but not forever: a hand of a device that was closed is taken down after 40 s and the note is saved.
         hand('closed01.bbbbbb'); const t2 = Date.now(); await add(page, '讓路二'); await page.waitForTimeout(4000); await page.waitForFunction(() => /同步完成/.test(document.getElementById('status-text').textContent), null, {timeout: 60000}); const max = Date.now() - t2; await page.waitForTimeout(1500);
-        check(held && kept && /等另一台裝置先存/.test(said) && went < 8000 && max > 30000 && max < 55000 && inCloud() === n0 + 2 && !pointer().appProperties.ndTurn,
-            'a slower device may save first; an abandoned request is dropped: ' + JSON.stringify({held, kept, said, went, max, left: pointer().appProperties.ndTurn || ''}));
+        check(held && kept && /等另一台裝置先存/.test(said) && went < 8000 && max > 30000 && max < 55000 && inCloud() === n0 + 2 && !pointer().properties.ndTurn,
+            'a slower device may save first; an abandoned request is dropped: ' + JSON.stringify({held, kept, said, went, max, left: pointer().properties.ndTurn || ''}));
         await other.context.close();
     }
     // v47: editor window like the reading page, open at the clicked words, palette, tables (paste, merge, widths), phone layout.
