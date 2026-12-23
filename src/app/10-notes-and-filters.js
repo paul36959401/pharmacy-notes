@@ -458,6 +458,9 @@
             return;
         }
 
+        /* 剛才跳頁（最後一頁、搜尋、備忘錄…）的話，回到跳之前那一頁。 */
+        if (noteReturn.back()) return;
+
         /* 預覽模式沒有其他上一層時，返回完整編輯模式。 */
         if (isPreviewMode) {
             togglePreviewMode();
@@ -655,6 +658,12 @@
         return categoryDefinitions.find(category => category.id === id) || null;
     }
 
+    /* 「還沒分類」 is used like a tag for filtering, but it is not one: it is never stored on a note. */
+    const NO_CATEGORY = '__none';
+    const activeCategory = () => activeCategoryFilterId === NO_CATEGORY ? {id: NO_CATEGORY, name: '還沒分類', color: '#94a3b8'} : getCategoryById(activeCategoryFilterId);
+    const noteInCategory = (note, id) => id === NO_CATEGORY ? !getNoteCategoryIds(note).length : getNoteCategoryIds(note).includes(id);
+    function showNotesWithoutCategory() {applyCategoryFilter(NO_CATEGORY);}
+
     function getNoteCategoryIds(note) {
         return Array.isArray(note?.categoryIds) ? note.categoryIds.filter(id => getCategoryById(id)) : [];
     }
@@ -685,7 +694,7 @@
 
         if (badge) badge.textContent = categoryDefinitions.length;
 
-        const active = getCategoryById(activeCategoryFilterId);
+        const active = activeCategory();
         if (activeCategoryFilterId && !active) activeCategoryFilterId = null;
         const bar = document.getElementById('active-category-filter-bar');
         const button = document.getElementById('btn-category-overview');
@@ -694,6 +703,7 @@
             const name = document.getElementById('active-category-name');
             const dot = document.getElementById('active-category-dot');
             if (name) name.textContent = active.name;
+            document.getElementById('active-category-label').textContent = active.id === NO_CATEGORY ? '目前只顯示：' : '目前只顯示分類：';
             if (dot) dot.style.background = active.color;
             button?.classList.add('active');
         } else {
@@ -784,6 +794,8 @@
         const grid = document.getElementById('category-overview-grid');
         const manager = document.getElementById('category-manager-list');
         if (!grid || !manager) return;
+        const none = document.getElementById('category-none'), left = notesData.filter(note => noteInCategory(note, NO_CATEGORY)).length;
+        none.textContent = '還沒分類（' + left + ' 則）'; none.disabled = !left;
         if (!categoryDefinitions.length) {
             grid.innerHTML = '<div class="category-empty-hint">目前還沒有分類。請在下方先建立「抗體藥」、「心血管用藥」或「要再複習」等分類。</div>';
         } else {
@@ -868,7 +880,7 @@
     }
 
     function applyCategoryFilter(id) {
-        if (!getCategoryById(id)) return;
+        if (id !== NO_CATEGORY && !getCategoryById(id)) return;
         clearRandomDraw(false);
         // 點分類時直接顯示該分類的全部筆記，避免先前搜尋字或星號篩選把結果又縮小。
         document.getElementById('search-input').value = '';
@@ -1198,6 +1210,7 @@
 
         closeCategoryAssignModal();
         filterNotes();
+        if (activeCategoryFilterId === NO_CATEGORY && !notesData.some(n => noteInCategory(n, NO_CATEGORY))) showPreviewModeToast('全部的筆記都分類好了');
     }
 
     function setHistoryDateToday() {
@@ -1319,14 +1332,12 @@
         const query = normalizeSearchText(document.getElementById('search-input').value);
 
         return notesData.filter(note => {
-            const categoryIds = getNoteCategoryIds(note);
-
             return (
                 (!query || searchableNoteText(note).includes(query)) &&
                 (!isStarFilterActive || note.starred) &&
                 (
                     !activeCategoryFilterId ||
-                    categoryIds.includes(activeCategoryFilterId)
+                    noteInCategory(note, activeCategoryFilterId)
                 )
             );
         });
@@ -1359,16 +1370,16 @@
 
         searchRenderTimer = setTimeout(filterNotes, 90);
     }
-    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='memo')return notesData.filter(n=>noteMemo.checked(n.id));if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>getNoteCategoryIds(n).includes(activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
+    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='memo')return notesData.filter(n=>noteMemo.checked(n.id));if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>noteInCategory(n,activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
     function savedRandomDraw(){try{return JSON.parse(localStorage.getItem('nd-random-draw')||'{}')}catch(_){return {}}}
     function openRandomDrawModal(){const s=document.getElementById('random-draw-scope'),saved=savedRandomDraw();s.value=activeCategoryFilterId?'category':(saved.scope||(randomDrawState.scope!=='review'&&randomDrawState.scope)||'filtered');if(s.value==='category'&&!activeCategoryFilterId)s.value='filtered';document.getElementById('random-draw-count').value=saved.count||randomDrawState.count||1;if(s.value==='review'||![...s.options].some(o=>o.value===s.value))s.value='filtered';updateRandomCandidateHint();noteDrawLog.refreshEntry();document.getElementById('randomDrawModal').classList.add('active')}
     function closeRandomDrawModal(){document.getElementById('randomDrawModal').classList.remove('active')}
-    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄裡打勾的筆記（這個科目）',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
+    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=activeCategory(),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄裡打勾的筆記（這個科目）',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
     function shuffledCopy(items){const a=[...items];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
     function performRandomDraw(reuse=false){const scope=reuse?randomDrawState.scope:(document.getElementById('random-draw-scope')?.value||'filtered'),count=reuse?randomDrawState.count:Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),c=getRandomCandidates(scope);if(!c.length)return alert(scope==='category'&&!activeCategoryFilterId?'請先在分類總覽選擇一個分類。':scope==='memo'?'這個科目還沒有打勾放進備忘錄的筆記。':'目前範圍內沒有可以抽取的筆記。');const selected=shuffledCopy(c).slice(0,Math.min(count,c.length));if(!reuse&&scope!=='review')try{localStorage.setItem('nd-random-draw',JSON.stringify({scope,count}))}catch(_){}randomDrawState={active:true,selectedIds:selected.map(n=>n.id),count,scope,sessionId:noteDrawLog.record(selected,scope)};closeRandomDrawModal();renderNotes(selected);updateRandomFilterBar();window.scrollTo({top:0,behavior:'smooth'})}
     function repeatRandomDraw(){randomDrawState.active&&randomDrawState.scope!=='review'?performRandomDraw(true):openRandomDrawModal()}
     function clearRandomDraw(refresh=true){randomDrawState.active=false;randomDrawState.selectedIds=[];updateRandomFilterBar();if(refresh)filterNotes()}
-    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄的筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
+    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=activeCategory(),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄的筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
 
     function executeSwap() {
         if (previewModeBlocksEditing()) return;
@@ -1384,7 +1395,11 @@
 
     function openMoveModal() {
         if (previewModeBlocksEditing()) return;
-        document.getElementById('total-notes-hint').innerText = `(目前總數：${notesData.length})`;
+        // The number of the note he is looking at is filled in already.
+        const now = notesData.findIndex(note => String(note.id) === noteBrowse.currentId());
+        for (const id of ['move-target', 'swap-idx-1']) document.getElementById(id).value = now < 0 ? '' : now + 1;
+        document.getElementById('swap-idx-2').value = '';
+        document.getElementById('total-notes-hint').innerText = (now < 0 ? '' : '現在看的這一則') + `（共 ${notesData.length} 則）`;
         document.getElementById('moveModal').classList.add('active');
     }
     function closeMoveModal() { document.getElementById('moveModal').classList.remove('active'); }

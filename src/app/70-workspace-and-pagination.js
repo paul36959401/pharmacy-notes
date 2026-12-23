@@ -110,8 +110,10 @@ const noteBrowse=(()=>{
         const filtered=lastContext!==null&&lastContext!==normalContext();
         const summary=lastContext===null?'正在讀取…':(filtered?'篩選 ':'')+start+'–'+end+'／'+items.length+' 則';
         el('note-page-summary').textContent=summary;el('note-page-summary').setAttribute('aria-live',hold?'off':'polite');
-        el('note-page-size').title=summary+'；調整每頁筆記數';
-        el('note-page-size').value=String(infinite?-1:size);el('note-page-total').textContent='／'+count+' 頁';
+        // 則/頁 sits inside the page total (v60): 「／157 頁 ▾」, a click opens the menu.
+        const sizeMenu=el('note-page-size').closest('label');sizeMenu.dataset.toolDetail=(size?'現在一頁 '+size+' 則':infinite?'現在是捲動載入':'現在全部顯示')+'；點一下可以改';
+        el('note-page-size').value=String(infinite?-1:size);const total=size?'／'+count+' 頁':infinite?'捲動載入':'全部顯示';
+        if(el('note-page-total').textContent!==total)el('note-page-total').innerHTML=size?'／'+count+'<span> 頁</span>':total;
         const more=el('note-load-more');if(more){more.hidden=!infinite||end>=items.length;more.textContent='往下捲載入更多（已顯示 '+end+'／'+items.length+' 則）';}
         if(document.activeElement!==el('note-page-input'))el('note-page-input').value=String(page+1);
         el('note-page-input').disabled=!size||count<=1;
@@ -120,6 +122,7 @@ const noteBrowse=(()=>{
         el('note-page-dock').hidden=!items.length;
         el('note-side-prev').hidden=el('note-side-next').hidden=!size||count<=1;
         document.body.classList.toggle('note-paging-docked',!el('note-page-dock').hidden);
+        noteReturn.paint();
         if(typeof noteSearchNavigation!=='undefined')noteSearchNavigation.layoutDock();
     }
     function select(list){
@@ -135,7 +138,9 @@ const noteBrowse=(()=>{
             restored=true;
         }
         if(pendingId!==null){const index=list.findIndex(note=>String(note.id)===pendingId);if(index>=0){page=size?Math.floor(index/size):0;if(infinite)loaded=Math.max(loaded,index+5);}pendingId=null;}
-        page=Math.max(0,Math.min(page,pageCount()-1));update();
+        page=Math.max(0,Math.min(page,pageCount()-1));
+        if(restored)noteReturn.shown({normal:lastContext===normalContext(),id:list.length?String(list[size?page*size:0].id):null,page,size});
+        update();
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
     function scrollToStart(){
@@ -162,13 +167,14 @@ const noteBrowse=(()=>{
     }
     function stopHold(){
         if(!hold)return;const previous=hold;hold=null;clearTimeout(previous.timer);
+        noteReturn.flipped(previous.from,page);
         if(previous.button){delete previous.button.dataset.holding;consumedClicks.set(previous.button,performance.now()+500);}
         remember();update();
         if(!document.hidden&&!printState&&!document.querySelector('.container').inert)notePersistence.prepareRenderedImages(el('note-list'));
     }
     function startHold(direction,source){
         stopScroll();stopHold();if(!readingAllowed())return;
-        const session=hold={...source,direction,started:performance.now(),timer:0};
+        const session=hold={...source,direction,started:performance.now(),timer:0,from:noteReturn.here()};
         if(session.button)session.button.dataset.holding='true';
         if(!go(page+direction)){stopHold();return;}
         function repeat(){
@@ -247,6 +253,12 @@ const noteBrowse=(()=>{
         button.addEventListener('lostpointercapture',()=>{if(hold?.button===button)stopHold();});
     }
     function requestReveal(id){pendingId=String(id);}
+    /* The note he is looking at: the only one of the page, or the one in the middle of the screen. */
+    function currentId(){
+        if(size===1&&items.length)return String(items[page]?.id??'');
+        const seen=capturePreviewViewportAnchor().noteId||document.querySelector('#note-list > .note-item')?.dataset.id;
+        return String(seen??'');
+    }
     function reveal(id){
         const index=items.findIndex(note=>String(note.id)===String(id));if(index<0)return false;
         if(infinite&&index>=loaded){loaded=index+5;renderNotes(items);return true;}
@@ -346,7 +358,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */

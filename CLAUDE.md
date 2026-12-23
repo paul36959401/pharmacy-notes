@@ -57,6 +57,14 @@
   + page buttons in one row (phone: page buttons on a row of their own, on top). `layoutDock()` marks the first group on each line
   (`data-line-start`) so the thin separators are only drawn between groups on the same line. The owner uses the site
   in half of a 27-inch screen and uses 第一頁／最後一頁 often: keep those buttons, keep it one row there.
+  v60: buttons 34 px but the bar is NOT higher (40 px) or wider than before: he was afraid bigger icons would cover the notes and may want
+  them back → `--dock-button: 30px; --dock-icon: 18px; --dock-pad: 4px` (theme.css, v60). 則/頁 = an invisible `<select>` over 「／157 頁 ▾」.
+- 「↩ 回 87」 (`src/app/71-return-point.js`, `#dock-return`, v60): places in the whole list (note ids), fed by `noteBrowse` (`shown`, `flipped`);
+  a jump = more than one page at once, a filter, or a hold over 5+ pages; a place he only passed (< 4 s) does not count. It stands outside
+  the bar (phone: free end of the page row; no room: above the right end), so no other button ever moves. The lower side button uses it too.
+- Top row (v60): one green; a colour only for "switched on" (star, preview) and the cloud. Groups with `.tool-gap`: 新增 | 分類 星號 抽筆記 | 預覽 移動
+  紀錄 | 雲朵. 還沒分類 = `NO_CATEGORY` (`'__none'`), only a filter, never stored on a note: use `activeCategory()` / `noteInCategory()`.
+  Test for all of this: `node test/harness.mjs test/toolbars.js` (all must PASS).
 - 備忘錄 (`src/app/99-memo.js`): the green check under each note's star + a free text box, all subjects together, in the
   Drive root file `nd-memo.json` (copy in localStorage `nd-memo`). Per note the newer tick/untick wins, for the text the
   newer text wins. Ticks stay until removed by hand (owner's choice). Ticking never touches the note itself. Key M.
@@ -149,8 +157,8 @@
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
 - 紀錄與還原 (`#recordsModal`, `src/app/98-records.js`, v56): one window with four tabs for 編輯紀錄, 垃圾桶, 筆記版本, 每週備份 (three windows
-  before). Fixed size on every tab. Open it with `noteRecords.open('history' | 'trash' | 'version' | 'backup', noteId?)`. Entries: the first
-  button of the top toolbar, and 每週備份 in the settings.
+  before). Fixed size on every tab. Open it with `noteRecords.open('history' | 'trash' | 'version' | 'backup', noteId?)`. Entries: 紀錄 in
+  the top toolbar, and 每週備份 in the settings.
 - The owner wants these left as they are: the category is chosen after the note is finished, outside the editor; 科目／搜尋／新增／分類
   exist at the top AND in the bottom bar (he uses whichever is nearer to the mouse).
 - Font of the notes: the system font stack in `css/app.css` (body). v53 tried Noto Sans TC (500 / 800) because he found the text

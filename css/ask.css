@@ -119,7 +119,7 @@ button.ask-head:hover {background: #f2f8f5;}
 .site-gate-ask {margin: 14px 0 0; font-size: .92rem;}
 #askModal :focus-visible, .ask-page :focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
 #askModal h3:focus-visible {outline: none;}
-.dock-ask-count {position: absolute; top: -1px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: #d97706; color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums;}
+.dock-ask-count {position: absolute; top: -1px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: #fbe3bf; color: #7a4a00; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums;}
 .dock-ask-count[hidden] {display: none;}
 .ai-pop .ask-answer {font-size: .95rem;}
 @media (max-width: 650px) {

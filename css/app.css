@@ -86,8 +86,8 @@ body {
   box-shadow: 0 2px 7px #0f172a05;
 }
 .note-toolbar-button {
-  --tool-color: #526174;
-  --tool-tint: #e8edf3;
+  --tool-color: #3f6f55;
+  --tool-tint: #eaf5ef;
   appearance: none;
   position: relative;
   display: flex;
@@ -134,33 +134,14 @@ body {
   box-shadow: none;
   cursor: default;
 }
-#fab-history {
-  --tool-color: #6366d6;
-  --tool-tint: #eeeeff;
-}
-#btn-category-overview {
-  --tool-color: #117b70;
-  --tool-tint: #e4f4ef;
-}
-#fab-preview-toggle {
-  --tool-color: #1689b8;
-  --tool-tint: #e6f5fc;
-}
-#fab-sort-move {
-  --tool-color: #9860cc;
-  --tool-tint: #f2eafc;
-}
-#fab-add {
-  --tool-color: #209b59;
-  --tool-tint: #e3f7ea;
-}
-#btn-filter-star {
+/* One quiet green for all (v60); a colour means "switched on" (star, preview, tag) or the state of the cloud. */
+#btn-filter-star.active {
   --tool-color: #b28421;
   --tool-tint: #fff4d6;
 }
-#btn-random-draw {
-  --tool-color: #7561b7;
-  --tool-tint: #f0ebfc;
+#fab-preview-toggle.preview-active {
+  --tool-color: #1689b8;
+  --tool-tint: #e6f5fc;
 }
 #sync-status {
   position: relative;
@@ -3560,10 +3541,6 @@ body {
   pointer-events: none;
   width: 19px;
   height: 19px;
-}
-#fab-add svg {
-  width: 22px;
-  height: 22px;
 }
 .note-item {
   border: 1px solid var(--border-color);

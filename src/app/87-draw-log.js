@@ -27,7 +27,7 @@ const noteDrawLog = (() => {
     }
     function record(selected, scope) {
         const now = new Date().toISOString(), id = 'draw-' + uid();
-        const cat = scope === 'category' ? getCategoryById(activeCategoryFilterId) : null;
+        const cat = scope === 'category' ? activeCategory() : null;
         drawLog.push({id, at: now, updatedAt: now, scope, ...(cat ? {categoryName: cat.name} : {}), items: selected.map(n => ({noteId: String(n.id), mark: null, markedAt: null}))});
         drawLog = prune(drawLog);
         autoSave();

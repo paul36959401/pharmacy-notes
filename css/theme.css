@@ -1081,3 +1081,68 @@ body.inline-image-drag-active #object-tools {visibility: hidden !important;}
   body.note-reader-docked {padding-bottom: calc(var(--note-reader-dock-height, 110px) + var(--dock-gap) + 20px);}
   body.note-reader-docked :is(.preview-mode-toast, #note-cloud-news) {bottom: calc(var(--note-reader-dock-height, 110px) + var(--dock-gap) + 10px);}
 }
+
+/* ==================== v60 ==================== */
+/* ---------- 上面那排：同一種綠、依用途分組（新增｜找筆記｜看和整理｜雲端） ---------- */
+.tool-gap {display: none;}
+.note-toolbar {background: #fff; border-color: #ccdbd2;}
+.note-toolbar-button {background: transparent;}
+.note-toolbar-button:hover:not(:disabled) {box-shadow: none; border-color: transparent;}
+.note-toolbar-button:is(.active, .preview-active) {border-color: var(--tool-color);}
+.note-toolbar-button:disabled {background: transparent;}
+#fab-add:not(:disabled) {background: #e3f3ea;}
+#fab-add:hover:not(:disabled) {background: #d3ebdd;}
+#sync-status[data-sync-state="error"] {background: #fff0ef;}
+@media (min-width: 760px) {
+  .note-toolbar {display: flex; align-items: center; gap: 2px; padding: 4px 6px;}
+  .note-toolbar-button svg {width: 20px; height: 20px;}
+  .tool-gap {display: block; flex: none; width: 1px; height: 22px; margin: 0 4px; background: #dfe9e3;}
+}
+
+/* ---------- 下面那排：按鈕大一點，整排的高度和以前一樣（內距縮小），不會多擋到筆記 ----------
+   想改回以前的大小：--dock-button: 30px; --dock-icon: 18px; --dock-pad: 4px。 */
+:root {--dock-button: 34px; --dock-icon: 20px; --dock-pad: 2px;}
+@media (min-width: 651px) {
+  #note-reader-dock {padding: var(--dock-pad) 5px;}
+  #note-reader-dock .dock-icon,
+  #note-reader-dock .note-page-dock > button {flex-basis: var(--dock-button); width: var(--dock-button); height: var(--dock-button); border-radius: 8px;}
+  #note-reader-dock .dock-icon svg,
+  #note-reader-dock .note-page-dock > button svg {width: var(--dock-icon); height: var(--dock-icon);}
+}
+
+/* 則／頁 收進「／157 頁 ▾」：看不見的選單蓋在字上面，點下去就是原本的選單。 */
+#note-reader-dock .note-reader-size {
+  position: relative; display: inline-flex; align-items: center; gap: 1px; height: 30px; margin: 0; padding: 0 5px 0 1px;
+  border: 0; border-radius: 7px; color: #4d6b5a; cursor: pointer;
+}
+#note-reader-dock .note-reader-size:hover {background: #eaf5ef;}
+#note-reader-dock .note-reader-size:focus-within:has(:focus-visible) {outline: 2px solid #248779; outline-offset: 1px;}
+#note-reader-dock .note-reader-size svg {width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .6; pointer-events: none;}
+#note-reader-dock #note-page-total {max-width: none; color: inherit; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums;}
+#note-reader-dock #note-page-size {position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;}
+#note-reader-dock #note-page-size option {color: #1f2d25; background: #fff;}
+
+/* ↩ 回 87：在整排的外面，出現或消失時其他按鈕都不會動。 */
+#dock-return {
+  position: absolute; z-index: 200; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 3px;
+  height: 36px; margin: 0; padding: 0 11px 0 8px; border: 1px solid #ecd9ae; border-radius: 12px; background: #fff7e6; color: #7a5200;
+  font: 600 13px/1 system-ui, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; box-shadow: 0 4px 14px #24493a14;
+}
+#dock-return[hidden] {display: none;}
+#dock-return:hover {background: #ffefcf;}
+#dock-return:focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+#dock-return b {font-weight: inherit;}
+#dock-return svg {width: 16px; height: 16px; pointer-events: none;}
+#dock-return.dock-return-above {left: auto; right: 0; top: auto; bottom: calc(100% + 8px); transform: none;}
+#note-reader-dock > #dock-return::before {display: none;}
+@media (max-width: 650px) {   /* 手機：翻頁那一排的右邊空位 */
+  #dock-return {left: auto; right: 4px; top: 5px; transform: none; height: 36px; gap: 1px; padding: 0 4px 0 3px; box-shadow: none;}
+  #dock-return svg {width: 14px; height: 14px;}
+  .dock-return-word, #note-page-total > span {display: none;}
+  body.note-return-above #note-cloud-news {bottom: calc(var(--note-reader-dock-height, 110px) + var(--dock-gap) + 54px) !important;}
+  #note-reader-dock .note-reader-size {height: 38px;}
+}
+
+/* 分類總覽：還沒分類 */
+.category-overview-top-actions {gap: 8px; flex-wrap: wrap;}
+#category-none:disabled {opacity: .55; cursor: default;}

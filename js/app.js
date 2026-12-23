@@ -2450,6 +2450,9 @@ const noteActions = (() => {
             return;
         }
 
+        /* 剛才跳頁（最後一頁、搜尋、備忘錄…）的話，回到跳之前那一頁。 */
+        if (noteReturn.back()) return;
+
         /* 預覽模式沒有其他上一層時，返回完整編輯模式。 */
         if (isPreviewMode) {
             togglePreviewMode();
@@ -2647,6 +2650,12 @@ const noteActions = (() => {
         return categoryDefinitions.find(category => category.id === id) || null;
     }
 
+    /* 「還沒分類」 is used like a tag for filtering, but it is not one: it is never stored on a note. */
+    const NO_CATEGORY = '__none';
+    const activeCategory = () => activeCategoryFilterId === NO_CATEGORY ? {id: NO_CATEGORY, name: '還沒分類', color: '#94a3b8'} : getCategoryById(activeCategoryFilterId);
+    const noteInCategory = (note, id) => id === NO_CATEGORY ? !getNoteCategoryIds(note).length : getNoteCategoryIds(note).includes(id);
+    function showNotesWithoutCategory() {applyCategoryFilter(NO_CATEGORY);}
+
     function getNoteCategoryIds(note) {
         return Array.isArray(note?.categoryIds) ? note.categoryIds.filter(id => getCategoryById(id)) : [];
     }
@@ -2677,7 +2686,7 @@ const noteActions = (() => {
 
         if (badge) badge.textContent = categoryDefinitions.length;
 
-        const active = getCategoryById(activeCategoryFilterId);
+        const active = activeCategory();
         if (activeCategoryFilterId && !active) activeCategoryFilterId = null;
         const bar = document.getElementById('active-category-filter-bar');
         const button = document.getElementById('btn-category-overview');
@@ -2686,6 +2695,7 @@ const noteActions = (() => {
             const name = document.getElementById('active-category-name');
             const dot = document.getElementById('active-category-dot');
             if (name) name.textContent = active.name;
+            document.getElementById('active-category-label').textContent = active.id === NO_CATEGORY ? '目前只顯示：' : '目前只顯示分類：';
             if (dot) dot.style.background = active.color;
             button?.classList.add('active');
         } else {
@@ -2776,6 +2786,8 @@ const noteActions = (() => {
         const grid = document.getElementById('category-overview-grid');
         const manager = document.getElementById('category-manager-list');
         if (!grid || !manager) return;
+        const none = document.getElementById('category-none'), left = notesData.filter(note => noteInCategory(note, NO_CATEGORY)).length;
+        none.textContent = '還沒分類（' + left + ' 則）'; none.disabled = !left;
         if (!categoryDefinitions.length) {
             grid.innerHTML = '<div class="category-empty-hint">目前還沒有分類。請在下方先建立「抗體藥」、「心血管用藥」或「要再複習」等分類。</div>';
         } else {
@@ -2860,7 +2872,7 @@ const noteActions = (() => {
     }
 
     function applyCategoryFilter(id) {
-        if (!getCategoryById(id)) return;
+        if (id !== NO_CATEGORY && !getCategoryById(id)) return;
         clearRandomDraw(false);
         // 點分類時直接顯示該分類的全部筆記，避免先前搜尋字或星號篩選把結果又縮小。
         document.getElementById('search-input').value = '';
@@ -3190,6 +3202,7 @@ const noteActions = (() => {
 
         closeCategoryAssignModal();
         filterNotes();
+        if (activeCategoryFilterId === NO_CATEGORY && !notesData.some(n => noteInCategory(n, NO_CATEGORY))) showPreviewModeToast('全部的筆記都分類好了');
     }
 
     function setHistoryDateToday() {
@@ -3311,14 +3324,12 @@ const noteActions = (() => {
         const query = normalizeSearchText(document.getElementById('search-input').value);
 
         return notesData.filter(note => {
-            const categoryIds = getNoteCategoryIds(note);
-
             return (
                 (!query || searchableNoteText(note).includes(query)) &&
                 (!isStarFilterActive || note.starred) &&
                 (
                     !activeCategoryFilterId ||
-                    categoryIds.includes(activeCategoryFilterId)
+                    noteInCategory(note, activeCategoryFilterId)
                 )
             );
         });
@@ -3351,16 +3362,16 @@ const noteActions = (() => {
 
         searchRenderTimer = setTimeout(filterNotes, 90);
     }
-    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='memo')return notesData.filter(n=>noteMemo.checked(n.id));if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>getNoteCategoryIds(n).includes(activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
+    function getRandomCandidates(scope='filtered'){if(scope==='all')return [...notesData];if(scope==='starred')return notesData.filter(n=>n.starred);if(scope==='memo')return notesData.filter(n=>noteMemo.checked(n.id));if(scope==='category')return activeCategoryFilterId?notesData.filter(n=>noteInCategory(n,activeCategoryFilterId)):[];return getNormallyFilteredNotes()}
     function savedRandomDraw(){try{return JSON.parse(localStorage.getItem('nd-random-draw')||'{}')}catch(_){return {}}}
     function openRandomDrawModal(){const s=document.getElementById('random-draw-scope'),saved=savedRandomDraw();s.value=activeCategoryFilterId?'category':(saved.scope||(randomDrawState.scope!=='review'&&randomDrawState.scope)||'filtered');if(s.value==='category'&&!activeCategoryFilterId)s.value='filtered';document.getElementById('random-draw-count').value=saved.count||randomDrawState.count||1;if(s.value==='review'||![...s.options].some(o=>o.value===s.value))s.value='filtered';updateRandomCandidateHint();noteDrawLog.refreshEntry();document.getElementById('randomDrawModal').classList.add('active')}
     function closeRandomDrawModal(){document.getElementById('randomDrawModal').classList.remove('active')}
-    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄裡打勾的筆記（這個科目）',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
+    function updateRandomCandidateHint(){const scope=document.getElementById('random-draw-scope')?.value||'filtered',c=getRandomCandidates(scope),count=Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),cat=activeCategory(),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄裡打勾的筆記（這個科目）',category:cat?`分類「${cat.name}」`:'目前分類（尚未選取分類）'}[scope];document.getElementById('random-candidate-hint').textContent=`${label}共有 ${c.length} 則；本次最多會抽出 ${Math.min(count,c.length)} 則。`}
     function shuffledCopy(items){const a=[...items];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
     function performRandomDraw(reuse=false){const scope=reuse?randomDrawState.scope:(document.getElementById('random-draw-scope')?.value||'filtered'),count=reuse?randomDrawState.count:Math.max(1,Math.min(50,Number(document.getElementById('random-draw-count')?.value)||1)),c=getRandomCandidates(scope);if(!c.length)return alert(scope==='category'&&!activeCategoryFilterId?'請先在分類總覽選擇一個分類。':scope==='memo'?'這個科目還沒有打勾放進備忘錄的筆記。':'目前範圍內沒有可以抽取的筆記。');const selected=shuffledCopy(c).slice(0,Math.min(count,c.length));if(!reuse&&scope!=='review')try{localStorage.setItem('nd-random-draw',JSON.stringify({scope,count}))}catch(_){}randomDrawState={active:true,selectedIds:selected.map(n=>n.id),count,scope,sessionId:noteDrawLog.record(selected,scope)};closeRandomDrawModal();renderNotes(selected);updateRandomFilterBar();window.scrollTo({top:0,behavior:'smooth'})}
     function repeatRandomDraw(){randomDrawState.active&&randomDrawState.scope!=='review'?performRandomDraw(true):openRandomDrawModal()}
     function clearRandomDraw(refresh=true){randomDrawState.active=false;randomDrawState.selectedIds=[];updateRandomFilterBar();if(refresh)filterNotes()}
-    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=getCategoryById(activeCategoryFilterId),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄的筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
+    function updateRandomFilterBar(){const bar=document.getElementById('active-random-filter-bar');if(!bar)return;bar.classList.toggle('hidden',!randomDrawState.active);if(!randomDrawState.active)return;const count=randomDrawState.selectedIds.filter(id=>notesData.some(n=>n.id===id)).length,cat=activeCategory(),label={filtered:'目前篩選結果',all:'全部筆記',starred:'星號筆記',memo:'備忘錄的筆記',category:cat?`分類「${cat.name}」`:'分類筆記'}[randomDrawState.scope]||'筆記';document.getElementById('active-random-summary').textContent=randomDrawState.scope==='review'?`正在看：${randomDrawState.reviewLabel||'抽取記錄'}（${count} 則）`:`已從${label}隨機抽出 ${count} 則完整筆記`}
 
     function executeSwap() {
         if (previewModeBlocksEditing()) return;
@@ -3376,7 +3387,11 @@ const noteActions = (() => {
 
     function openMoveModal() {
         if (previewModeBlocksEditing()) return;
-        document.getElementById('total-notes-hint').innerText = `(目前總數：${notesData.length})`;
+        // The number of the note he is looking at is filled in already.
+        const now = notesData.findIndex(note => String(note.id) === noteBrowse.currentId());
+        for (const id of ['move-target', 'swap-idx-1']) document.getElementById(id).value = now < 0 ? '' : now + 1;
+        document.getElementById('swap-idx-2').value = '';
+        document.getElementById('total-notes-hint').innerText = (now < 0 ? '' : '現在看的這一則') + `（共 ${notesData.length} 則）`;
         document.getElementById('moveModal').classList.add('active');
     }
     function closeMoveModal() { document.getElementById('moveModal').classList.remove('active'); }
@@ -8914,8 +8929,10 @@ const noteBrowse=(()=>{
         const filtered=lastContext!==null&&lastContext!==normalContext();
         const summary=lastContext===null?'正在讀取…':(filtered?'篩選 ':'')+start+'–'+end+'／'+items.length+' 則';
         el('note-page-summary').textContent=summary;el('note-page-summary').setAttribute('aria-live',hold?'off':'polite');
-        el('note-page-size').title=summary+'；調整每頁筆記數';
-        el('note-page-size').value=String(infinite?-1:size);el('note-page-total').textContent='／'+count+' 頁';
+        // 則/頁 sits inside the page total (v60): 「／157 頁 ▾」, a click opens the menu.
+        const sizeMenu=el('note-page-size').closest('label');sizeMenu.dataset.toolDetail=(size?'現在一頁 '+size+' 則':infinite?'現在是捲動載入':'現在全部顯示')+'；點一下可以改';
+        el('note-page-size').value=String(infinite?-1:size);const total=size?'／'+count+' 頁':infinite?'捲動載入':'全部顯示';
+        if(el('note-page-total').textContent!==total)el('note-page-total').innerHTML=size?'／'+count+'<span> 頁</span>':total;
         const more=el('note-load-more');if(more){more.hidden=!infinite||end>=items.length;more.textContent='往下捲載入更多（已顯示 '+end+'／'+items.length+' 則）';}
         if(document.activeElement!==el('note-page-input'))el('note-page-input').value=String(page+1);
         el('note-page-input').disabled=!size||count<=1;
@@ -8924,6 +8941,7 @@ const noteBrowse=(()=>{
         el('note-page-dock').hidden=!items.length;
         el('note-side-prev').hidden=el('note-side-next').hidden=!size||count<=1;
         document.body.classList.toggle('note-paging-docked',!el('note-page-dock').hidden);
+        noteReturn.paint();
         if(typeof noteSearchNavigation!=='undefined')noteSearchNavigation.layoutDock();
     }
     function select(list){
@@ -8939,7 +8957,9 @@ const noteBrowse=(()=>{
             restored=true;
         }
         if(pendingId!==null){const index=list.findIndex(note=>String(note.id)===pendingId);if(index>=0){page=size?Math.floor(index/size):0;if(infinite)loaded=Math.max(loaded,index+5);}pendingId=null;}
-        page=Math.max(0,Math.min(page,pageCount()-1));update();
+        page=Math.max(0,Math.min(page,pageCount()-1));
+        if(restored)noteReturn.shown({normal:lastContext===normalContext(),id:list.length?String(list[size?page*size:0].id):null,page,size});
+        update();
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
     function scrollToStart(){
@@ -8966,13 +8986,14 @@ const noteBrowse=(()=>{
     }
     function stopHold(){
         if(!hold)return;const previous=hold;hold=null;clearTimeout(previous.timer);
+        noteReturn.flipped(previous.from,page);
         if(previous.button){delete previous.button.dataset.holding;consumedClicks.set(previous.button,performance.now()+500);}
         remember();update();
         if(!document.hidden&&!printState&&!document.querySelector('.container').inert)notePersistence.prepareRenderedImages(el('note-list'));
     }
     function startHold(direction,source){
         stopScroll();stopHold();if(!readingAllowed())return;
-        const session=hold={...source,direction,started:performance.now(),timer:0};
+        const session=hold={...source,direction,started:performance.now(),timer:0,from:noteReturn.here()};
         if(session.button)session.button.dataset.holding='true';
         if(!go(page+direction)){stopHold();return;}
         function repeat(){
@@ -9051,6 +9072,12 @@ const noteBrowse=(()=>{
         button.addEventListener('lostpointercapture',()=>{if(hold?.button===button)stopHold();});
     }
     function requestReveal(id){pendingId=String(id);}
+    /* The note he is looking at: the only one of the page, or the one in the middle of the screen. */
+    function currentId(){
+        if(size===1&&items.length)return String(items[page]?.id??'');
+        const seen=capturePreviewViewportAnchor().noteId||document.querySelector('#note-list > .note-item')?.dataset.id;
+        return String(seen??'');
+    }
     function reveal(id){
         const index=items.findIndex(note=>String(note.id)===String(id));if(index<0)return false;
         if(infinite&&index>=loaded){loaded=index+5;renderNotes(items);return true;}
@@ -9150,7 +9177,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */
@@ -9275,6 +9302,63 @@ const noteInstantEditor=(()=>{
 })();
 
 
+/* 「↩ 回 87」 (v60): after a jump (第一頁／最後一頁, a typed page number, search, 分類, 備忘錄, a link, a new note, a long hold on
+ * the page buttons) one click goes back to the page he was reading. The small button stands OUTSIDE the bottom bar and is
+ * absolutely positioned, so no other button ever moves. The lower side button of the mouse does the same (10-notes-and-filters.js).
+ * Only places in the whole list are remembered (a note id, not a number), only in this tab, newest first. */
+const noteReturn=(()=>{
+    'use strict';
+    const MAX=10,STAY=4000,FAR=5,KEEP_MS=30*60000,KEEP_TURNS=30;
+    let now=null,since=0,landed=false,places=[],turns=0;
+    const pageOf=id=>{const index=notesData.findIndex(note=>String(note.id)===id);return index<0?-1:now?.size?Math.floor(index/now.size):index;};
+    function remember(place){
+        // Looked at for a moment only, on the way (last page → first page): the place before that still counts.
+        if(landed&&Date.now()-since<STAY&&places.length)return;
+        places=[...places.filter(p=>p.id!==place.id),{id:place.id,at:Date.now()}].slice(-MAX);turns=0;
+    }
+    /* Called by the page list for everything it is about to show. */
+    function shown(next){
+        const previous=now;now=next;
+        if(!next.normal){if(previous?.normal&&previous.id)remember(previous);if(previous?.normal){since=Date.now();landed=true;}return;}
+        if(!previous||!previous.normal){since=Date.now();landed=true;arrived();return;}
+        if(!next.id||!next.size||next.size!==previous.size||next.page===previous.page||next.id===previous.id)return;
+        const was=pageOf(previous.id);
+        if(was<0||Math.abs(next.page-previous.page)<=1||Math.abs(next.page-was)<=1){since=Date.now();landed=false;if(++turns>KEEP_TURNS)places=[];}
+        else {remember(previous);since=Date.now();landed=true;}
+        arrived();
+    }
+    function arrived(){if(places.length&&pageOf(places.at(-1).id)===now.page)places.pop();}
+    /* A page button or A／D held down for a while is a jump too. */
+    function flipped(from,page){
+        if(!from?.normal||!from.id||!now?.normal||Math.abs(page-from.page)<FAR)return;
+        landed=false;remember(from);arrived();
+    }
+    const last=()=>{
+        while(places.length&&(Date.now()-places.at(-1).at>KEEP_MS||pageOf(places.at(-1).id)<0))places.pop();
+        return places.at(-1)||null;
+    };
+    function back(){
+        const place=last();if(!place||document.querySelector('.container').inert)return false;
+        places.pop();
+        const kept=places;places=[];   // going back is not a jump itself
+        if(now?.normal&&now.size)noteBrowse.goTo(pageOf(place.id));
+        else {resetFiltersForNoteJump();noteBrowse.requestReveal(place.id);filterNotes();if(now?.size===1)window.scrollTo(0,0);else locateNote(place.id);}
+        places=kept;landed=false;since=Date.now();arrived();paint();noteSearchNavigation.layoutDock();
+        return true;
+    }
+    function paint(){
+        const button=document.getElementById('dock-return');if(!button)return;
+        const place=last(),page=place?pageOf(place.id):-1;
+        button.hidden=!place;
+        if(!place)return;
+        const note=resolveLinkedNote(place.id),title=note?(cleanNoteTitle(note.title||'')||notePlainText(note.text||'').replace(/\s+/g,' ').trim()).slice(0,24):'';
+        const number=String(page+1);
+        if(button.querySelector('b').textContent!==number)button.querySelector('b').textContent=number;
+        button.setAttribute('aria-label','回到剛才的第 '+number+' 頁');button.dataset.toolLabel='回到剛才的第 '+number+' 頁';
+        button.dataset.toolDetail=(title?title+'\n':'')+'滑鼠側鍵（後面那顆）也可以';
+    }
+    return {shown,flipped,back,paint,here:()=>now&&{...now}};
+})();
 /* Source: 80-ocr-search.js */
 /* OCR is derived, resumable and low priority. It never enters a note revision. */
 const noteImageSearch=(()=>{
@@ -9441,17 +9525,26 @@ const noteSearchNavigation = (() => {
             const show=!pages.hidden||!panel.hidden||notesData.length>0;
             for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
             dock.classList.toggle('dock-searching',!panel.hidden);
-            dock.hidden=[...dock.children].every(node=>node.hidden);
+            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return');
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
             let lineTop=null;
             for(const node of dock.children){
-                if(node.hidden||node.id==='note-reader-message')continue;
+                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return')continue;
                 const top=node.offsetTop;
                 node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
                 lineTop=top;
             }
             const height=dock.hidden?0:Math.ceil(dock.getBoundingClientRect().height);
             document.documentElement.style.setProperty('--note-reader-dock-height',height+'px');
+            // 「↩ 回 87」 stands to the right of the bar; without room there it stands above the bar's right end.
+            const back=document.getElementById('dock-return');
+            let above=false;
+            if(back&&!back.hidden){
+                const bar=dock.getBoundingClientRect(),last=document.getElementById('note-page-last').getBoundingClientRect();
+                above=innerWidth>650?bar.right+back.offsetWidth+14>document.documentElement.clientWidth:last.right+back.offsetWidth+10>bar.right;   // phone: the free end of the page row
+                back.classList.toggle('dock-return-above',above);
+            }
+            document.body.classList.toggle('note-return-above',above);
         });
     }
     const query = () => normalizeSearchText(document.getElementById('search-input').value);
@@ -9686,7 +9779,10 @@ const noteSearchNavigation = (() => {
         quick.querySelector('#dock-ask').insertAdjacentHTML('beforeend','<span class="dock-ask-count" hidden></span>');
         noteMemo.paintDot();noteAskInbox.paintDot();
         const message=document.getElementById('note-reader-message');
-        pagination.before(dock);dock.append(book,quick,panel,pagination);if(message)dock.append(message);
+        const back=document.createElement('button');back.id='dock-return';back.type='button';back.hidden=true;
+        back.innerHTML=icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')+'<span class="dock-return-word">回</span><b></b>';
+        back.addEventListener('click',()=>noteReturn.back());
+        pagination.before(dock);dock.append(book,quick,panel,pagination,back);if(message)dock.append(message);
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
@@ -9858,7 +9954,7 @@ const noteDrawLog = (() => {
     }
     function record(selected, scope) {
         const now = new Date().toISOString(), id = 'draw-' + uid();
-        const cat = scope === 'category' ? getCategoryById(activeCategoryFilterId) : null;
+        const cat = scope === 'category' ? activeCategory() : null;
         drawLog.push({id, at: now, updatedAt: now, scope, ...(cat ? {categoryName: cat.name} : {}), items: selected.map(n => ({noteId: String(n.id), mark: null, markedAt: null}))});
         drawLog = prune(drawLog);
         autoSave();

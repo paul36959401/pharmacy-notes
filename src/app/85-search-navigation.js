@@ -21,17 +21,26 @@ const noteSearchNavigation = (() => {
             const show=!pages.hidden||!panel.hidden||notesData.length>0;
             for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
             dock.classList.toggle('dock-searching',!panel.hidden);
-            dock.hidden=[...dock.children].every(node=>node.hidden);
+            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return');
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
             let lineTop=null;
             for(const node of dock.children){
-                if(node.hidden||node.id==='note-reader-message')continue;
+                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return')continue;
                 const top=node.offsetTop;
                 node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
                 lineTop=top;
             }
             const height=dock.hidden?0:Math.ceil(dock.getBoundingClientRect().height);
             document.documentElement.style.setProperty('--note-reader-dock-height',height+'px');
+            // 「↩ 回 87」 stands to the right of the bar; without room there it stands above the bar's right end.
+            const back=document.getElementById('dock-return');
+            let above=false;
+            if(back&&!back.hidden){
+                const bar=dock.getBoundingClientRect(),last=document.getElementById('note-page-last').getBoundingClientRect();
+                above=innerWidth>650?bar.right+back.offsetWidth+14>document.documentElement.clientWidth:last.right+back.offsetWidth+10>bar.right;   // phone: the free end of the page row
+                back.classList.toggle('dock-return-above',above);
+            }
+            document.body.classList.toggle('note-return-above',above);
         });
     }
     const query = () => normalizeSearchText(document.getElementById('search-input').value);
@@ -266,7 +275,10 @@ const noteSearchNavigation = (() => {
         quick.querySelector('#dock-ask').insertAdjacentHTML('beforeend','<span class="dock-ask-count" hidden></span>');
         noteMemo.paintDot();noteAskInbox.paintDot();
         const message=document.getElementById('note-reader-message');
-        pagination.before(dock);dock.append(book,quick,panel,pagination);if(message)dock.append(message);
+        const back=document.createElement('button');back.id='dock-return';back.type='button';back.hidden=true;
+        back.innerHTML=icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')+'<span class="dock-return-word">回</span><b></b>';
+        back.addEventListener('click',()=>noteReturn.back());
+        pagination.before(dock);dock.append(book,quick,panel,pagination,back);if(message)dock.append(message);
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
