@@ -166,6 +166,12 @@
   the colour; the `<input type=color>` is hidden, 自選顏色 in the palette opens it). Shortcuts are explained in ONE place: the
   sections 編輯快捷鍵 and 滑鼠快捷鍵 of `assets/manual.json` (`noteManual.open('features', {section})`); no hint lines in the editor.
   The save status (`#note-autosave-hint`) stands beside 完成. `#editor-palette` = colour palette for mouse and finger.
+- 復原／重做 (`src/app/99-editor-history.js`, rebuilt in v63: the caret used to jump, often to line 1). Every step has two carets: `out` = just before
+  the next change (undo goes there), `sel` = right after the change (redo). `remember()` notes the caret before every key, click, paste (window
+  capture listeners, first of all), so tools only need `noteEditorHistory.step()` before and after a change. Carets are ways of child numbers, not letter counts
+  (empty lines, beginnings of lines). `restore()` → `patch()` changes only what is different (pictures and formulas are not loaded again), then compares with
+  the step and replaces everything if it is not exactly the same. The page scrolls only when the change is out of sight (`show()`). No step in the middle of a
+  注音 word (`composing`). Test: `node test/harness.mjs test/undo-caret.js` (all must PASS; ends with random edits, all the way back and forward).
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
 - 紀錄與還原 (`#recordsModal`, `src/app/98-records.js`, v56): one window with four tabs for 編輯紀錄, 垃圾桶, 筆記版本, 每週備份 (three windows

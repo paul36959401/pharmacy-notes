@@ -162,7 +162,7 @@ const noteFolds = (() => {
     }
     const names = root => {const seen = new Map(); return [...root.querySelectorAll(FOLD)].map(fold => {const text = (titleOf(fold)?.textContent || '').trim(), n = seen.get(text) || 0; seen.set(text, n + 1); return [text + '#' + n, fold];});};
     const state = () => names(editor()).filter(([, fold]) => isOpen(fold)).map(([name]) => name);
-    function restoreState(open) {const wanted = new Set(open); names(editor()).forEach(([name, fold]) => fold.classList.toggle(OPEN, wanted.has(name)));}
+    function restoreState(open, kept = null) {const wanted = new Set(open); names(editor()).forEach(([name, fold]) => {if (!kept?.has(fold)) fold.classList.toggle(OPEN, wanted.has(name));});}   // kept = folds that were never away
     /* Opening a note to edit it: what was unfolded while reading stays unfolded. */
     function matchReading(id) {
         const shown = findRenderedNoteElement(id)?.querySelectorAll('.note-text details'), mine = editor().querySelectorAll(FOLD);
