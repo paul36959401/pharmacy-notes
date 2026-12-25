@@ -14621,7 +14621,7 @@ const noteFullBackup = (() => {
 
     /* ---------- making the file ---------- */
     async function build({books = noteDriveBoot.books, signal, progress = () => {}, accept = () => false} = {}) {
-        const check = () => {if (signal?.aborted) throw stopped();}, zip = zipWriter(), all = [], files = new Map(), missing = new Map();
+        const check = () => {if (signal?.aborted) throw stopped();}, zip = zipWriter(), all = [], files = new Map(), got = new Map(), missing = new Map();   // got: what was read (the ZIP holds it anyway), so nothing is read twice
         for (const book of books) {check(); progress('正在讀取文字：' + book.title + '…'); all.push(await readBook(book));}
         const attempt = async (fn, label) => {
             for (let i = 0; ; i++) {check(); try {return await fn();} catch (error) {check(); if (i >= 2 || error.code === 'CHECKSUM') {throw Object.assign(error, {label});} await new Promise(r => setTimeout(r, 1500 * (i + 1)));}}
@@ -14631,13 +14631,13 @@ const noteFullBackup = (() => {
         /* One file from Drive into the ZIP (each only once); marked pictures name the pictures they are made of. */
         async function store(file) {
             if (!files.has(file.key)) files.set(file.key, (async () => {
-                const blob = await attempt(() => noteDriveCloud.plainFile(file)); check(); await zip.add(nameOf(file), blob, !/^image\/(?!svg|bmp)/.test(file.mime)); return blob.size;
+                const blob = await attempt(() => noteDriveCloud.plainFile(file)); check(); got.set(file.key, blob); await zip.add(nameOf(file), blob, !/^image\/(?!svg|bmp)/.test(file.mime)); return blob.size;
             })());
             return files.get(file.key);
         }
         async function sources(d) {
             if (d.kind !== 'svg-template' && d.kind !== 'json-source') return;
-            const body = JSON.parse(await (await attempt(() => noteDriveCloud.plainFile(d.file))).text());
+            const body = JSON.parse(await got.get(d.file.key).text());
             for (const inner of d.kind === 'svg-template' ? body.sources : [body.source.noteDriveSource]) {await store(inner.file); await sources(inner);}
         }
         // One at a time into the ZIP: the writer keeps the order and the positions.
@@ -14654,10 +14654,10 @@ const noteFullBackup = (() => {
         check(); progress('正在整理成一個檔案…');
         let math = false; if (all.some(({records}) => JSON.stringify(records).includes('data-note-math'))) try {await noteMath.load(); math = !!window.katex;} catch (_) {}
         for (const data of all) {
-            const shown = {};   // marked pictures: drawn together into one file that any program can open
+            check(); progress('正在整理成一個檔案：' + data.book.title + '…'); const shown = {};   // marked pictures: drawn together into one file that any program can open
             for (const [id, d] of Object.entries(data.pictures)) {
                 shown[id] = nameOf(d.file); if (d.kind === 'data-url' || missing.has(d.file.key)) continue;
-                const value = await noteDriveCloud.decodeFrom(d, file => noteDriveCloud.plainFile(file)).catch(() => ''); if (!/^data:image\//.test(value)) continue;
+                const value = await noteDriveCloud.decodeFrom(d, async file => got.get(file.key) || noteDriveCloud.plainFile(file)).catch(() => ''); if (!/^data:image\//.test(value)) continue;
                 const name = 'img/' + d.valueHash.slice(0, 32) + '.svg'; if (!files.has(name)) {files.set(name, 1); await zip.add(name, await (await fetch(value)).blob(), true);} shown[id] = name; check();
             }
             await zip.add(data.book.title.replace(/[\\/:*?"<>|]/g, '_') + '.html', await pageOf(data, id => shown[id] || '', math), true);
