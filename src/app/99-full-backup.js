@@ -11,7 +11,7 @@
  */
 const noteFullBackup = (() => {
     'use strict';
-    const FORMAT = 'pharmacy-notes-full-backup', LAST = 'nd-full-backup-at', PARALLEL = 6;
+    const FORMAT = 'pharmacy-notes-full-backup', LAST = 'nd-full-backup-at', PARALLEL = 14;   // small files: the waiting is what takes the time
     const $ = id => document.getElementById(id), enc = new TextEncoder(), TOKEN = /note-local-asset:([a-zA-Z0-9-]+)/g;
     const SYSTEM = new Set([HISTORY_SYSTEM_ID, CATEGORY_SYSTEM_ID, DRAW_LOG_SYSTEM_ID]);
     const isNote = record => record && !SYSTEM.has(record.id) && !isRecoveryCarrier(record) && !String(record._type || '').startsWith('system-');

@@ -814,7 +814,7 @@
             grid.innerHTML = categoryDefinitions.map(category => {
                 const count = counts.get(category.id) || 0, short = categoryDisplayAbbr(category);
                 // One line: name (and the short text of the tag when that is something else) and how many notes. A click shows them.
-                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" style="${categoryTint(category)}" title="${escapeAttribute(category.name)}（${count} 則）" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]"><span class="category-card-name">${escapeHtml(category.name)}</span>${category.name.startsWith(short) ? '' : `<span class="category-card-abbr">${escapeHtml(short)}</span>`}<span class="category-card-count">${count}</span></button>`;
+                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" style="${categoryTint(category)}" title="${escapeAttribute(category.name)}（${count} 則）" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]"><span class="category-card-text"><span class="category-card-name">${escapeHtml(category.name)}</span>${category.name.startsWith(short) ? '' : `<span class="category-card-abbr">${escapeHtml(short)}</span>`}</span><span class="category-card-count">${count}</span></button>`;
             }).join('');
         }
         manager.innerHTML = categoryDefinitions.length ? categoryDefinitions.map(category => `

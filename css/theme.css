@@ -1279,8 +1279,10 @@ body {padding-top: 6px;}
 .category-overview-card[hidden], .category-choice[hidden] {display: none;}
 .category-overview-card:hover {border-color: var(--tag-ink) !important; background: var(--tag-back); filter: saturate(1.25) brightness(.985);}
 .category-overview-card.active {box-shadow: 0 0 0 2px var(--tag-ink) !important;}
-.category-card-name {flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap;}
-.category-card-abbr {display: inline; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; max-width: none !important; height: auto !important; padding: 0 !important; background: none; color: inherit !important; font-size: 12px !important; font-weight: 500 !important; opacity: .7; text-shadow: none; box-shadow: none;}
+.category-card-name {flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; font-size: 14px; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap;}
+/* The short text stands beside the name when there is room; otherwise it falls into a second line, which is not shown. */
+.category-card-text {display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; height: 20px; overflow: hidden; line-height: 20px;}
+.category-overview-card .category-card-abbr {display: block; flex: none; min-width: 0; overflow: hidden; white-space: nowrap !important; overflow-wrap: normal; word-break: normal; line-height: 20px !important; max-width: none !important; height: auto !important; padding: 0 !important; background: none; color: inherit !important; font-size: 12px !important; font-weight: 500 !important; opacity: .7; text-shadow: none; box-shadow: none;}
 .category-card-count {flex: none; margin: 0 0 0 auto !important; color: inherit; font-size: 12.5px !important; font-weight: 500; opacity: .72; font-variant-numeric: tabular-nums;}
 .category-choice {opacity: 1;}
 .category-choice:hover {opacity: 1; transform: none; border-color: var(--tag-ink) !important;}
