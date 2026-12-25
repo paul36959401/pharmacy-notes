@@ -8758,6 +8758,8 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if(closedId)setTimeout(()=>window.dispatchEvent(new CustomEvent('note-editor-closed',{detail:{id:closedId}})),0);
             clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;touch();
         }
+        /* The note was only opened behind the curtain (標記 in 看大圖) and nothing was done: close it without saving. */
+        function leaveUnchanged(){if(editSession&&!noteImageEditor.isOpen())finishSession();}
         function closing() {
             if(ending||restoring||!editSession)return;
             const spot=noteOpenAt.where();saveCurrent({automatic:true,close:false});const id=editingNoteId||draft?.id;recordHistory();queueSave(100);finishSession();filterNotes();
@@ -9249,7 +9251,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             return {...result,remaining:chunkCloud.state().remaining};
         }
 
-        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
+        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,leaveUnchanged,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
     })();
 
 
@@ -9769,7 +9771,10 @@ const noteInstantEditor=(()=>{
     const prefix='note-local-asset:',pending=new WeakMap();let initialized=false;
     const placeholder='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#edf2ef"/></svg>');
     const isToken=value=>typeof value==='string'&&value.startsWith(prefix);
+    // What the editor writes on a picture while its preview loads. Never part of the note: until v68 the last one stayed in it after 圖片編輯 → 取消.
+    const HINTS=['圖片預覽在背景載入，現在可以編輯文字。','放大或畫記時讀取這張原圖。','預覽暫時無法讀取；原圖與畫記保留，可稍後開啟這張圖片重試。'];
     function clean(clone){
+        for(const image of clone.querySelectorAll('img[title]'))if(HINTS.includes(image.title))image.removeAttribute('title');
         for(const image of clone.querySelectorAll('img[data-note-editor-dimensions]')){image.removeAttribute('width');image.removeAttribute('height');image.removeAttribute('data-note-editor-dimensions');}
         for(const image of clone.querySelectorAll('img[data-note-editor-preview]')){
             image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');
@@ -9783,12 +9788,12 @@ const noteInstantEditor=(()=>{
         const d=window.noteDriveCloud?.dimensions(id)||{};
         if(d.width&&d.height&&!image.hasAttribute('width')&&!image.hasAttribute('height')){image.width=d.width;image.height=d.height;image.dataset.noteEditorDimensions='1';}
         image.dataset.noteEditorPreview=id;image.srcset=(window.noteDriveCloud?.peekPreview(id)||placeholder)+' 1x';
-        image.classList.add('note-editor-image-loading');image.title='圖片預覽在背景載入，現在可以編輯文字。';
+        image.classList.add('note-editor-image-loading');image.title=HINTS[0];
         const job=window.noteDriveCloud?.hasRemoteAsset(id)?window.noteDriveCloud.ensurePreview(id):notePersistence.resolveEditorValue(source);
         Promise.resolve(job).then(value=>{
             if(!image.isConnected||image.getAttribute('src')!==source)return;
-            image.srcset=value+' 1x';image.classList.remove('note-editor-image-loading','note-editor-image-error');image.title='放大或畫記時讀取這張原圖。';
-        }).catch(()=>{if(image.isConnected&&image.getAttribute('src')===source){image.classList.remove('note-editor-image-loading');image.classList.add('note-editor-image-error');image.title='預覽暫時無法讀取；原圖與畫記保留，可稍後開啟這張圖片重試。';pending.delete(image);}});
+            image.srcset=value+' 1x';image.classList.remove('note-editor-image-loading','note-editor-image-error');image.title=HINTS[1];
+        }).catch(()=>{if(image.isConnected&&image.getAttribute('src')===source){image.classList.remove('note-editor-image-loading');image.classList.add('note-editor-image-error');image.title=HINTS[2];pending.delete(image);}});
     }
     function prepare(){document.getElementById('modal-text')?.querySelectorAll('img').forEach(decorate);}
     function prepareGallery(){document.getElementById('preview-grid')?.querySelectorAll('img').forEach(decorate);}
@@ -9819,7 +9824,7 @@ const noteInstantEditor=(()=>{
                     const image=inlineImageNode(target.image),source=image?.getAttribute('src')||'',metadata=image?.getAttribute('data-note-image-edit');
                     const [full,edit]=await Promise.all([notePersistence.resolveEditorValue(source),isToken(metadata)?notePersistence.resolveEditorValue(metadata):metadata]);
                     if(request!==noteOpenRequest||!image?.isConnected||image.getAttribute('src')!==source||!document.getElementById('noteModal').classList.contains('active'))return;
-                    image.src=full;image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');image.classList.remove('note-editor-image-loading','note-editor-image-error');
+                    image.src=full;image.removeAttribute('title');image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');image.classList.remove('note-editor-image-loading','note-editor-image-error');
                     if(edit)image.setAttribute('data-note-image-edit',edit);target={...target,image};
                 }else if(target.gallery!=null&&!await resolveGallery(target.gallery))return;
                 if(request===noteOpenRequest)return originalOpen(target,recoveredDraft);
@@ -11706,7 +11711,7 @@ const noteImageStudio = (() => {
         el('noteImageEditModal').hidden=true;el('noteImageEditModal').classList.remove('active');el('studio-text-editor').hidden=true;el('studio-crop-bar').hidden=true;message();
         el('noteModal').inert=s.inert;document.body.style.overflow=s.overflow;el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();s.loaded.clear();notePersistence.changed();
         if(s.target.image?.isConnected)selectInlineImage(s.target.image);else el('modal-text').focus({preventScroll:true});
-        s.target.closed?.();
+        s.target.closed?.(!!s.applied);
     }
     function frameFor(items=selected()){
         if(!items.length)return null;if(items.length===1)return M.objectCorners(items[0]);return M.corners(M.box(items.flatMap(M.objectCorners)));
@@ -11830,8 +11835,8 @@ const noteImageStudio = (() => {
         el('studio-text-properties').hidden=!(o&&['text','callout','badge'].includes(o.type)||!items.length&&['text','callout','badge'].includes(s.tool));
         el('studio-image-properties').hidden=o?.type!=='image';
         const b=selectedBox();if(b){value('studio-x',Math.round(o?o.matrix[4]:b.x));value('studio-y',Math.round(o?o.matrix[5]:b.y));value('studio-w',Math.round(o?o.w*Math.hypot(o.matrix[0],o.matrix[1]):b.w));value('studio-h',Math.round(o?o.h*Math.hypot(o.matrix[2],o.matrix[3]):b.h));value('studio-angle',o?Math.round(Math.atan2(o.matrix[1],o.matrix[0])*180/Math.PI):0);}
-        value('studio-name',o?.name||'');value('studio-opacity',Math.round(style.opacity*100));value('studio-color',style.color);value('studio-stroke',style.stroke);value('studio-fill',style.fill||'#ffffff');el('studio-no-fill').checked=!style.fill;
-        value('studio-dash',style.dash);value('studio-text-size',style.font);value('studio-text-weight',String(M.weight(style)));value('studio-family',style.family);value('studio-line-height',style.lineHeight);value('studio-text-align',style.align);el('studio-bold').checked=M.weight(style)>=600;el('studio-italic').checked=!!style.italic;
+        value('studio-name',o?.name||'');value('studio-opacity',Math.round(style.opacity*100));value('studio-color',style.color);value('studio-stroke',Math.round(style.stroke*10)/10);value('studio-fill',style.fill||'#ffffff');el('studio-no-fill').checked=!style.fill;
+        value('studio-dash',style.dash);value('studio-text-size',Math.round(style.font));value('studio-text-weight',String(M.weight(style)));value('studio-family',style.family);value('studio-line-height',style.lineHeight);value('studio-text-align',style.align);el('studio-bold').checked=M.weight(style)>=600;el('studio-italic').checked=!!style.italic;
         for(const key of ['brightness','contrast','saturation']){value('studio-'+key,o?.[key]??100);el('studio-'+key+'-value').textContent=o?.[key]??100;}
         if(s.ready){value('studio-canvas-angle',s.doc.angle);value('studio-background',s.doc.background||'#ffffff');el('studio-transparent').checked=!s.doc.background;
             value('studio-padding-left',Math.max(0,-s.doc.bounds.x));value('studio-padding-top',Math.max(0,-s.doc.bounds.y));value('studio-padding-right',Math.max(0,s.doc.bounds.x+s.doc.bounds.w-s.w));value('studio-padding-bottom',Math.max(0,s.doc.bounds.y+s.doc.bounds.h-s.h));}
@@ -12262,7 +12267,7 @@ const noteImageStudio = (() => {
             }else{
                 if(currentPastedImages[s.target.gallery]!==s.source)throw Error('原圖片順序已變更，請重新開啟');const key=noteImageStorage.galleryKey(src);currentPastedImages[s.target.gallery]=src;currentGalleryImageEdits[key]=metadata;renderPreviewGrid();
             }
-            close(true);
+            s.applied=true;close(true);
         }catch(error){if(session===s){el('noteModal').inert=true;s.busy=false;update();message('沒有放回筆記：'+error.message+'。原筆記與編輯草稿仍保留。',true);}}
     }
     async function exportImage(type){
@@ -12414,8 +12419,9 @@ const noteQuickMark=(()=>{
         const image=pictureOf(node),item=image?.closest('.note-item[data-id]');if(running||!item||!allowed(node))return;running=true;
         const id=item.dataset.id,all=[...item.querySelectorAll('.note-text img')],index=all.indexOf(image),key=idOf(image),turn=all.slice(0,index).filter(other=>idOf(other)===key).length;
         const top=image.getBoundingClientRect().top,folds=noteFolds.readingState(),page=document.documentElement;
-        const finish=()=>{
-            running=false;if(document.getElementById('noteModal').classList.contains('active'))closeModal();
+        const finish=applied=>{
+            running=false;if(!applied)notePersistence.leaveUnchanged();   // 取消: he never saw the editor, so there is nothing to save
+            if(document.getElementById('noteModal').classList.contains('active'))closeModal();
             page.classList.remove(HIDE);back(id,index,top,folds);
         };
         page.classList.add(HIDE);

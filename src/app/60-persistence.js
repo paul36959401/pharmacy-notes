@@ -625,6 +625,8 @@
             if(closedId)setTimeout(()=>window.dispatchEvent(new CustomEvent('note-editor-closed',{detail:{id:closedId}})),0);
             clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;touch();
         }
+        /* The note was only opened behind the curtain (標記 in 看大圖) and nothing was done: close it without saving. */
+        function leaveUnchanged(){if(editSession&&!noteImageEditor.isOpen())finishSession();}
         function closing() {
             if(ending||restoring||!editSession)return;
             const spot=noteOpenAt.where();saveCurrent({automatic:true,close:false});const id=editingNoteId||draft?.id;recordHistory();queueSave(100);finishSession();filterNotes();
@@ -1116,7 +1118,7 @@
             return {...result,remaining:chunkCloud.state().remaining};
         }
 
-        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
+        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,leaveUnchanged,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
     })();
 
 

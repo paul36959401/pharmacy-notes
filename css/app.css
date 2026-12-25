@@ -3707,7 +3707,7 @@ body {
   height: 100dvh;
   border-radius: 0;
 }
-#studio-artboard:focus:not(:focus-visible) {
+:is(#studio-artboard, #studio-viewport):focus {
   outline: none;
 }
 #noteImageEditModal .studio-workspace {

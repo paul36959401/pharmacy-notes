@@ -101,8 +101,9 @@ const noteQuickMark=(()=>{
         const image=pictureOf(node),item=image?.closest('.note-item[data-id]');if(running||!item||!allowed(node))return;running=true;
         const id=item.dataset.id,all=[...item.querySelectorAll('.note-text img')],index=all.indexOf(image),key=idOf(image),turn=all.slice(0,index).filter(other=>idOf(other)===key).length;
         const top=image.getBoundingClientRect().top,folds=noteFolds.readingState(),page=document.documentElement;
-        const finish=()=>{
-            running=false;if(document.getElementById('noteModal').classList.contains('active'))closeModal();
+        const finish=applied=>{
+            running=false;if(!applied)notePersistence.leaveUnchanged();   // 取消: he never saw the editor, so there is nothing to save
+            if(document.getElementById('noteModal').classList.contains('active'))closeModal();
             page.classList.remove(HIDE);back(id,index,top,folds);
         };
         page.classList.add(HIDE);

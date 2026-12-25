@@ -427,7 +427,10 @@ const noteInstantEditor=(()=>{
     const prefix='note-local-asset:',pending=new WeakMap();let initialized=false;
     const placeholder='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#edf2ef"/></svg>');
     const isToken=value=>typeof value==='string'&&value.startsWith(prefix);
+    // What the editor writes on a picture while its preview loads. Never part of the note: until v68 the last one stayed in it after 圖片編輯 → 取消.
+    const HINTS=['圖片預覽在背景載入，現在可以編輯文字。','放大或畫記時讀取這張原圖。','預覽暫時無法讀取；原圖與畫記保留，可稍後開啟這張圖片重試。'];
     function clean(clone){
+        for(const image of clone.querySelectorAll('img[title]'))if(HINTS.includes(image.title))image.removeAttribute('title');
         for(const image of clone.querySelectorAll('img[data-note-editor-dimensions]')){image.removeAttribute('width');image.removeAttribute('height');image.removeAttribute('data-note-editor-dimensions');}
         for(const image of clone.querySelectorAll('img[data-note-editor-preview]')){
             image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');
@@ -441,12 +444,12 @@ const noteInstantEditor=(()=>{
         const d=window.noteDriveCloud?.dimensions(id)||{};
         if(d.width&&d.height&&!image.hasAttribute('width')&&!image.hasAttribute('height')){image.width=d.width;image.height=d.height;image.dataset.noteEditorDimensions='1';}
         image.dataset.noteEditorPreview=id;image.srcset=(window.noteDriveCloud?.peekPreview(id)||placeholder)+' 1x';
-        image.classList.add('note-editor-image-loading');image.title='圖片預覽在背景載入，現在可以編輯文字。';
+        image.classList.add('note-editor-image-loading');image.title=HINTS[0];
         const job=window.noteDriveCloud?.hasRemoteAsset(id)?window.noteDriveCloud.ensurePreview(id):notePersistence.resolveEditorValue(source);
         Promise.resolve(job).then(value=>{
             if(!image.isConnected||image.getAttribute('src')!==source)return;
-            image.srcset=value+' 1x';image.classList.remove('note-editor-image-loading','note-editor-image-error');image.title='放大或畫記時讀取這張原圖。';
-        }).catch(()=>{if(image.isConnected&&image.getAttribute('src')===source){image.classList.remove('note-editor-image-loading');image.classList.add('note-editor-image-error');image.title='預覽暫時無法讀取；原圖與畫記保留，可稍後開啟這張圖片重試。';pending.delete(image);}});
+            image.srcset=value+' 1x';image.classList.remove('note-editor-image-loading','note-editor-image-error');image.title=HINTS[1];
+        }).catch(()=>{if(image.isConnected&&image.getAttribute('src')===source){image.classList.remove('note-editor-image-loading');image.classList.add('note-editor-image-error');image.title=HINTS[2];pending.delete(image);}});
     }
     function prepare(){document.getElementById('modal-text')?.querySelectorAll('img').forEach(decorate);}
     function prepareGallery(){document.getElementById('preview-grid')?.querySelectorAll('img').forEach(decorate);}
@@ -477,7 +480,7 @@ const noteInstantEditor=(()=>{
                     const image=inlineImageNode(target.image),source=image?.getAttribute('src')||'',metadata=image?.getAttribute('data-note-image-edit');
                     const [full,edit]=await Promise.all([notePersistence.resolveEditorValue(source),isToken(metadata)?notePersistence.resolveEditorValue(metadata):metadata]);
                     if(request!==noteOpenRequest||!image?.isConnected||image.getAttribute('src')!==source||!document.getElementById('noteModal').classList.contains('active'))return;
-                    image.src=full;image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');image.classList.remove('note-editor-image-loading','note-editor-image-error');
+                    image.src=full;image.removeAttribute('title');image.removeAttribute('srcset');image.removeAttribute('data-note-editor-preview');image.classList.remove('note-editor-image-loading','note-editor-image-error');
                     if(edit)image.setAttribute('data-note-image-edit',edit);target={...target,image};
                 }else if(target.gallery!=null&&!await resolveGallery(target.gallery))return;
                 if(request===noteOpenRequest)return originalOpen(target,recoveredDraft);

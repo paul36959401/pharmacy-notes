@@ -130,6 +130,12 @@ check(!after.seen && !after.editor && !after.hide, 'the note\'s editor is never 
 check(n1.edits === n0.edits + 1 && n1.images === n0.images && n1.words === n0.words && n1.updated !== n0.updated, 'the mark is saved in the note, the rest is the same', JSON.stringify([n0, n1]));
 check(Math.abs(await where() - top0) <= 2 && after.fold, 'the picture stands where it stood, the open 摺疊區 is open', JSON.stringify([top0, await where()]));
 await look(1); await page.click('.image-viewer-mark'); await ready(); await page.click(M + '.studio-bar [data-studio-action="cancel"]'); await page.waitForTimeout(600); check((await noteNow()).updated === n1.updated && Math.abs(await where() - top0) <= 2 && !await page.evaluate(() => document.querySelector('.modal-overlay.active')), '取消: nothing changes, back at the same place');
+// A picture that comes from the cloud (with a preview in the editor), looked at in 圖片編輯 and left again: not one letter of the note changes (v69).
+await page.evaluate(async () => {await notePersistence.flush();}); await page.reload(); await signInAndWait(page); await page.waitForTimeout(1500); await page.evaluate(() => noteBrowse.reveal('pic')); await page.waitForTimeout(600);
+{const text = () => page.evaluate(() => {const n = notesData.find(n => n.id === 'pic'); return n.updatedAt + notePersistence.snapshot(n).text;}), a = await text();
+    for (const n of [0, 1, 2]) {await look(n); await page.click('.image-viewer-mark'); await ready(); await page.waitForTimeout(700); await page.click(M + '.studio-bar [data-studio-action="cancel"]'); await page.waitForTimeout(700);}
+    const b = await text(); check(a === b && !/title=/.test(b), 'pictures from the cloud, looked at and left: the note is exactly as before', b.length - a.length);
+    await page.evaluate(() => {const n = notesData.find(n => n.id === 'pic'); n.text = n.text.replace('<img ', '<img title="放大或畫記時讀取這張原圖。" ');}); await editNote(); await page.evaluate(() => closeModal()); await page.waitForTimeout(500); check(!/title=/.test(await text()), 'the hint that got into older notes goes when the note is edited');}
 await page.evaluate(() => togglePreviewMode()); await page.waitForTimeout(300); await look(0); check(!(await viewer()).mark && (await viewer()).open, '預覽模式: looking only, no 標記'); await page.keyboard.press('Escape'); await page.evaluate(() => togglePreviewMode()); await page.waitForTimeout(300);
 
 /* ---------- the words on the pictures ---------- */
