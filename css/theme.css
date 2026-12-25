@@ -1428,3 +1428,40 @@ html.note-quick-mark #noteModal {opacity: 0 !important; pointer-events: none; tr
   #imageViewer .image-viewer-step {top: auto; bottom: max(40px, env(safe-area-inset-bottom)); transform: none;}
   #imageViewer .image-viewer-count {bottom: max(50px, env(safe-area-inset-bottom));}
 }
+
+/* ---------- 搜尋結果清單 (v70, 85-search-results.js): 「找到 19 則筆記 ▾」 ---------- */
+#note-reader-dock #note-search-navigation > button[data-search-count] {
+  display: inline-flex; align-items: center; gap: 1px; width: auto; height: var(--dock-button); padding: 0 2px 0 6px; border: 0; border-radius: 8px; background: none; color: #2f5c43; font: 600 12px/1 system-ui, sans-serif; cursor: pointer;
+}
+#note-reader-dock #note-search-navigation > button[data-search-count] svg {flex: none; width: 13px; height: 13px; pointer-events: none;}
+#note-reader-dock #note-search-navigation > button[data-search-count]:is(:hover, [aria-expanded="true"]):not(:disabled) {background: #dff0e6;}
+#note-reader-dock #note-search-navigation > button[data-search-count]:disabled {opacity: 1; cursor: default;}
+#note-reader-dock #note-search-navigation > button[data-search-count]:disabled svg {display: none;}
+#search-results {position: fixed; z-index: 951; display: flex; box-sizing: border-box; padding: 6px; border: 1px solid #d5e3db; border-radius: 14px; background: #fff; box-shadow: 0 10px 34px #24493a2e;}
+#search-results[hidden] {display: none;}
+.search-results-list {flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;}
+.search-result {padding: 4px 2px 6px; border-radius: 9px;}
+.search-result + .search-result {border-top: 1px solid #eaf1ed; border-top-left-radius: 0; border-top-right-radius: 0;}
+.search-result[aria-current="true"] {background: #eef7f2;}
+.search-result button {display: flex; box-sizing: border-box; width: 100%; margin: 0; padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: #33473d; font: 400 13.5px/1.5 inherit; font-family: inherit; text-align: left; cursor: pointer;}
+.search-result button:hover {background: #e3f1e9;}
+.search-result button:focus-visible {outline: 2px solid #248779; outline-offset: -2px;}
+.search-result .search-result-head {align-items: baseline; gap: 8px; color: #1f3a2d; font-size: 14.5px; font-weight: 600;}
+.search-result-head b {flex: none; min-width: 26px; color: #5b7a6a; font-weight: 600; font-variant-numeric: tabular-nums;}
+.search-result-head span {flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.search-result-head .search-result-first {font-weight: 400;}
+.search-result-head small {flex: none; color: #6b8478; font-size: 12px; font-weight: 400;}
+.search-result-line {gap: 6px;}
+.search-result .search-result-line {padding-left: 42px;}
+.search-result-line i {flex: none; margin: 4px 0 0 -19px; color: #7f988c; font-size: 13px;}
+.search-result-line span {display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere;}
+.search-result mark {padding: 0 1px; border-radius: 3px; background: #fdf0b0; color: inherit; font-weight: 600;}
+@media (max-width: 650px) {
+  #search-results {left: 8px; right: 8px; width: auto;}
+  /* The bar has room for two rows only: no arrow here, a pale green instead. */
+  #note-reader-dock #note-search-navigation > button[data-search-count] {padding: 0 4px; background: #eef7f2;}
+  #note-reader-dock #note-search-navigation > button[data-search-count] svg {display: none;}
+  .search-result button {padding-top: 7px; padding-bottom: 7px; font-size: 14.5px;}
+  .search-result .search-result-head {font-size: 16px;}
+}
+@media print {#search-results {display: none !important;}}

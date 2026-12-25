@@ -62,6 +62,9 @@
   in half of a 27-inch screen and uses 第一頁／最後一頁 often: keep those buttons, keep it one row there.
   v60: buttons 34 px but the bar is NOT higher (40 px) or wider than before: he was afraid bigger icons would cover the notes and may want
   them back → `--dock-button: 30px; --dock-icon: 18px; --dock-pad: 4px` (theme.css, v60). 則/頁 = an invisible `<select>` over 「／157 頁 ▾」.
+- 搜尋結果清單 (v70, `src/app/85-search-results.js`, `#search-results`): the count in the bottom bar (`[data-search-count]`) is the button; it never opens by itself. Rows come from `noteSearchNavigation.places()`, whose hit numbers are the
+  same as `data-search-group` of `decorate` (same `textRuns`): keep both together. `goTo(id, hit)` = that mark / 'picture' / null = beginning of the note. Drawn in small pieces only while open; closes after a click unless it stands beside
+  the note (wide window). Phone at 402 px: the bar must stay two rows (no arrow there). Test: `node test/harness.mjs test/search-list.js` (all must PASS).
 - 「↩ 回 87」 (`src/app/71-return-point.js`, `#dock-return`, v60): places in the whole list (note ids), fed by `noteBrowse` (`shown`, `flipped`);
   a jump = more than one page at once, a filter, or a hold over 5+ pages; a place he only passed (< 4 s) does not count. It stands outside
   the bar (phone: free end of the page row; no room: above the right end), so no other button ever moves. The lower side button uses it too.

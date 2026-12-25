@@ -183,11 +183,12 @@ const noteSearchNavigation = (() => {
         const term = query(), list = candidates(); panel.hidden = !term;
         if (term !== lastQuery) { cursor = null; lastQuery = term; }
         const index = cursor ? list.findIndex(note=>String(note.id)===cursor.id) : -1;
-        const long = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則・第 '+(cursor.hit+1)+' 處';
+        const long = !list.length ? '找不到符合的筆記' : index < 0 ? '找到 '+list.length+' 則筆記' : '第 '+(index+1)+'／'+list.length+' 則'+(cursor.hit>=0?'・第 '+(cursor.hit+1)+' 處':'');
         const short = !list.length ? '0 則' : index < 0 ? list.length+' 則' : (index+1)+'／'+list.length;
         const count = panel.querySelector('[data-search-count]');
         count.querySelector('.dock-long').textContent = long; count.querySelector('.dock-short').textContent = short;
-        count.dataset.toolLabel = long;
+        count.dataset.toolLabel = long; count.dataset.toolDetail = list.length ? '點一下，列出全部找到的筆記' : ''; count.disabled = !list.length;
+        noteSearchResults.refresh(term, list, cursor ? cursor.id : '');
         panel.querySelectorAll('[data-search-step]').forEach(button=>button.disabled=!list.length||busy);
         layoutDock();
     }
@@ -215,12 +216,57 @@ const noteSearchNavigation = (() => {
             cursor = {id:String(list[index].id),hit};
             noteLong.finish();
             const target = targets[hit] || item;
-            // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
-            for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;
+            openAround(target);
             const group = target?.dataset?.searchGroup;
             if (target) flash(group != null && item ? [...item.querySelectorAll('mark[data-search-group="'+group+'"]')] : [target]);
             if (target) { target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
         } finally { busy = false; update(); }
+    }
+    // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
+    function openAround(target) {for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;}
+    /* From the list of results (85-search-results.js), at once and without a ride through the note: `hit` = the number of the word in the note,
+       'picture' = the first picture with the word on it, null = the beginning of the note. */
+    function goTo(id, hit = null) {
+        id = String(id);
+        if (busy || !query() || document.querySelector('.modal-overlay.active') || !candidates().some(note => String(note.id) === id)) return false;
+        busy = true;
+        try {
+            noteBrowse.requestReveal(id); filterNotes(); noteLong.finish(); noteAppearance.showTopBar(); savedNoteFocusSession++;
+            const item = findRenderedNoteElement(id); if (!item) return false;
+            const all = [...item.querySelectorAll('mark[data-search-hit]')], picture = hit === 'picture' ? item.querySelector('.note-image-text-match') : null;
+            const mark = picture ? null : hit === 'picture' ? all[0] : hit != null && all.find(node => node.dataset.searchGroup === String(hit));
+            cursor = {id, hit: mark ? all.indexOf(mark) : picture ? 0 : -1};
+            const target = picture || mark;
+            if (!target) {noteBrowse.scrollToNote(item); return true;}
+            openAround(target); flash(mark && mark.dataset.searchGroup != null ? [...item.querySelectorAll('mark[data-search-group="' + mark.dataset.searchGroup + '"]')] : [target]);
+            target.scrollIntoView({block: 'center', behavior: 'instant'});
+            return true;
+        } finally {busy = false; update();}
+    }
+    /* Where the word stands in a note, for the list of results. Numbered exactly like the marks of `decorate`. */
+    function places(note, term, show = 2) {
+        const box = document.createElement('template'); box.innerHTML = note.text || '';
+        if (/\$\$|\\\(|\\\[/.test(note.text || '')) noteMath.convertDelimiters(box.content);
+        const title = note.title || '', runs = textRuns(box.content).map(run => run.length === 1 ? run[0].data : run.map(node => node.data).join('')), lines = [];
+        const tidy = text => text.replace(/[\s\u200B\uFEFF]+/g, ' '), rest = from => {let text = ''; for (let i = from; i < runs.length && text.length < 46; i++) text = (text + ' ' + tidy(runs[i])).trim(); return text;};
+        const inTitle = ranges(title, term, 150).length; let count = inTitle;
+        runs.forEach((text, i) => {
+            if (count >= 150) return;
+            const found = ranges(text, term, 150 - count); if (!found.length) return;
+            if (lines.length < show) {
+                // From the beginning of the sentence when it is near.
+                const [a, b] = found[0], near = Math.max(0, a - 40), stop = Math.max(...['。', '；', '！', '？', ';'].map(sign => text.slice(near, a).lastIndexOf(sign))), start = stop >= 0 ? near + stop + 1 : Math.max(0, a - 22), end = Math.min(text.length, b + 64), after = end - start < 26 ? rest(i + 1) : '';
+                lines.push({hit: count, html: (start && stop < 0 ? '…' : '') + markedText(tidy(text.slice(start, end)).trim(), term) + (end < text.length ? '…' : after ? '　' + escapeHtml(after.slice(0, 46)) + (after.length > 46 ? '…' : '') : '')});
+            }
+            count += found.length;
+        });
+        const first = tidy(runs.find(text => tidy(text).trim()) || '').trim(), picture = excerpt(noteImageSearch.text(note), term);
+        if (picture && lines.length < show) lines.push({hit: 'picture', html: picture, picture: true});
+        if (!count && !picture) {
+            const text = excerpt(notePlainText(note.text), term), tags = getNoteCategoryIds(note).map(id => getCategoryById(id)?.name || '').filter(name => normalizeSearchText(name).includes(term));
+            if (text) lines.push({hit: null, html: text}); else if (tags.length) lines.push({hit: null, html: '分類：' + tags.map(name => markedText(name, term)).join('、')});
+        }
+        return {title: title ? markedText(title, term) : escapeHtml(first.slice(0, 40) + (first.length > 40 ? '…' : '')) || '（只有圖片）', named: !!title, count, more: count >= 150, lines};
     }
     /* Copying from the note list while searching: the searched words must not turn into highlights wherever
        the text is pasted. Only when the selection touches a search mark (or a search summary line);
@@ -258,7 +304,7 @@ const noteSearchNavigation = (() => {
         const iconButton=(attrs,label,paths,detail='')=>'<button type="button" class="dock-icon" '+attrs+' aria-label="'+label+'" data-tool-label="'+label+'"'+(detail?' data-tool-detail="'+detail+'"':'')+'>'+icon(paths)+'</button>';
         const panel = document.createElement('div'); panel.id='note-search-navigation';panel.hidden=true;panel.className='dock-group';
         panel.setAttribute('role','group');panel.setAttribute('aria-label','搜尋結果定位');
-        panel.innerHTML='<span data-search-count role="status" aria-live="polite"><span class="dock-long"></span><span class="dock-short" aria-hidden="true"></span></span>'
+        panel.innerHTML='<button type="button" data-search-count aria-live="polite" aria-expanded="false"><span class="dock-long"></span><span class="dock-short" aria-hidden="true"></span>'+icon('<path d="m7 10 5 5 5-5"/>')+'</button>'
             +iconButton('data-search-step="-1"','上一處','<path d="m6 15 6-6 6 6"/>','Shift+F3')
             +iconButton('data-search-step="1"','下一處','<path d="m6 9 6 6 6-6"/>','F3')
             +iconButton('data-search-clear','清除搜尋','<path d="M6 6l12 12M18 6 6 18"/>');
@@ -289,11 +335,12 @@ const noteSearchNavigation = (() => {
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();
-        panel.addEventListener('click',event=>{const step=event.target.closest('[data-search-step]');if(step)void move(Number(step.dataset.searchStep));if(event.target.closest('[data-search-clear]'))clear();});
+        panel.addEventListener('click',event=>{const step=event.target.closest('[data-search-step]');if(step)void move(Number(step.dataset.searchStep));if(event.target.closest('[data-search-clear]'))clear();if(event.target.closest('[data-search-count]'))noteSearchResults.toggle();});
+        noteSearchResults.initialize(panel.querySelector('[data-search-count]'));
         document.getElementById('search-input').addEventListener('compositionend',()=>handleSearchInput());
         document.addEventListener('copy',copyWithoutSearchMarks);
         window.addEventListener('keydown',event=>{if(event.key==='F3'&&!document.querySelector('.modal-overlay.active')&&query()){event.preventDefault();void move(event.shiftKey?-1:1);}});
     }
-    return {initialize,decorate,update,move,excerpt,layoutDock};
+    return {initialize,decorate,update,move,goTo,places,excerpt,layoutDock};
 })();
 
