@@ -74,6 +74,15 @@
   Text sizes: `evenSizes()` (06-clipboard-content.js) makes pasted text as large as the note (words from his own notes keep theirs); old pasted sizes of 14–17 px are only SHOWN
   at the normal size (theme.css, v64). Every Drive request has a limit (`exchange()` in drive-server.js, 20 s without a sign of life), use `http()`, never a bare `fetch`.
   Test: `node test/harness.mjs test/long-notes.js` (all must PASS).
+- Top row (v65): 科目 | 搜尋 | tools | 說明書 vNN | ⚙ in ONE row from 880 px on. `header.drive-workspace` has height 0 and lies over `.top-bar` (both sticky at the top); it must stay OUTSIDE
+  `.container`, which is `inert` during an import while the panel still has to work. 設定 = `<details id="drive-tools">`, a panel hanging from the gear (`setupPanel` in 98-appearance.js).
+  Buttons are pale green or white with green text, windows' titles `.modal-heading`; no blue or violet (the test looks at every window). Tags in windows: `categoryTint()`, pale, one line each.
+- 下載五科完整備份 (v65, `src/app/99-full-backup.js`): ZIP written in the browser: readable `<subject>.html`, `img/<checksum>.<ext>`, `data/<book>.json` (packed records + picture descriptors). Pictures come through
+  `noteDriveCloud.plainFile` (nothing extra is cached), are put back with `decodeFrom` (every checksum checked). Import = the usual `#drive-file`, which takes the open subject out of the ZIP.
+- Old version files go by themselves (v65, `quietTidy` in 99-backups.js): one file after the other, never while he types or saves, once a week per subject; `versionPlan` keeps 7 days + 200 + one a month.
+  Test for these and the page rules below: `node test/harness.mjs test/full-backup.js` (all must PASS; `LC_ALL=C.UTF-8`).
+- 網頁防護 (v65): `tools/build.mjs` writes the Content-Security-Policy into the four pages (with the checksum of the small script in the head). So: no inline scripts or `onclick=`, no `eval` / `Function()`, no scripts from
+  other sites (Sortable is in `assets/sortable`); buttons name their function with `data-on-click` (objects: `OBJECTS` in 07-actions.js).
 - Top row (v60): one green; a colour only for "switched on" (star, preview) and the cloud. Groups with `.tool-gap`: 新增 | 分類 星號 抽筆記 | 預覽 移動
   紀錄 | 雲朵. 還沒分類 = `NO_CATEGORY` (`'__none'`), only a filter, never stored on a note: use `activeCategory()` / `noteInCategory()`.
   Test for all of this: `node test/harness.mjs test/toolbars.js` (all must PASS).
@@ -183,6 +192,9 @@
   注音 word (`composing`). Test: `node test/harness.mjs test/undo-caret.js` (all must PASS; ends with random edits, all the way back and forward).
 - `noteOpenAt`: `openEditModal(id, spot)`; a double click (or two taps, own detection in `20-note-renderer.js`) opens the
   editor at the clicked words, at the same height on the screen.
+- Leaving the editor (v65, his wish): `noteOpenAt.where()` (caret line, or the first line he sees when he scrolled away from it) → `noteOpenAt.show(id, spot)` puts that
+  line at the same height, in the same task, so nothing jumps; only for notes higher than the window, short ones are shown whole as before. Used by 完成, Esc (`closing()`) and `saveCurrent({close})`.
+  Test for this, the top row, 分類總覽 and the colours: `node test/harness.mjs test/edit-place.js` (all must PASS).
 - 紀錄與還原 (`#recordsModal`, `src/app/98-records.js`, v56): one window with four tabs for 編輯紀錄, 垃圾桶, 筆記版本, 每週備份 (three windows
   before). Fixed size on every tab. Open it with `noteRecords.open('history' | 'trash' | 'version' | 'backup', noteId?)`. Entries: 紀錄 in
   the top toolbar, and 每週備份 in the settings.

@@ -2007,16 +2007,12 @@ const noteClipboardContent=(()=>{
 const noteActions = (() => {
     'use strict';
     const EVENTS = ['click', 'mousedown', 'input', 'change', 'keydown'];
+    const OBJECTS = {noteImageEditor: () => noteImageEditor};
     const bound = new WeakMap(), cache = new Map();
     const resolve = name => {
         if (!cache.has(name)) {
-            // Function() runs in global scope, so it also finds top-level const/let objects.
-            let fn = null, owner = null;
-            try {
-                const path = name.split('.');
-                owner = path.length > 1 ? Function('return ' + path.slice(0, -1).join('.'))() : null;
-                fn = path.length > 1 ? owner?.[path.at(-1)] : Function('return typeof ' + name + "==='function'?" + name + ':null')();
-            } catch (_) {fn = null;}
+            // Plain functions are on window; objects (const) are not and are named here. No Function() / eval: the page's own rules forbid it (v65).
+            const path = name.split('.'), owner = path.length > 1 ? OBJECTS[path[0]]?.() : null, found = path.length > 1 ? owner?.[path[1]] : window[name], fn = typeof found === 'function' ? found : null;
             cache.set(name, fn ? {fn, owner} : null);
         }
         return cache.get(name);
@@ -2660,6 +2656,12 @@ const noteActions = (() => {
         return '#' + f(0) + f(8) + f(4);
     }
 
+    /* The same rainbow, pale (v65; he wants light colours, no filled blocks): background, border and text of a tag in the windows. */
+    function categoryTint(category) {
+        const n = Math.max(1, categoryDefinitions.length), hue = Math.max(0, categoryDefinitions.findIndex(item => item.id === category?.id)) * 330 / n;
+        return `--tag-back:${hslHex(hue, .6, .95)};--tag-line:${hslHex(hue, .42, .8)};--tag-ink:${hslHex(hue, .5, .27)}`;
+    }
+
     function categoryGraphemes(value) {
         const clean = String(value || '').trim();
         if (!clean) return [];
@@ -2778,13 +2780,14 @@ const noteActions = (() => {
     }
 
     function categoryChipHtml(category, extraClass = '', attrs = '') {
-        return `<button type="button" class="category-choice ${extraClass}" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}" ${attrs}>${escapeHtml(category.name)}</button>`;
+        return `<button type="button" class="category-choice ${extraClass}" style="${categoryTint(category)}" ${attrs}>${escapeHtml(category.name)}</button>`;
     }
 
     function openCategoryOverviewModal() {
         const search = document.getElementById('category-overview-search');
         if (search) search.value = '';
         renderCategoryOverview();
+        document.getElementById('category-manager-more').open = false;
         lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list']);
         document.getElementById('categoryOverviewModal').classList.add('active');
         // Type to search right away with a mouse; on a phone, no keyboard pops up by itself.
@@ -2827,6 +2830,10 @@ const noteActions = (() => {
                 else applyCategoryFilter(shown[0]);
             });
         }
+        // The list for renaming is folded away; opened, it keeps its size while searching like the rest of the window.
+        document.getElementById('category-manager-more').addEventListener('toggle', () => {
+            if (document.getElementById('categoryOverviewModal').classList.contains('active')) lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list']);
+        });
         document.getElementById('category-assign-search-create')?.addEventListener('click', () => {
             const name = document.getElementById('category-assign-new-name');
             name.value = document.getElementById('category-assign-search').value.trim();
@@ -2864,18 +2871,11 @@ const noteActions = (() => {
         if (!categoryDefinitions.length) {
             grid.innerHTML = '<div class="category-empty-hint">目前還沒有分類。請在下方先建立「抗體藥」、「心血管用藥」或「要再複習」等分類。</div>';
         } else {
+            const counts = new Map(); for (const note of notesData) for (const id of getNoteCategoryIds(note)) counts.set(id, (counts.get(id) || 0) + 1);
             grid.innerHTML = categoryDefinitions.map(category => {
-                const count = notesData.filter(note => getNoteCategoryIds(note).includes(category.id)).length;
-                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
-                    <div class="category-card-color" style="background:${escapeAttribute(categoryDisplayColor(category))}"></div>
-                    <div class="category-card-main">
-                        <span class="category-card-abbr" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}">${escapeHtml(categoryDisplayAbbr(category))}</span>
-                        <div>
-                            <div class="category-card-name">${escapeHtml(category.name)}</div>
-                            <div class="category-card-count">${count} 則筆記｜點擊直接篩選</div>
-                        </div>
-                    </div>
-                </button>`;
+                const count = counts.get(category.id) || 0, short = categoryDisplayAbbr(category);
+                // One line: name (and the short text of the tag when that is something else) and how many notes. A click shows them.
+                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" style="${categoryTint(category)}" title="${escapeAttribute(category.name)}（${count} 則）" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]"><span class="category-card-name">${escapeHtml(category.name)}</span>${category.name.startsWith(short) ? '' : `<span class="category-card-abbr">${escapeHtml(short)}</span>`}<span class="category-card-count">${count}</span></button>`;
             }).join('');
         }
         manager.innerHTML = categoryDefinitions.length ? categoryDefinitions.map(category => `
@@ -6096,8 +6096,10 @@ const noteActions = (() => {
         }, 1750);
     }
 
-    function focusSavedNoteAfterSave(noteId) {
+    /* spot = where he was writing: a long note stays there, a short one is shown as a whole. */
+    function focusSavedNoteAfterSave(noteId, spot = null) {
         if (!noteId) return;
+        if (noteOpenAt.show(noteId, spot)) return;
 
         const sessionId = ++savedNoteFocusSession;
 
@@ -6110,6 +6112,7 @@ const noteActions = (() => {
                    自動回到全部筆記，再重新等待清單完成繪製。 */
                 clearFiltersToRevealSavedNote();
                 noteBrowse.reveal(noteId);
+                if (noteOpenAt.show(noteId, spot)) return;
 
                 requestAnimationFrame(() => {
                     requestAnimationFrame(() => {
@@ -7826,12 +7829,13 @@ function createNoteDriveCloud(options){
         if(withPreview){const preview=await makePreview(value);noteDriveCheckSignal(signal);if(preview){descriptor.preview=await upload(preview.blob,'preview',signal);descriptor.width=preview.width;descriptor.height=preview.height;rememberPreview(descriptor.preview.key,'data:'+preview.blob.type+';base64,'+b64(new Uint8Array(await preview.blob.arrayBuffer())));}}
         encoded.set(valueHash,descriptor);await cache.put([['encoded:'+valueHash,descriptor]]);return descriptor;
     }
-    async function decode(d,depth=0,priority=0){
+    /* get = where the files come from: Drive with a copy kept here, or a backup file (99-full-backup.js). */
+    async function decode(d,depth=0,priority=0,get=file=>download(file,priority)){
         if(depth>6)throw noteDriveError('圖片封裝不正確。','IMAGE_FORMAT',false);
-        const blob=await download(d.file,priority);let value;
+        const blob=await get(d.file);let value;
         if(d.kind==='data-url')value=d.header+b64(new Uint8Array(await blob.arrayBuffer()));
-        else if(d.kind==='svg-template'){const template=JSON.parse(await blob.text());value=template.parts[0];for(let i=0;i<template.sources.length;i++)value+=await decode(template.sources[i],depth+1,priority)+template.parts[i+1];}
-        else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority);value=JSON.stringify(body);}
+        else if(d.kind==='svg-template'){const template=JSON.parse(await blob.text());value=template.parts[0];for(let i=0;i<template.sources.length;i++)value+=await decode(template.sources[i],depth+1,priority,get)+template.parts[i+1];}
+        else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority,get);value=JSON.stringify(body);}
         else if(d.kind==='text')value=dec.decode(await blob.arrayBuffer());
         else throw noteDriveError('未知的原圖封裝。','IMAGE_FORMAT',false);
         if(await checksumOf(value)!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
@@ -7850,6 +7854,12 @@ function createNoteDriveCloud(options){
             noteDriveCheckSignal(signal);
             installAsset(id,value);return value;
         })();jobs.set(id,job);try{return await job;}finally{jobs.delete(id);}
+    }
+    /* For the full backup: a file exactly as it is in Drive, checked; from this device when it has it, but nothing extra is kept here. */
+    async function plainFile(d){
+        const kept=binaries.get(d.key)||await cache.get('binary:'+d.key);
+        if(kept instanceof Blob)try{return await checkedBlob(d,kept);}catch(_){}
+        return checkedBlob(d,await noteDriveServer.downloadBlob(d));
     }
     async function ensureAssetIds(list){await parallel([...new Set(list)],id=>ensureAsset(id));}
     async function receivePreviews(list){
@@ -7890,12 +7900,16 @@ function createNoteDriveCloud(options){
         const bytes=wanted.reduce((n,id)=>n+assets.get(id).preview.bytes,0);
         await Promise.allSettled(wanted.map(id=>ensurePreview(id,{priority:10})));return {bytes,images:wanted.length};
     }
-    async function decodePage(item){
-        const blob=await checkedBlob(item.file,item.data);let raw=blob;
-        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
-        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count)return known;
-        if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
+    async function readPage(item){
+        let raw=await checkedBlob(item.file,item.data);
+        if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(raw.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
         const page=JSON.parse(await raw.text());if(page.schema!==1||!Array.isArray(page.records)||!page.assets||page.records.length!==item.file.count)throw noteDriveError('筆記文字頁不完整。','CATALOG',false);
+        return page;
+    }
+    async function decodePage(item){
+        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
+        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count){await checkedBlob(item.file,item.data);return known;}
+        const page=await readPage(item);
         if(!storedPages.has(item.file.key)){await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);storedPages.add(item.file.key);}
         decodedPages.set(item.file.key,page);while(decodedPages.size>400)decodedPages.delete(decodedPages.keys().next().value);
         return page;
@@ -8060,7 +8074,7 @@ function createNoteDriveCloud(options){
         }
         return {...state(),failed:failures.length,failures};
     }
-    const api={read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,tidyCache,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
+    const api={plainFile,readPage,decodeFrom:(d,get)=>decode(d,0,0,get),read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,tidyCache,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
         snapshotAssetDescriptors:list=>Object.fromEntries(list.filter(id=>assets.has(id)).map(id=>[id,assets.get(id)])),
         restoreAssetDescriptors:descriptors=>{for(const[id,d]of Object.entries(descriptors||{}))if(!assets.has(id))assets.set(id,d);},
         peekPreview:id=>previewValues.get(assets.get(id)?.preview?.key),previewBytes:id=>assets.get(id)?.preview?.bytes||0,
@@ -8683,7 +8697,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if (!automatic) recordHistory();
             if(updated||!automatic)queueSave(automatic?null:100);
             status();
-            if(close){const id=next.id;finishSession();ending=true;closeModal();ending=false;filterNotes();focusSavedNoteAfterSave(id);}
+            if(close){const id=next.id,spot=noteOpenAt.where();finishSession();ending=true;closeModal();ending=false;filterNotes();focusSavedNoteAfterSave(id,spot);}
         }
         function recordHistory() {
             if(!editSession||editSession.historyRecorded)return;
@@ -8700,7 +8714,8 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         }
         function closing() {
             if(ending||restoring||!editSession)return;
-            saveCurrent({automatic:true,close:false});recordHistory();queueSave(100);finishSession();filterNotes();
+            const spot=noteOpenAt.where();saveCurrent({automatic:true,close:false});const id=editingNoteId||draft?.id;recordHistory();queueSave(100);finishSession();filterNotes();
+            if(id!=null)noteOpenAt.show(id,spot);   // (the window itself closes right after this)
         }
         function queueSave(delay=null) {
             if(restoring)return;
@@ -9305,7 +9320,7 @@ function initializeDriveWorkspace(){
         const state=window.noteDriveCloud?.state();if(!state)return;
         migrate.disabled=!!active||!state.loaded||state.records>0;
         importButton.disabled=!state.loaded||active?.kind==='json';
-        importButton.textContent=active?.kind==='legacy'?'停止並改用 JSON 備份':state.records?'匯入 JSON 補圖／補筆記':'匯入完整備份 JSON';
+        importButton.textContent=active?.kind==='legacy'?'停止並改用 JSON 備份':state.records?'匯入完整備份（補回筆記、圖片）':'匯入完整備份';
         convert.hidden=!state.remaining;convert.disabled=!!active;
         cancel.hidden=!active||active.kind!=='legacy';select.disabled=!!active;
         if(!active)message.textContent=resultText||(!state.loaded?'正在連線到私人 Google Drive…':state.remaining?`文字已可閱讀。還有 ${state.remaining} 個舊圖片／畫記待搬移；也可直接匯入完整 JSON 補圖。`:state.records?'此科目已使用新版儲存。JSON 可補入新筆記；內容不同會保留備份副本。':'此科目是空白的。可從舊雲端搬移，或匯入舊網站下載的完整 JSON 備份。');
@@ -9321,7 +9336,7 @@ function initializeDriveWorkspace(){
         const container=document.querySelector('.container');container.inert=true;update();
         task.promise=(async()=>{
             try{await notePersistence.waitForCloud(task.controller.signal);await fn(task.controller.signal);}
-            catch(e){resultText=e.code==='CANCELLED'?'已停止舊雲端搬移；已保存的筆記與圖片會保留，可直接匯入 JSON 補圖。':e.message+' 已完成的內容會保留，可重試或改用完整 JSON 備份。';}
+            catch(e){resultText=e.code==='CANCELLED'?'已停止舊雲端搬移；已保存的筆記與圖片會保留，可直接匯入 JSON 補圖。':e.message+(kind==='json'?'':' 已完成的內容會保留，可重試或改用完整 JSON 備份。');}
             finally{if(active===task){active=null;container.inert=false;cancel.disabled=false;update();}}
         })();return task.promise;
     }
@@ -9345,8 +9360,9 @@ function initializeDriveWorkspace(){
         const file=input.files[0];input.value='';if(!file)return;
         while(active){if(active.kind==='json')return;stopLegacy();await active.promise;}
         void work(async signal=>{
-            message.textContent='正在讀取完整 JSON，補入筆記與圖片；現有內容會保留…';let data;
-            try{data=JSON.parse(await file.text());}catch(_){throw new Error('備份不是有效的 JSON。');}
+            message.textContent='正在讀取完整備份，補入筆記與圖片；現有內容會保留…';let data;
+            if(await noteFullBackup.isZip(file))data=await noteFullBackup.read(file,boot.book,signal);
+            else try{data=JSON.parse(await file.text());}catch(_){throw new Error('備份不是有效的 JSON。');}
             const result=await notePersistence.importDriveData(data,{merge:true,signal});
             resultText=`JSON 已同步：新增 ${result.added} 則、相同 ${result.unchanged} 則、差異保留副本 ${result.copies} 則，補回 ${result.recovered} 個原圖／畫記。`+(result.remaining?` 仍有 ${result.remaining} 個舊圖片參照未補齊；請使用含這些原圖的完整備份。`:' 目前沒有待搬移的舊圖片。');
         },'json');
@@ -12029,7 +12045,8 @@ const noteImageEditor={
 (function () {
     var sort = false;  // icons are local now (css/icons.css); only the optional sorter loads later
     document.addEventListener('pointerdown', function () {
-        if (!sort && document.getElementById('noteModal').classList.contains('active')) { sort = true; var script = document.createElement('script'); script.async = true; script.src = 'https://cdn.jsdelivr.net/npm/sortablejs@1.15.7/Sortable.min.js'; script.onload = function () { setupPreviewSorting(); }; document.head.appendChild(script); }
+        if (!sort && document.getElementById('noteModal').classList.contains('active')) { sort = true; var script = document.createElement('script'); script.async = true; script.src = 'assets/sortable/Sortable.min.js?v=' + encodeURIComponent(window.NOTE_SITE_CONFIG?.release || '');   // (MIT; the site's own copy since v65)
+            script.onload = function () { setupPreviewSorting(); }; document.head.appendChild(script); }
     }, {capture:true});
 }());
 
@@ -12993,6 +13010,16 @@ const noteAppearance = (() => {
         }, {passive: true});
         document.getElementById('search-input')?.addEventListener('focus', show);
     }
+    /* 設定 (v65): a panel that hangs from the gear at the right end of the top row. A click beside it or Esc closes it, except while
+       something started there is still running (an import: the page is locked then, and the panel shows how far it is). */
+    function setupPanel() {
+        const tools = document.getElementById('drive-tools'), header = document.querySelector('.drive-workspace'); if (!tools || !header) return;
+        const busy = () => !!document.querySelector('.container')?.inert, close = () => {if (tools.open && !busy()) tools.open = false;};
+        document.addEventListener('pointerdown', event => {if (tools.open && !tools.contains(event.target) && !document.querySelector('.modal-overlay.active')) close();}, true);
+        window.addEventListener('keydown', event => {if (event.key === 'Escape' && tools.open && !busy() && !document.querySelector('.modal-overlay.active')) {event.preventDefault(); event.stopImmediatePropagation(); close(); tools.querySelector('summary').focus({preventScroll: true});}}, true);
+        tools.addEventListener('toggle', () => {if (tools.open) showTopBar();});
+        if (typeof bindNoteToolbarTooltip === 'function') bindNoteToolbarTooltip(header);
+    }
     const showTopBar = () => document.body.classList.remove('note-top-tucked');
     function initialize() {
         apply();
@@ -13002,6 +13029,7 @@ const noteAppearance = (() => {
         setupReading();
         setupDock();
         setupTopBar();
+        setupPanel();
     }
     return {initialize, apply, showTopBar};
 })();
@@ -13495,7 +13523,9 @@ noteAskInbox.start();
  * - Restore makes the chosen backup the current version again. The current content is
  *   backed up first, so a restore can itself be undone.
  * - 整理舊版本 moves old version files (one is written per save) to Drive trash,
- *   keeping the newest 200 and one per month. Notes and images are not touched.
+ *   keeping the last 7 days, the newest 200 and one per month. Notes and images are not touched.
+ *   Since v65 this happens by itself, once a week per subject, one file after the other while nothing
+ *   is being typed or saved; what is left over goes on next time. The button does all of it at once.
  */
 const noteBackups = (() => {
     'use strict';
@@ -13548,11 +13578,12 @@ const noteBackups = (() => {
             const plan = await noteDriveServer.call({action: 'versionPlan', book: noteDriveBoot.book});
             if (!plan.success) throw new Error(plan.error);
             if (!plan.trash) {message.textContent = '舊版本檔案共 ' + plan.total + ' 個，都在保留範圍內，不需要整理。'; return;}
-            if (!confirm('這個科目每次存檔都會留下一個小的「版本檔」，目前共有 ' + plan.total + ' 個。\n\n會保留 ' + plan.keep + ' 個（最新 200 個＋每個月最後一個），其餘 ' + plan.trash +
+            if (!confirm('這個科目每次存檔都會留下一個小的「版本檔」，目前共有 ' + plan.total + ' 個。\n\n會保留 ' + plan.keep + ' 個（最近 7 天、最新 200 個、每個月最後一個），其餘 ' + plan.trash +
                 ' 個移到 Google 雲端硬碟的垃圾桶（30 天內都能救回）。\n\n筆記內容、圖片和每週備份都不會受影響。要開始嗎？')) {message.textContent = '已取消整理。'; return;}
             const result = await noteDriveServer.call({action: 'cleanupVersions', book: noteDriveBoot.book,
                 onProgress: (done, total) => {message.textContent = '正在整理舊版本：' + done + ' / ' + total;}});
             if (!result.success) throw new Error(result.error);
+            remember(noteDriveBoot.book, 0);
             message.textContent = '整理完成：保留 ' + result.kept + ' 個，' + result.trashed + ' 個已移到雲端硬碟垃圾桶。';
         } catch (error) {message.textContent = '整理未完成：' + error.message + '（可以再按一次繼續）';}
         finally {busy = false; button.disabled = false;}
@@ -13563,15 +13594,39 @@ const noteBackups = (() => {
     async function weekly() {
         if (checked) return; checked = true;
         const key = 'nd-weekly-check-' + noteDriveBoot.book;
-        if (Date.now() - Number(localStorage.getItem(key) || 0) < 12 * 3600000) return;
+        const fresh = Date.now() - Number(localStorage.getItem(key) || 0) < 12 * 3600000;
         await new Promise(r => setTimeout(r, window.NOTE_BACKUP_DELAY ?? 20000));
         await noteTypingIdle(3000, 120000);
-        try {
+        if (!fresh) try {
             const result = await noteDriveServer.call({action: 'weeklyBackup', book: noteDriveBoot.book});
             if (result.success && !result.readOnly) localStorage.setItem(key, String(Date.now()));
         } catch (_) {}
+        void quietTidy();
+    }
+    /* The automatic tidying. nd-tidy-<subject> = {at: when it was finished, moved: how many since then}. */
+    const DAY = 86400000, tidyKey = book => 'nd-tidy-' + book;
+    const known = book => {try {return JSON.parse(localStorage.getItem(tidyKey(book)) || 'null') || {};} catch (_) {return {};}};
+    function remember(book, left, moved = 0) {try {localStorage.setItem(tidyKey(book), JSON.stringify({at: left ? 0 : Date.now(), day: new Date().toISOString()}));} catch (_) {} tidyText(moved);}
+    function tidyText(moved = 0) {
+        const el = $('drive-tidy-text'), day = known(noteDriveBoot.book).day; if (!el || !day) return;
+        el.hidden = false; el.textContent = '舊版本檔會自動整理（這一科上次：' + new Date(day).toLocaleDateString('zh-TW') + (moved ? '，移走 ' + moved + ' 個' : '') + '）。筆記和圖片不會動到。';
+    }
+    async function quietTidy() {
+        const book = noteDriveBoot.book, pause = window.NOTE_TIDY_PAUSE ?? 250;
+        if (busy || noteDriveServer.isReadOnly() || Date.now() - (known(book).at || 0) < 7 * DAY) return;
+        const gently = async () => {
+            await new Promise(r => setTimeout(r, pause)); await noteTypingIdle(2500, 600000);
+            for (let i = 0; notePersistence.hasPendingCloud(); i++) {if (i > 240) return false; await new Promise(r => setTimeout(r, 500));}   // his own saves come first
+            return !busy && navigator.onLine !== false;
+        };
+        try {
+            if (!await gently()) return;
+            const result = await noteDriveServer.call({action: 'cleanupVersions', book, gently});
+            if (result.success) remember(book, result.left, result.trashed);
+        } catch (_) {}   // goes on where it stopped next time
     }
     function start() {
+        tidyText();
         $('drive-backups')?.addEventListener('click', () => noteRecords.open('backup'));
         $('drive-tidy')?.addEventListener('click', () => void tidy());
         window.addEventListener('note-drive-state', event => {if (event.detail?.loaded) void weekly();});
@@ -14173,7 +14228,8 @@ noteEditorHistory.start();
  *    公式) and the way to the shortcuts, which are explained in one place only: 使用說明書 (assets/manual.json).
  *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
  *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
- * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
+ * noteOpenAt: a double click on a note opens the editor at the very words that were clicked; closing the editor of a long note
+ * leaves the page at the line that was being written. */
 const noteEditorLayout = (() => {
     'use strict';
     const $ = id => document.getElementById(id);
@@ -14348,23 +14404,25 @@ const noteOpenAt = (() => {
         for (let node; (node = walker.nextNode());) list.push(node);
         return list;
     }
-    /* Where in the note's text is this point? → {before, after, y} (text without spaces) or {title: true}. */
-    function find(item, x, y, target) {
-        if (target?.closest?.('.note-title-display')) return {title: true, y};
-        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
-        if (!text || !at || !text.contains(at.startContainer)) return null;
+    /* A place in the text → {before, near, after, lineEnd, y}: how many characters stand in front of it (without spaces) and the words around it. */
+    function measure(root, at, y) {
         let before = '', after = '';
-        for (const node of textNodes(text)) {
+        for (const node of textNodes(root)) {
             if (node === at.startContainer) {before += bare(node.data.slice(0, at.startOffset)); after += bare(node.data.slice(at.startOffset));}
             else if (at.comparePoint(node, 0) < 0) before += bare(node.data); else if (after.length < 60) after += bare(node.data);
         }
         const lineEnd = at.startContainer.nodeType === 3 && !bare(at.startContainer.data.slice(at.startOffset));
         return {before: before.length, near: before.slice(-12), after: after.slice(0, 24), lineEnd, y};
     }
-    function place(spot) {
-        const editor = document.getElementById('modal-text');
-        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
-        const nodes = textNodes(editor), full = nodes.map(node => bare(node.data)).join('');
+    /* Where in the note's text is this point? null = nowhere; {title: true} = in the title. */
+    function find(item, x, y, target) {
+        if (target?.closest?.('.note-title-display')) return {title: true, y};
+        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
+        return text && at && text.contains(at.startContainer) ? measure(text, at, y) : null;
+    }
+    /* The same place on the other side → [text node, offset]. */
+    function locate(root, spot) {
+        const nodes = textNodes(root), full = nodes.map(node => bare(node.data)).join('');
         // Normally the same number of characters stands before it; otherwise the nearest place with the same words.
         let index = Math.min(spot.before, full.length);
         const fits = i => full.startsWith(spot.after, i) && full.slice(0, i).endsWith(spot.near);
@@ -14373,18 +14431,61 @@ const noteOpenAt = (() => {
             for (let i = full.indexOf(words); words && i >= 0; i = full.indexOf(words, i + 1)) {const here = i + spot.near.length; if (best < 0 || Math.abs(here - spot.before) < Math.abs(best - spot.before)) best = here;}
             if (best >= 0) index = best;
         }
-        let left = index, found = null, last = null;
+        let left = index, last = null;
         for (const node of nodes) {
             const size = bare(node.data).length; if (!size) continue;
             last = node;
             if (left < size || left === size && spot.lineEnd) {
                 let offset = 0; while (left > 0) if (bare(node.data[offset++])) left--;
-                found = [node, offset]; break;
+                return [node, offset];
             }
             left -= size;
         }
-        if (!found && last) found = [last, last.data.length];
-        if (!found) return;
+        return last && [last, last.data.length];
+    }
+    const lineOf = range => {
+        const line = [...range.getClientRects()].find(r => r.height); if (line) return line;
+        const node = range.startContainer, near = node.nodeType === 1 ? node.childNodes[range.startOffset] || node.childNodes[range.startOffset - 1] || node : node.parentElement;
+        const box = (near.nodeType === 1 ? near : near.parentElement).getBoundingClientRect(); return {top: box.top, bottom: Math.min(box.bottom, box.top + 27), height: Math.min(box.height, 27)};
+    };
+    /* The other way round (v65; the owner: 「編輯完停在我剛剛編輯結束的位置」): the line with the caret, or, when he scrolled away from it, the
+       first line he sees. Asked right before the editor closes. */
+    function where() {
+        const editor = document.getElementById('modal-text'), box = editor.getBoundingClientRect(), selection = getSelection(); if (!box.height) return null;
+        let at = null, line = null;
+        if (selection?.rangeCount && editor.contains(selection.focusNode)) {
+            at = document.createRange(); at.setStart(selection.focusNode, selection.focusOffset); line = lineOf(at);
+            if (line.bottom < box.top + 8 || line.top > box.bottom - 8) at = null;
+        }
+        const style = getComputedStyle(editor), x = box.left + parseFloat(style.paddingLeft) + 60;
+        for (let y = box.top + 16; !at && y < box.bottom - 8; y += 20) {
+            const hit = caretRangeFromPoint(x, y); if (!hit || hit.startContainer.nodeType !== 3 || !editor.contains(hit.startContainer) || !bare(hit.startContainer.data)) continue;
+            at = hit; line = lineOf(hit);
+        }
+        return at && measure(editor, at, line.top + line.height / 2);
+    }
+    /* After the editor was closed: that line stands at the same height again. Only for notes higher than the window; false = not done. */
+    function show(id, spot) {
+        if (!spot || !noteBrowse.reveal(id)) return false;
+        const item = findRenderedNoteElement(id), text = item?.querySelector('.note-text'); if (!text) return false;
+        noteLong.finish(); noteAppearance.showTopBar();
+        const top = savedNoteStickyTopInset(), bottom = innerHeight - noteBrowse.bottomInset(); if (item.getBoundingClientRect().height < bottom - top) return false;
+        const found = locate(text, spot); if (!found) return false;
+        for (let fold = found[0].parentElement.closest('details'); fold && text.contains(fold); fold = fold.parentElement.closest('details')) if (!fold.querySelector(':scope > summary')?.contains(found[0])) fold.open = true;
+        const range = document.createRange(), session = ++savedNoteFocusSession; range.setStart(...found); range.collapse(true);
+        const settle = (first = false) => {   // (first: the editor's window is still there, it is taken away right after this)
+            if (session !== savedNoteFocusSession || !range.startContainer.isConnected || !first && document.querySelector('.modal-overlay.active')) return;
+            const line = lineOf(range), wanted = Math.max(top + 4, Math.min(spot.y - line.height / 2, bottom - line.height - 30)), delta = line.top - wanted;
+            if (Math.abs(delta) > 1) window.scrollTo({top: Math.max(0, scrollY + delta), behavior: 'instant'});
+        };
+        // At once, before anything is painted; pictures and formulas above may still take their size: put right twice, unless he scrolls.
+        settle(true); setTimeout(settle, 120); setTimeout(settle, 450);
+        return true;
+    }
+    function place(spot) {
+        const editor = document.getElementById('modal-text');
+        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
+        const found = locate(editor, spot); if (!found) return;
         noteFolds.reveal(found[0]);
         const range = document.createRange(); range.setStart(...found); range.collapse(true);
         const cell = found[0].parentElement.closest('[data-note-table] :is(th, td)'); if (cell) cell.focus({preventScroll: true});
@@ -14400,9 +14501,224 @@ const noteOpenAt = (() => {
         for (const type of ['wheel', 'keydown', 'pointerdown', 'touchstart']) editor.addEventListener(type, stop, {once: true, passive: true});
         settle(); setTimeout(settle, 120); setTimeout(settle, 450); setTimeout(stop, 500);
     }
-    return {find, place};
+    return {find, place, where, show};
 })();
 noteEditorLayout.start();
+/* 下載五科完整備份 (v65): one ZIP file with every subject, every note, every picture. Made in this browser, nothing is written to Drive.
+ *
+ *   先看我.txt                 what this is, how to restore
+ *   藥理藥化.html …            the notes, readable without this site and without the internet
+ *   img/<checksum>.jpg …       the pictures exactly as they are in Drive (each one only once)
+ *   data/<book>.json           everything the site needs to put the subject back (also trash, versions, history, tags)
+ *   style/…                    how the readable pages look
+ *
+ * Restoring: 設定 → 匯入完整備份, choose the ZIP; the subject that is open takes its own part out of it. Notes that are still there and
+ * the same stay untouched, others are added (importDriveData, same rules as the old JSON backups).
+ */
+const noteFullBackup = (() => {
+    'use strict';
+    const FORMAT = 'pharmacy-notes-full-backup', LAST = 'nd-full-backup-at', PARALLEL = 6;
+    const $ = id => document.getElementById(id), enc = new TextEncoder(), TOKEN = /note-local-asset:([a-zA-Z0-9-]+)/g;
+    const SYSTEM = new Set([HISTORY_SYSTEM_ID, CATEGORY_SYSTEM_ID, DRAW_LOG_SYSTEM_ID]);
+    const isNote = record => record && !SYSTEM.has(record.id) && !isRecoveryCarrier(record) && !String(record._type || '').startsWith('system-');
+    const day = (date = new Date()) => new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+    const stopped = () => Object.assign(new Error('已停止，沒有下載備份。'), {code: 'CANCELLED'});
+
+    /* ---------- ZIP: writing ---------- */
+    let crcTable = null;
+    function crc32(bytes) {
+        if (!crcTable) {crcTable = new Uint32Array(256); for (let n = 0; n < 256; n++) {let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ c >>> 1 : c >>> 1; crcTable[n] = c >>> 0;}}
+        let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 255] ^ c >>> 8;
+        return (c ^ 0xffffffff) >>> 0;
+    }
+    function zipWriter() {
+        const parts = [], entries = [], now = new Date(); let offset = 0;
+        const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+        function header(entry, central) {
+            const name = enc.encode(entry.name), view = new DataView(new ArrayBuffer(central ? 46 : 30)); let at = 0;
+            const u16 = v => {view.setUint16(at, v, true); at += 2;}, u32 = v => {view.setUint32(at, v, true); at += 4;};
+            u32(central ? 0x02014b50 : 0x04034b50); if (central) u16(20); u16(20); u16(0x0800); u16(entry.method); u16(time); u16(date); u32(entry.crc); u32(entry.packed); u32(entry.size); u16(name.length); u16(0);
+            if (central) {u16(0); u16(0); u16(0); u32(0); u32(entry.offset);}
+            return [new Uint8Array(view.buffer), name];
+        }
+        /* Pictures are compressed already: stored as they are. Text is packed. */
+        async function add(name, data, pack = false) {
+            const blob = data instanceof Blob ? data : new Blob([data]), crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+            const body = pack && typeof CompressionStream !== 'undefined' ? await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).blob() : blob;
+            const entry = {name, method: body === blob ? 0 : 8, crc, size: blob.size, packed: body.size, offset}, head = header(entry, false);
+            parts.push(...head, body); offset += head[0].length + head[1].length + body.size; entries.push(entry);
+            if (offset > 4e9 || entries.length > 65000) throw new Error('備份超過 4 GB，沒有辦法做成一個檔案。');
+        }
+        function finish() {
+            const start = offset; for (const entry of entries) {const head = header(entry, true); parts.push(...head); offset += head[0].length + head[1].length;}
+            const end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true); end.setUint32(12, offset - start, true); end.setUint32(16, start, true);
+            parts.push(new Uint8Array(end.buffer)); return new Blob(parts, {type: 'application/zip'});
+        }
+        return {add, finish};
+    }
+    /* ---------- ZIP: reading (only the parts that are asked for) ---------- */
+    const isZip = async file => {const b = new Uint8Array(await file.slice(0, 4).arrayBuffer()); return b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;};
+    async function zipReader(file) {
+        const broken = () => new Error('這個備份檔不完整（可能沒有下載完），沒有匯入任何東西。');
+        const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer()), view = new DataView(tail.buffer); let at = tail.length - 22;
+        while (at >= 0 && view.getUint32(at, true) !== 0x06054b50) at--;
+        if (at < 0) throw broken();
+        const size = view.getUint32(at + 12, true), start = view.getUint32(at + 16, true), list = new DataView(await file.slice(start, start + size).arrayBuffer()), files = new Map(), dec = new TextDecoder();
+        for (let i = 0; i + 46 <= list.byteLength;) {
+            if (list.getUint32(i, true) !== 0x02014b50) throw broken();
+            const names = list.getUint16(i + 28, true), more = list.getUint16(i + 30, true) + list.getUint16(i + 32, true);
+            files.set(dec.decode(new Uint8Array(list.buffer, i + 46, names)), {method: list.getUint16(i + 10, true), packed: list.getUint32(i + 20, true), offset: list.getUint32(i + 42, true)}); i += 46 + names + more;
+        }
+        async function get(name) {
+            const entry = files.get(name); if (!entry) return null;
+            const head = new DataView(await file.slice(entry.offset, entry.offset + 30).arrayBuffer()); if (head.byteLength < 30 || head.getUint32(0, true) !== 0x04034b50) throw broken();
+            const from = entry.offset + 30 + head.getUint16(26, true) + head.getUint16(28, true), body = file.slice(from, from + entry.packed);
+            return entry.method === 8 ? new Response(body.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob() : body;
+        }
+        return {get, names: [...files.keys()]};
+    }
+
+    /* ---------- one subject ---------- */
+    async function readBook(book) {
+        const answer = await noteDriveServer.call({action: 'read', book: book.id, skipPreviews: true}); if (!answer.success) throw new Error(answer.error);
+        const pages = new Array(answer.head.pages.length); for (const item of answer.pages) pages[item.index] = await noteDriveCloud.readPage(item);
+        if (pages.includes(undefined) || [...pages.keys()].some(i => !pages[i])) throw new Error('「' + book.title + '」的文字沒有讀完整。');
+        const records = pages.flatMap(p => p.records), index = Object.assign({}, ...pages.map(p => p.assets)), pictures = {};
+        if (records.length !== (answer.head.count || 0)) throw new Error('「' + book.title + '」的筆記數量不對。');
+        for (const [, id] of JSON.stringify(records).matchAll(TOKEN)) {if (!index[id]) throw new Error('「' + book.title + '」有圖片找不到檔案。'); const {preview, ...d} = index[id]; pictures[id] = d;}
+        return {book, revision: answer.head.revision, records, pictures};
+    }
+    const EXT = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/heic': 'heic', 'application/json': 'json', 'text/plain': 'txt'};
+    const nameOf = file => 'img/' + file.key.slice(0, 32) + '.' + (EXT[file.mime] || 'bin');
+    async function parallel(items, fn, limit) {let i = 0; await Promise.all(Array.from({length: Math.min(limit, items.length)}, async () => {while (i < items.length) await fn(items[i++]);}));}
+
+    /* ---------- the readable page of a subject ---------- */
+    const PAGE_CSS = `body{max-width:900px;margin:0 auto;padding:20px 16px 80px;background:#f4f6f5}h1{margin:8px 0;font-size:24px;color:#1f5c45}.lead{color:#64748b;font-size:14px}
+.toc{margin:14px 0 22px;padding:10px 16px;border:1px solid #d5e3db;border-radius:12px;background:#fff}.toc summary{cursor:pointer;color:#1f5c45;font-weight:600}.toc a{display:block;padding:3px 0;color:#2c6741;text-decoration:none}
+.one{margin:0 0 16px;padding:16px 20px;border:1px solid #dce8e1;border-radius:14px;background:#fff;content-visibility:auto;contain-intrinsic-size:auto 600px}.one h2{margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid #eef3f0;font-size:19px;color:#1e2a5a}.one h2 span{margin-right:8px;color:#2c6741}
+.tags{margin:0 0 8px;color:#5b7a69;font-size:13px}.one img{max-width:100%;height:auto}.one table{border-collapse:collapse;max-width:100%}.one td,.one th{padding:6px 9px;border:1px solid #d6e0ea;vertical-align:top}`;
+    async function pageOf(data, view, math) {
+        const {book, records} = data, notes = records.filter(isNote), names = new Map((records.find(r => r.id === CATEGORY_SYSTEM_ID)?.records || []).map(c => [c.id, c.name])), out = [], list = [];
+        for (const [i, note] of notes.entries()) {
+            const box = document.createElement('template'); box.innerHTML = sanitizeNoteHtml(note.text || '');
+            for (const img of box.content.querySelectorAll('img')) {
+                const id = /^note-local-asset:(.+)$/.exec(img.getAttribute('src') || '')?.[1]; if (id) img.setAttribute('src', view(id));
+                for (const a of [...img.attributes]) if (/^data-/.test(a.name)) img.removeAttribute(a.name);
+                img.setAttribute('loading', 'lazy');
+            }
+            for (const host of box.content.querySelectorAll('[data-note-math]')) {
+                const block = host.getAttribute('data-note-math') === 'block';
+                try {if (math) host.innerHTML = window.katex.renderToString(host.textContent, {displayMode: block, throwOnError: false, strict: 'ignore', trust: false, output: 'mathml', maxExpand: 500});} catch (_) {}
+            }
+            const title = (note.title || '').trim(), label = title || notePlainText(note.text || '').slice(0, 40) || '（只有圖片）', tags = (note.categoryIds || []).map(id => names.get(id)).filter(Boolean);
+            const loose = [...(Array.isArray(note.images) ? note.images : []), note.image].filter(Boolean).map(src => {const id = /^note-local-asset:(.+)$/.exec(src)?.[1]; return '<p><img loading="lazy" src="' + escapeAttribute(id ? view(id) : src) + '"></p>';}).join('');
+            list.push('<a href="#n' + (i + 1) + '">' + (i + 1) + '. ' + escapeHtml(label) + '</a>');
+            out.push('<article class="one" id="n' + (i + 1) + '"><h2><span>' + (i + 1) + '.' + (note.starred || note.isStarred ? ' ★' : '') + '</span>' + escapeHtml(title) + '</h2>' + (tags.length ? '<p class="tags">分類：' + escapeHtml(tags.join('、')) + '</p>' : '') + '<div class="note-text">' + box.innerHTML + loose + '</div></article>');
+            if (i % 20 === 19) await new Promise(r => setTimeout(r, 0));
+        }
+        return '<!DOCTYPE html>\n<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="script-src \'none\'; object-src \'none\'"><title>' + escapeHtml(book.title) + '（備份 ' + day() + '）</title><link rel="stylesheet" href="style/app.css"><link rel="stylesheet" href="style/theme.css"><style>' + PAGE_CSS + '</style></head><body><h1>' + escapeHtml(book.title) + '</h1><p class="lead">' + day() + ' 的備份，' + notes.length + ' 則。這個檔案只能看；要放回網站，請匯入整個 ZIP。</p><details class="toc"><summary>全部標題</summary>' + list.join('') + '</details>\n' + out.join('\n') + '</body></html>';
+    }
+
+    /* ---------- making the file ---------- */
+    async function build({books = noteDriveBoot.books, signal, progress = () => {}, accept = () => false} = {}) {
+        const check = () => {if (signal?.aborted) throw stopped();}, zip = zipWriter(), all = [], files = new Map(), missing = new Map();
+        for (const book of books) {check(); progress('正在讀取文字：' + book.title + '…'); all.push(await readBook(book));}
+        const attempt = async (fn, label) => {
+            for (let i = 0; ; i++) {check(); try {return await fn();} catch (error) {check(); if (i >= 2 || error.code === 'CHECKSUM') {throw Object.assign(error, {label});} await new Promise(r => setTimeout(r, 1500 * (i + 1)));}}
+        };
+        const wanted = new Map(); for (const {pictures} of all) for (const d of Object.values(pictures)) wanted.set(d.file.key, d);
+        const total = [...wanted.values()].reduce((n, d) => n + d.file.bytes, 0), mb = n => (n / 1e6).toFixed(n < 1e7 ? 1 : 0); let done = 0, bytes = 0, lost = 0;
+        /* One file from Drive into the ZIP (each only once); marked pictures name the pictures they are made of. */
+        async function store(file) {
+            if (!files.has(file.key)) files.set(file.key, (async () => {
+                const blob = await attempt(() => noteDriveCloud.plainFile(file)); check(); await zip.add(nameOf(file), blob, !/^image\/(?!svg|bmp)/.test(file.mime)); return blob.size;
+            })());
+            return files.get(file.key);
+        }
+        async function sources(d) {
+            if (d.kind !== 'svg-template' && d.kind !== 'json-source') return;
+            const body = JSON.parse(await (await attempt(() => noteDriveCloud.plainFile(d.file))).text());
+            for (const inner of d.kind === 'svg-template' ? body.sources : [body.source.noteDriveSource]) {await store(inner.file); await sources(inner);}
+        }
+        // One at a time into the ZIP: the writer keeps the order and the positions.
+        let queue = Promise.resolve(); const add = zip.add; zip.add = (...args) => {const job = queue.then(() => add(...args)); queue = job.catch(() => {}); return job;};
+        await parallel([...wanted.values()], async d => {
+            check();
+            try {await store(d.file); await sources(d); bytes += d.file.bytes;}
+            catch (error) {if (error.code === 'CANCELLED') throw error; missing.set(d.file.key, error); if (++lost > 8 || navigator.onLine === false) throw new Error('網路不穩，圖片沒有讀完整。請再按一次（已經讀過的要重新讀）。');}
+            done++; if (done % 5 === 0 || done === wanted.size) progress('正在讀取圖片：' + done + '／' + wanted.size + '（' + mb(bytes) + '／' + mb(total) + ' MB）');
+        }, PARALLEL);
+        const gone = all.flatMap(({book, records, pictures}) => records.filter(isNote).map((note, i) => ({book, note, i, n: [...JSON.stringify(note).matchAll(TOKEN)].filter(([, id]) => missing.has(pictures[id].file.key)).length})).filter(x => x.n));
+        const goneText = gone.map(x => x.book.title + ' 第 ' + (x.i + 1) + ' 則' + (x.note.title ? '「' + x.note.title + '」' : '') + '：' + x.n + ' 張');
+        if (missing.size && !await accept(missing.size, goneText)) throw new Error('有 ' + missing.size + ' 張圖片讀不到，沒有下載缺圖的備份。');
+        check(); progress('正在整理成一個檔案…');
+        let math = false; if (all.some(({records}) => JSON.stringify(records).includes('data-note-math'))) try {await noteMath.load(); math = !!window.katex;} catch (_) {}
+        for (const data of all) {
+            const shown = {};   // marked pictures: drawn together into one file that any program can open
+            for (const [id, d] of Object.entries(data.pictures)) {
+                shown[id] = nameOf(d.file); if (d.kind === 'data-url' || missing.has(d.file.key)) continue;
+                const value = await noteDriveCloud.decodeFrom(d, file => noteDriveCloud.plainFile(file)).catch(() => ''); if (!/^data:image\//.test(value)) continue;
+                const name = 'img/' + d.valueHash.slice(0, 32) + '.svg'; if (!files.has(name)) {files.set(name, 1); await zip.add(name, await (await fetch(value)).blob(), true);} shown[id] = name; check();
+            }
+            await zip.add(data.book.title.replace(/[\\/:*?"<>|]/g, '_') + '.html', await pageOf(data, id => shown[id] || '', math), true);
+            await zip.add('data/' + data.book.id + '.json', JSON.stringify({format: FORMAT, schema: 1, book: data.book.id, title: data.book.title, revision: data.revision, exportedAt: new Date().toISOString(), pictures: data.pictures, records: data.records}), true);
+        }
+        for (const css of ['app.css', 'theme.css']) {const answer = await fetch('css/' + css + '?v=' + encodeURIComponent(window.NOTE_SITE_CONFIG.release)).catch(() => null); if (answer?.ok) await zip.add('style/' + css, await answer.blob(), true);}
+        const counts = all.map(({book, records}) => book.title + '：' + records.filter(isNote).length + ' 則');
+        await zip.add('先看我.txt', '\ufeff' + ['藥學筆記雲端 完整備份　' + new Date().toLocaleString('zh-TW'), '', ...counts, '圖片：' + (wanted.size - missing.size) + ' 張', '',
+            '【想看筆記】先把整個 ZIP「解壓縮全部」，再點兩下想看的科目（例如 藥理藥化.html）。不用網路，也不用登入。',
+            '【想放回網站】在筆記網站切到那一科 → 右上角齒輪（設定）→「匯入完整備份」→ 選這個 ZIP（不用先解壓縮）。', '　現在還在、內容一樣的筆記不會變；不見的會補回來；內容不同的會另外多一則副本。五科要各做一次。', '【沒有包含】購物紀錄、題目暫存區、備忘錄。',
+            ...(goneText.length ? ['', '【讀不到的圖片】', ...goneText] : [])].join('\r\n'), true);
+        check(); return {blob: zip.finish(), notes: all.reduce((n, x) => n + x.records.filter(isNote).length, 0), pictures: wanted.size - missing.size, missing: missing.size};
+    }
+
+    /* ---------- putting a subject back ---------- */
+    async function read(file, bookId, signal) {
+        const zip = await zipReader(file), part = await zip.get('data/' + bookId + '.json'), title = noteDriveBoot.books.find(b => b.id === bookId)?.title || '';
+        if (!part) throw new Error('這個 ZIP 裡沒有「' + title + '」的備份。');
+        const data = JSON.parse(await part.text()); if (data?.format !== FORMAT || data.schema !== 1 || data.book !== bookId || !Array.isArray(data.records)) throw new Error('備份檔的格式不對，沒有匯入任何東西。');
+        const get = async d => {const blob = await zip.get(nameOf(d)); if (!blob) throw new Error('備份裡缺了一張圖片'); const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())); if ([...bytes].map(v => v.toString(16).padStart(2, '0')).join('') !== d.key) throw new Error('備份裡有一張圖片壞掉了'); return new Blob([blob], {type: d.mime});};
+        const values = new Map(), entries = Object.entries(data.pictures);
+        await parallel(entries, async ([id, d]) => {
+            noteDriveCheckSignal(signal);
+            values.set(id, await noteDriveCloud.decodeFrom(d, get).catch(async error => {try {return await noteDriveCloud.ensureAsset(id);} catch (_) {throw new Error(error.message + '，沒有匯入任何東西。');}}));
+        }, 4);
+        const plain = value => {const id = typeof value === 'string' && /^note-local-asset:(.+)$/.exec(value)?.[1]; return id ? values.get(id) : value;};
+        const fill = record => {
+            if (isRecoveryCarrier(record)) return {...record, record: {...record.record, ...(record.record.snapshot ? {snapshot: fill(record.record.snapshot)} : {})}};
+            const n = {...record}; if (n.text) n.text = n.text.replace(TOKEN, (_, id) => escapeAttribute(values.get(id)));
+            if (Array.isArray(n.images)) n.images = n.images.map(plain); if (n.image) n.image = plain(n.image);
+            if (n.galleryImageEdits) n.galleryImageEdits = Object.fromEntries(Object.entries(n.galleryImageEdits).map(([k, v]) => [k, typeof v === 'string' ? JSON.parse(plain(v)) : v]));
+            return n;
+        };
+        return {notes: data.records.map(fill), exportedAt: data.exportedAt};
+    }
+
+    /* ---------- the button (設定, and 紀錄與還原 → 每週備份) ---------- */
+    let running = null;
+    const say = text => {const el = $('drive-full-backup-text'); if (el) {el.textContent = text; el.hidden = !text;} const other = $('full-backup-status'); if (other) other.textContent = text;};
+    const buttons = text => {for (const id of ['drive-full-backup', 'backup-full']) if ($(id)) $(id).textContent = text;};
+    const lastText = () => {let at = ''; try {at = localStorage.getItem(LAST) || '';} catch (_) {} return at ? '上次在這台下載完整備份：' + new Date(at).toLocaleDateString('zh-TW') : '';};
+    async function run() {
+        if (running) {running.abort(); return;}
+        const control = running = new AbortController(); buttons('停止下載備份');
+        try {
+            say('正在確認筆記都存好了…'); await notePersistence.flush();
+            if (notePersistence.hasUnsavedChanges()) throw new Error('還有修改沒存到雲端，等雲朵變綠再按一次。');
+            const result = await build({signal: control.signal, progress: text => say(text + '　可以繼續看筆記，不要關掉這一頁。'),
+                accept: (n, list) => confirm('有 ' + n + ' 張圖片讀不到：\n\n' + list.slice(0, 8).join('\n') + (list.length > 8 ? '\n…' : '') + '\n\n要先下載其他的嗎？（按「取消」就不下載）')});
+            const url = URL.createObjectURL(result.blob), a = document.createElement('a'); a.href = url; a.download = '藥學筆記完整備份-' + day() + '.zip'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000);
+            try {localStorage.setItem(LAST, new Date().toISOString());} catch (_) {}
+            const text = '完整備份好了：' + result.notes + ' 則、' + result.pictures + ' 張圖片，' + (result.blob.size / 1e6).toFixed(0) + ' MB，在「下載」資料夾。' + (result.missing ? '（缺 ' + result.missing + ' 張，寫在「先看我.txt」）' : '');
+            say(text); showPreviewModeToast(text);
+        } catch (error) {say(error.code === 'CANCELLED' ? error.message : '備份沒有完成：' + error.message);}
+        finally {running = null; buttons('下載五科完整備份');}
+    }
+    function start() {$('drive-full-backup')?.addEventListener('click', () => void run()); say(lastText());}
+    return {start, run, build, read, isZip};
+})();
+function noteFullBackupRun() {void noteFullBackup.run();}
+noteFullBackup.start();
 /* Source: 99-manual.js */
 /* 使用說明書: the version in the header, plus features & shortcuts, Q&A and the update
  * history from assets/manual.json (loaded only when opened, so start-up is unaffected).
@@ -14474,8 +14790,9 @@ const noteManual = (() => {
     }
     function start() {
         const button = $('drive-manual');
-        if (button && number) button.textContent = number + '・使用說明書';
-        button?.addEventListener('click', () => void open());
+        // On the bar: a book and the version; the whole name is there for the tooltip and screen readers.
+        if (button && number) {button.querySelector('.drive-manual-text').innerHTML = number + '<span class="toolbar-sr-only">・使用說明書</span>'; $('drive-panel-manual').textContent = number + '・使用說明書';}
+        button?.addEventListener('click', () => void open()); $('drive-panel-manual')?.addEventListener('click', () => void open());
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.manualTab)));
         $('manual-search')?.addEventListener('input', render);
         $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault(); close();}});

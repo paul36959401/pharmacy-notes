@@ -24,7 +24,7 @@ function initializeDriveWorkspace(){
         const state=window.noteDriveCloud?.state();if(!state)return;
         migrate.disabled=!!active||!state.loaded||state.records>0;
         importButton.disabled=!state.loaded||active?.kind==='json';
-        importButton.textContent=active?.kind==='legacy'?'停止並改用 JSON 備份':state.records?'匯入 JSON 補圖／補筆記':'匯入完整備份 JSON';
+        importButton.textContent=active?.kind==='legacy'?'停止並改用 JSON 備份':state.records?'匯入完整備份（補回筆記、圖片）':'匯入完整備份';
         convert.hidden=!state.remaining;convert.disabled=!!active;
         cancel.hidden=!active||active.kind!=='legacy';select.disabled=!!active;
         if(!active)message.textContent=resultText||(!state.loaded?'正在連線到私人 Google Drive…':state.remaining?`文字已可閱讀。還有 ${state.remaining} 個舊圖片／畫記待搬移；也可直接匯入完整 JSON 補圖。`:state.records?'此科目已使用新版儲存。JSON 可補入新筆記；內容不同會保留備份副本。':'此科目是空白的。可從舊雲端搬移，或匯入舊網站下載的完整 JSON 備份。');
@@ -40,7 +40,7 @@ function initializeDriveWorkspace(){
         const container=document.querySelector('.container');container.inert=true;update();
         task.promise=(async()=>{
             try{await notePersistence.waitForCloud(task.controller.signal);await fn(task.controller.signal);}
-            catch(e){resultText=e.code==='CANCELLED'?'已停止舊雲端搬移；已保存的筆記與圖片會保留，可直接匯入 JSON 補圖。':e.message+' 已完成的內容會保留，可重試或改用完整 JSON 備份。';}
+            catch(e){resultText=e.code==='CANCELLED'?'已停止舊雲端搬移；已保存的筆記與圖片會保留，可直接匯入 JSON 補圖。':e.message+(kind==='json'?'':' 已完成的內容會保留，可重試或改用完整 JSON 備份。');}
             finally{if(active===task){active=null;container.inert=false;cancel.disabled=false;update();}}
         })();return task.promise;
     }
@@ -64,8 +64,9 @@ function initializeDriveWorkspace(){
         const file=input.files[0];input.value='';if(!file)return;
         while(active){if(active.kind==='json')return;stopLegacy();await active.promise;}
         void work(async signal=>{
-            message.textContent='正在讀取完整 JSON，補入筆記與圖片；現有內容會保留…';let data;
-            try{data=JSON.parse(await file.text());}catch(_){throw new Error('備份不是有效的 JSON。');}
+            message.textContent='正在讀取完整備份，補入筆記與圖片；現有內容會保留…';let data;
+            if(await noteFullBackup.isZip(file))data=await noteFullBackup.read(file,boot.book,signal);
+            else try{data=JSON.parse(await file.text());}catch(_){throw new Error('備份不是有效的 JSON。');}
             const result=await notePersistence.importDriveData(data,{merge:true,signal});
             resultText=`JSON 已同步：新增 ${result.added} 則、相同 ${result.unchanged} 則、差異保留副本 ${result.copies} 則，補回 ${result.recovered} 個原圖／畫記。`+(result.remaining?` 仍有 ${result.remaining} 個舊圖片參照未補齊；請使用含這些原圖的完整備份。`:' 目前沒有待搬移的舊圖片。');
         },'json');

@@ -193,12 +193,13 @@ function createNoteDriveCloud(options){
         if(withPreview){const preview=await makePreview(value);noteDriveCheckSignal(signal);if(preview){descriptor.preview=await upload(preview.blob,'preview',signal);descriptor.width=preview.width;descriptor.height=preview.height;rememberPreview(descriptor.preview.key,'data:'+preview.blob.type+';base64,'+b64(new Uint8Array(await preview.blob.arrayBuffer())));}}
         encoded.set(valueHash,descriptor);await cache.put([['encoded:'+valueHash,descriptor]]);return descriptor;
     }
-    async function decode(d,depth=0,priority=0){
+    /* get = where the files come from: Drive with a copy kept here, or a backup file (99-full-backup.js). */
+    async function decode(d,depth=0,priority=0,get=file=>download(file,priority)){
         if(depth>6)throw noteDriveError('圖片封裝不正確。','IMAGE_FORMAT',false);
-        const blob=await download(d.file,priority);let value;
+        const blob=await get(d.file);let value;
         if(d.kind==='data-url')value=d.header+b64(new Uint8Array(await blob.arrayBuffer()));
-        else if(d.kind==='svg-template'){const template=JSON.parse(await blob.text());value=template.parts[0];for(let i=0;i<template.sources.length;i++)value+=await decode(template.sources[i],depth+1,priority)+template.parts[i+1];}
-        else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority);value=JSON.stringify(body);}
+        else if(d.kind==='svg-template'){const template=JSON.parse(await blob.text());value=template.parts[0];for(let i=0;i<template.sources.length;i++)value+=await decode(template.sources[i],depth+1,priority,get)+template.parts[i+1];}
+        else if(d.kind==='json-source'){const body=JSON.parse(await blob.text());body.source=await decode(body.source.noteDriveSource,depth+1,priority,get);value=JSON.stringify(body);}
         else if(d.kind==='text')value=dec.decode(await blob.arrayBuffer());
         else throw noteDriveError('未知的原圖封裝。','IMAGE_FORMAT',false);
         if(await checksumOf(value)!==d.valueHash)throw noteDriveError('圖片重建校驗失敗，原筆記仍保留。','CHECKSUM',false);return value;
@@ -217,6 +218,12 @@ function createNoteDriveCloud(options){
             noteDriveCheckSignal(signal);
             installAsset(id,value);return value;
         })();jobs.set(id,job);try{return await job;}finally{jobs.delete(id);}
+    }
+    /* For the full backup: a file exactly as it is in Drive, checked; from this device when it has it, but nothing extra is kept here. */
+    async function plainFile(d){
+        const kept=binaries.get(d.key)||await cache.get('binary:'+d.key);
+        if(kept instanceof Blob)try{return await checkedBlob(d,kept);}catch(_){}
+        return checkedBlob(d,await noteDriveServer.downloadBlob(d));
     }
     async function ensureAssetIds(list){await parallel([...new Set(list)],id=>ensureAsset(id));}
     async function receivePreviews(list){
@@ -257,12 +264,16 @@ function createNoteDriveCloud(options){
         const bytes=wanted.reduce((n,id)=>n+assets.get(id).preview.bytes,0);
         await Promise.allSettled(wanted.map(id=>ensurePreview(id,{priority:10})));return {bytes,images:wanted.length};
     }
-    async function decodePage(item){
-        const blob=await checkedBlob(item.file,item.data);let raw=blob;
-        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
-        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count)return known;
-        if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
+    async function readPage(item){
+        let raw=await checkedBlob(item.file,item.data);
+        if(item.file.mime==='application/gzip'){if(typeof DecompressionStream==='undefined')throw noteDriveError('請更新瀏覽器以讀取壓縮文字。','CODEC',false);raw=await new Response(raw.stream().pipeThrough(new DecompressionStream('gzip'))).blob();}
         const page=JSON.parse(await raw.text());if(page.schema!==1||!Array.isArray(page.records)||!page.assets||page.records.length!==item.file.count)throw noteDriveError('筆記文字頁不完整。','CATALOG',false);
+        return page;
+    }
+    async function decodePage(item){
+        // Same checksum as a page already read in this visit: same notes, no need to unpack it again.
+        const known=decodedPages.get(item.file.key);if(known&&known.records.length===item.file.count){await checkedBlob(item.file,item.data);return known;}
+        const page=await readPage(item);
         if(!storedPages.has(item.file.key)){await cache.put([['page:'+item.file.key,{page,file:item.file,pageHash:await hash(enc.encode(JSON.stringify(page)))}]]);storedPages.add(item.file.key);}
         decodedPages.set(item.file.key,page);while(decodedPages.size>400)decodedPages.delete(decodedPages.keys().next().value);
         return page;
@@ -427,7 +438,7 @@ function createNoteDriveCloud(options){
         }
         return {...state(),failed:failures.length,failures};
     }
-    const api={read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,tidyCache,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
+    const api={plainFile,readPage,decodeFrom:(d,get)=>decode(d,0,0,get),read,relate,peek,askTurn,endTurn,othersTurn,previewRemote,contentAt,strays,keepAssets,absorb,missingPages,tidyCache,headInfo,write,initializeCache,ensureAsset,ensureAssetIds,ensurePreview,prefetchPreviews,
         snapshotAssetDescriptors:list=>Object.fromEntries(list.filter(id=>assets.has(id)).map(id=>[id,assets.get(id)])),
         restoreAssetDescriptors:descriptors=>{for(const[id,d]of Object.entries(descriptors||{}))if(!assets.has(id))assets.set(id,d);},
         peekPreview:id=>previewValues.get(assets.get(id)?.preview?.key),previewBytes:id=>assets.get(id)?.preview?.bytes||0,

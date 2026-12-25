@@ -85,6 +85,16 @@ const noteAppearance = (() => {
         }, {passive: true});
         document.getElementById('search-input')?.addEventListener('focus', show);
     }
+    /* 設定 (v65): a panel that hangs from the gear at the right end of the top row. A click beside it or Esc closes it, except while
+       something started there is still running (an import: the page is locked then, and the panel shows how far it is). */
+    function setupPanel() {
+        const tools = document.getElementById('drive-tools'), header = document.querySelector('.drive-workspace'); if (!tools || !header) return;
+        const busy = () => !!document.querySelector('.container')?.inert, close = () => {if (tools.open && !busy()) tools.open = false;};
+        document.addEventListener('pointerdown', event => {if (tools.open && !tools.contains(event.target) && !document.querySelector('.modal-overlay.active')) close();}, true);
+        window.addEventListener('keydown', event => {if (event.key === 'Escape' && tools.open && !busy() && !document.querySelector('.modal-overlay.active')) {event.preventDefault(); event.stopImmediatePropagation(); close(); tools.querySelector('summary').focus({preventScroll: true});}}, true);
+        tools.addEventListener('toggle', () => {if (tools.open) showTopBar();});
+        if (typeof bindNoteToolbarTooltip === 'function') bindNoteToolbarTooltip(header);
+    }
     const showTopBar = () => document.body.classList.remove('note-top-tucked');
     function initialize() {
         apply();
@@ -94,6 +104,7 @@ const noteAppearance = (() => {
         setupReading();
         setupDock();
         setupTopBar();
+        setupPanel();
     }
     return {initialize, apply, showTopBar};
 })();

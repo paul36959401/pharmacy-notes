@@ -2239,8 +2239,10 @@
         }, 1750);
     }
 
-    function focusSavedNoteAfterSave(noteId) {
+    /* spot = where he was writing: a long note stays there, a short one is shown as a whole. */
+    function focusSavedNoteAfterSave(noteId, spot = null) {
         if (!noteId) return;
+        if (noteOpenAt.show(noteId, spot)) return;
 
         const sessionId = ++savedNoteFocusSession;
 
@@ -2253,6 +2255,7 @@
                    自動回到全部筆記，再重新等待清單完成繪製。 */
                 clearFiltersToRevealSavedNote();
                 noteBrowse.reveal(noteId);
+                if (noteOpenAt.show(noteId, spot)) return;
 
                 requestAnimationFrame(() => {
                     requestAnimationFrame(() => {

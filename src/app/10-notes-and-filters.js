@@ -595,6 +595,12 @@
         return '#' + f(0) + f(8) + f(4);
     }
 
+    /* The same rainbow, pale (v65; he wants light colours, no filled blocks): background, border and text of a tag in the windows. */
+    function categoryTint(category) {
+        const n = Math.max(1, categoryDefinitions.length), hue = Math.max(0, categoryDefinitions.findIndex(item => item.id === category?.id)) * 330 / n;
+        return `--tag-back:${hslHex(hue, .6, .95)};--tag-line:${hslHex(hue, .42, .8)};--tag-ink:${hslHex(hue, .5, .27)}`;
+    }
+
     function categoryGraphemes(value) {
         const clean = String(value || '').trim();
         if (!clean) return [];
@@ -713,13 +719,14 @@
     }
 
     function categoryChipHtml(category, extraClass = '', attrs = '') {
-        return `<button type="button" class="category-choice ${extraClass}" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}" ${attrs}>${escapeHtml(category.name)}</button>`;
+        return `<button type="button" class="category-choice ${extraClass}" style="${categoryTint(category)}" ${attrs}>${escapeHtml(category.name)}</button>`;
     }
 
     function openCategoryOverviewModal() {
         const search = document.getElementById('category-overview-search');
         if (search) search.value = '';
         renderCategoryOverview();
+        document.getElementById('category-manager-more').open = false;
         lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list']);
         document.getElementById('categoryOverviewModal').classList.add('active');
         // Type to search right away with a mouse; on a phone, no keyboard pops up by itself.
@@ -762,6 +769,10 @@
                 else applyCategoryFilter(shown[0]);
             });
         }
+        // The list for renaming is folded away; opened, it keeps its size while searching like the rest of the window.
+        document.getElementById('category-manager-more').addEventListener('toggle', () => {
+            if (document.getElementById('categoryOverviewModal').classList.contains('active')) lockCategoryWindowSize('categoryOverviewModal', ['category-overview-grid', 'category-manager-list']);
+        });
         document.getElementById('category-assign-search-create')?.addEventListener('click', () => {
             const name = document.getElementById('category-assign-new-name');
             name.value = document.getElementById('category-assign-search').value.trim();
@@ -799,18 +810,11 @@
         if (!categoryDefinitions.length) {
             grid.innerHTML = '<div class="category-empty-hint">目前還沒有分類。請在下方先建立「抗體藥」、「心血管用藥」或「要再複習」等分類。</div>';
         } else {
+            const counts = new Map(); for (const note of notesData) for (const id of getNoteCategoryIds(note)) counts.set(id, (counts.get(id) || 0) + 1);
             grid.innerHTML = categoryDefinitions.map(category => {
-                const count = notesData.filter(note => getNoteCategoryIds(note).includes(category.id)).length;
-                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]">
-                    <div class="category-card-color" style="background:${escapeAttribute(categoryDisplayColor(category))}"></div>
-                    <div class="category-card-main">
-                        <span class="category-card-abbr" style="background:${escapeAttribute(categoryDisplayColor(category))};color:${categoryTextColor()}">${escapeHtml(categoryDisplayAbbr(category))}</span>
-                        <div>
-                            <div class="category-card-name">${escapeHtml(category.name)}</div>
-                            <div class="category-card-count">${count} 則筆記｜點擊直接篩選</div>
-                        </div>
-                    </div>
-                </button>`;
+                const count = counts.get(category.id) || 0, short = categoryDisplayAbbr(category);
+                // One line: name (and the short text of the tag when that is something else) and how many notes. A click shows them.
+                return `<button type="button" class="category-overview-card ${activeCategoryFilterId === category.id ? 'active' : ''}" style="${categoryTint(category)}" title="${escapeAttribute(category.name)}（${count} 則）" data-category-id="${escapeAttribute(category.id)}" data-on-click="applyCategoryFilter" data-args="[${inlineJsArgument(category.id)}]"><span class="category-card-name">${escapeHtml(category.name)}</span>${category.name.startsWith(short) ? '' : `<span class="category-card-abbr">${escapeHtml(short)}</span>`}<span class="category-card-count">${count}</span></button>`;
             }).join('');
         }
         manager.innerHTML = categoryDefinitions.length ? categoryDefinitions.map(category => `

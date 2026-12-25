@@ -8,7 +8,8 @@
  *    公式) and the way to the shortcuts, which are explained in one place only: 使用說明書 (assets/manual.json).
  *  - Colour palette for mouse and finger (the ▾ next to 文字色／螢光筆; on phones it opens with the button itself):
  *    the same fixed colours as Alt+F / Alt+H, then the owner's saved colours.
- * noteOpenAt: a double click on a note opens the editor at the very words that were clicked. */
+ * noteOpenAt: a double click on a note opens the editor at the very words that were clicked; closing the editor of a long note
+ * leaves the page at the line that was being written. */
 const noteEditorLayout = (() => {
     'use strict';
     const $ = id => document.getElementById(id);
@@ -183,23 +184,25 @@ const noteOpenAt = (() => {
         for (let node; (node = walker.nextNode());) list.push(node);
         return list;
     }
-    /* Where in the note's text is this point? → {before, after, y} (text without spaces) or {title: true}. */
-    function find(item, x, y, target) {
-        if (target?.closest?.('.note-title-display')) return {title: true, y};
-        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
-        if (!text || !at || !text.contains(at.startContainer)) return null;
+    /* A place in the text → {before, near, after, lineEnd, y}: how many characters stand in front of it (without spaces) and the words around it. */
+    function measure(root, at, y) {
         let before = '', after = '';
-        for (const node of textNodes(text)) {
+        for (const node of textNodes(root)) {
             if (node === at.startContainer) {before += bare(node.data.slice(0, at.startOffset)); after += bare(node.data.slice(at.startOffset));}
             else if (at.comparePoint(node, 0) < 0) before += bare(node.data); else if (after.length < 60) after += bare(node.data);
         }
         const lineEnd = at.startContainer.nodeType === 3 && !bare(at.startContainer.data.slice(at.startOffset));
         return {before: before.length, near: before.slice(-12), after: after.slice(0, 24), lineEnd, y};
     }
-    function place(spot) {
-        const editor = document.getElementById('modal-text');
-        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
-        const nodes = textNodes(editor), full = nodes.map(node => bare(node.data)).join('');
+    /* Where in the note's text is this point? null = nowhere; {title: true} = in the title. */
+    function find(item, x, y, target) {
+        if (target?.closest?.('.note-title-display')) return {title: true, y};
+        const text = item.querySelector('.note-text'), at = caretRangeFromPoint(x, y);
+        return text && at && text.contains(at.startContainer) ? measure(text, at, y) : null;
+    }
+    /* The same place on the other side → [text node, offset]. */
+    function locate(root, spot) {
+        const nodes = textNodes(root), full = nodes.map(node => bare(node.data)).join('');
         // Normally the same number of characters stands before it; otherwise the nearest place with the same words.
         let index = Math.min(spot.before, full.length);
         const fits = i => full.startsWith(spot.after, i) && full.slice(0, i).endsWith(spot.near);
@@ -208,18 +211,61 @@ const noteOpenAt = (() => {
             for (let i = full.indexOf(words); words && i >= 0; i = full.indexOf(words, i + 1)) {const here = i + spot.near.length; if (best < 0 || Math.abs(here - spot.before) < Math.abs(best - spot.before)) best = here;}
             if (best >= 0) index = best;
         }
-        let left = index, found = null, last = null;
+        let left = index, last = null;
         for (const node of nodes) {
             const size = bare(node.data).length; if (!size) continue;
             last = node;
             if (left < size || left === size && spot.lineEnd) {
                 let offset = 0; while (left > 0) if (bare(node.data[offset++])) left--;
-                found = [node, offset]; break;
+                return [node, offset];
             }
             left -= size;
         }
-        if (!found && last) found = [last, last.data.length];
-        if (!found) return;
+        return last && [last, last.data.length];
+    }
+    const lineOf = range => {
+        const line = [...range.getClientRects()].find(r => r.height); if (line) return line;
+        const node = range.startContainer, near = node.nodeType === 1 ? node.childNodes[range.startOffset] || node.childNodes[range.startOffset - 1] || node : node.parentElement;
+        const box = (near.nodeType === 1 ? near : near.parentElement).getBoundingClientRect(); return {top: box.top, bottom: Math.min(box.bottom, box.top + 27), height: Math.min(box.height, 27)};
+    };
+    /* The other way round (v65; the owner: 「編輯完停在我剛剛編輯結束的位置」): the line with the caret, or, when he scrolled away from it, the
+       first line he sees. Asked right before the editor closes. */
+    function where() {
+        const editor = document.getElementById('modal-text'), box = editor.getBoundingClientRect(), selection = getSelection(); if (!box.height) return null;
+        let at = null, line = null;
+        if (selection?.rangeCount && editor.contains(selection.focusNode)) {
+            at = document.createRange(); at.setStart(selection.focusNode, selection.focusOffset); line = lineOf(at);
+            if (line.bottom < box.top + 8 || line.top > box.bottom - 8) at = null;
+        }
+        const style = getComputedStyle(editor), x = box.left + parseFloat(style.paddingLeft) + 60;
+        for (let y = box.top + 16; !at && y < box.bottom - 8; y += 20) {
+            const hit = caretRangeFromPoint(x, y); if (!hit || hit.startContainer.nodeType !== 3 || !editor.contains(hit.startContainer) || !bare(hit.startContainer.data)) continue;
+            at = hit; line = lineOf(hit);
+        }
+        return at && measure(editor, at, line.top + line.height / 2);
+    }
+    /* After the editor was closed: that line stands at the same height again. Only for notes higher than the window; false = not done. */
+    function show(id, spot) {
+        if (!spot || !noteBrowse.reveal(id)) return false;
+        const item = findRenderedNoteElement(id), text = item?.querySelector('.note-text'); if (!text) return false;
+        noteLong.finish(); noteAppearance.showTopBar();
+        const top = savedNoteStickyTopInset(), bottom = innerHeight - noteBrowse.bottomInset(); if (item.getBoundingClientRect().height < bottom - top) return false;
+        const found = locate(text, spot); if (!found) return false;
+        for (let fold = found[0].parentElement.closest('details'); fold && text.contains(fold); fold = fold.parentElement.closest('details')) if (!fold.querySelector(':scope > summary')?.contains(found[0])) fold.open = true;
+        const range = document.createRange(), session = ++savedNoteFocusSession; range.setStart(...found); range.collapse(true);
+        const settle = (first = false) => {   // (first: the editor's window is still there, it is taken away right after this)
+            if (session !== savedNoteFocusSession || !range.startContainer.isConnected || !first && document.querySelector('.modal-overlay.active')) return;
+            const line = lineOf(range), wanted = Math.max(top + 4, Math.min(spot.y - line.height / 2, bottom - line.height - 30)), delta = line.top - wanted;
+            if (Math.abs(delta) > 1) window.scrollTo({top: Math.max(0, scrollY + delta), behavior: 'instant'});
+        };
+        // At once, before anything is painted; pictures and formulas above may still take their size: put right twice, unless he scrolls.
+        settle(true); setTimeout(settle, 120); setTimeout(settle, 450);
+        return true;
+    }
+    function place(spot) {
+        const editor = document.getElementById('modal-text');
+        if (spot.title) {const title = document.getElementById('note-title-input'); title.focus({preventScroll: true}); title.setSelectionRange(title.value.length, title.value.length); return;}
+        const found = locate(editor, spot); if (!found) return;
         noteFolds.reveal(found[0]);
         const range = document.createRange(); range.setStart(...found); range.collapse(true);
         const cell = found[0].parentElement.closest('[data-note-table] :is(th, td)'); if (cell) cell.focus({preventScroll: true});
@@ -235,6 +281,6 @@ const noteOpenAt = (() => {
         for (const type of ['wheel', 'keydown', 'pointerdown', 'touchstart']) editor.addEventListener(type, stop, {once: true, passive: true});
         settle(); setTimeout(settle, 120); setTimeout(settle, 450); setTimeout(stop, 500);
     }
-    return {find, place};
+    return {find, place, where, show};
 })();
 noteEditorLayout.start();

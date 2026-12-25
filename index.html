@@ -2,6 +2,7 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com 'sha256-tUm/ZkjCyrw+VlhPEyH/glCqgTDSIdWVFrGuRO9W+qc='; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src * data: blob: note-local-asset:; media-src * data: blob:; font-src 'self' data:; connect-src 'self' https: data: blob:; frame-src https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="manifest" href="manifest.webmanifest">
@@ -12,11 +13,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-25-pages-v64">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-25-pages-v64">
-<link rel="stylesheet" href="css/site.css?v=2026-12-25-pages-v64">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-25-pages-v64">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-25-pages-v64">
+<link rel="stylesheet" href="css/app.css?v=2026-12-25-pages-v65">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-25-pages-v65">
+<link rel="stylesheet" href="css/site.css?v=2026-12-25-pages-v65">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-25-pages-v65">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-25-pages-v65">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}
 try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 </head>
@@ -36,11 +37,14 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
   <button id="site-readonly-enable" type="button">開啟編輯</button>
 </div>
 
-<header class="drive-workspace">
-  <div class="drive-workspace-top"><label for="drive-book">藥學筆記</label><select id="drive-book" aria-label="切換科目"></select><a id="drive-open-book" hidden>開啟科目</a><button type="button" id="drive-manual" class="drive-manual" title="版本、功能與快捷鍵、Q&amp;A">使用說明書</button><span class="drive-private">私人 Google Drive</span></div>
-  <details id="drive-tools"><summary>設定、匯入與儲存空間</summary><p id="drive-message" role="status">正在連線…</p><div class="drive-actions"><button id="drive-migrate" type="button" disabled hidden>從此科目的舊雲端搬移</button><button id="drive-import" type="button" disabled>匯入完整備份 JSON</button><button id="drive-linked-images" type="button" hidden>把連結圖片存進雲端</button><button id="drive-gallery-convert" type="button" hidden>把舊圖片區移進文字</button><button id="drive-convert" type="button" hidden>繼續搬移原圖</button><button id="drive-cancel" type="button" hidden>暫停搬移</button><button id="drive-keep" type="button">保持登入</button><button id="drive-backups" type="button">每週備份</button><button id="drive-tidy" type="button">整理舊版本</button><button id="drive-quota" type="button">查看 Drive 空間</button></div><p id="drive-quota-text"></p><input id="drive-file" type="file" accept=".json,application/json" hidden></details>
-</header>
 <div id="drive-start-error" role="alert" hidden style="max-width:900px;box-sizing:border-box;margin:12px auto;padding:14px;border:1px solid #dc2626;border-radius:12px;background:#fff7f7;color:#991b1b"><p id="drive-start-error-text"></p><p>請複製此錯誤回報；既有雲端資料未被清除。</p><button id="drive-start-reload" type="button">重新載入</button></div>
+
+<header class="drive-workspace">
+  <select id="drive-book" aria-label="切換科目" data-tool-label="切換科目"></select><a id="drive-open-book" hidden>開啟科目</a>
+  <button type="button" id="drive-manual" class="bar-button" data-tool-label="使用說明書" data-tool-detail="版本、功能與快捷鍵、Q&amp;A"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 6.5C10 5 7.500 4.500 4 4.500v13.500c3.500 0 6 .5 8 2 2-1.500 4.500-2 8-2V4.500c-3.500 0-6 .5-8 2ZM12 6.500V20"/></svg><span class="drive-manual-text">使用說明書</span></button>
+  <details id="drive-tools"><summary class="bar-button" aria-label="設定、匯入與儲存空間" data-tool-label="設定" data-tool-detail="外觀、備份、匯入、儲存空間"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.100"/><path d="M19.400 15a1.650 1.650 0 0 0 .33 1.820l.06.06a2 2 0 1 1-2.830 2.830l-.06-.06a1.650 1.650 0 0 0-2.800 1.170V21a2 2 0 1 1-4 0v-.09a1.650 1.650 0 0 0-2.880-1.080l-.06.06a2 2 0 1 1-2.830-2.830l.06-.06A1.650 1.650 0 0 0 3.090 14H3a2 2 0 1 1 0-4h.09a1.650 1.650 0 0 0 1.170-2.800l-.06-.06a2 2 0 1 1 2.830-2.830l.06.06A1.650 1.650 0 0 0 10 3.090V3a2 2 0 1 1 4 0v.09a1.650 1.650 0 0 0 2.800 1.170l.06-.06a2 2 0 1 1 2.830 2.830l-.06.06A1.650 1.650 0 0 0 20.910 10H21a2 2 0 1 1 0 4h-.09a1.650 1.650 0 0 0-1.510 1Z"/></svg></summary>
+    <div class="drive-panel"><div class="drive-panel-head"><b>設定</b><span class="drive-private">筆記存在你自己的 Google Drive</span><button type="button" id="drive-panel-manual" class="drive-panel-manual">使用說明書</button></div><p id="drive-message" role="status">正在連線…</p><div class="drive-actions"><button id="drive-migrate" type="button" disabled hidden>從此科目的舊雲端搬移</button><button id="drive-import" type="button" disabled>匯入完整備份</button><button id="drive-linked-images" type="button" hidden>把連結圖片存進雲端</button><button id="drive-gallery-convert" type="button" hidden>把舊圖片區移進文字</button><button id="drive-convert" type="button" hidden>繼續搬移原圖</button><button id="drive-cancel" type="button" hidden>暫停搬移</button><button id="drive-keep" type="button">保持登入</button><button id="drive-full-backup" type="button">下載五科完整備份</button><button id="drive-backups" type="button">每週備份</button><button id="drive-tidy" type="button">整理舊版本</button><button id="drive-quota" type="button">查看 Drive 空間</button></div><p id="drive-full-backup-text" role="status" hidden></p><p id="drive-tidy-text" hidden></p><p id="drive-quota-text"></p><input id="drive-file" type="file" accept=".json,.zip,application/json,application/zip" hidden></div></details>
+</header>
 <div class="container">
     <div class="top-bar">
         <div class="search-container">
@@ -190,7 +194,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="tableCreateModal">
     <div class="modal-content" style="max-width:560px;">
-        <h3 style="color:#4338ca;"><i class="fas fa-table"></i> 建立表格</h3>
+        <h3 class="modal-heading"><i class="fas fa-table"></i> 建立表格</h3>
         <div style="color:#64748b; line-height:1.55;">
             表格會直接插入目前游標位置。建立後可以整塊拖曳、相對目前儲存格新增或刪除列欄，也可以使用「選格模式」一次處理很多格。
         </div>
@@ -220,7 +224,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="noteLinkModal">
     <div class="modal-content" style="max-width:650px;">
-        <h3 style="color:#1d4ed8;"><i class="fas fa-link"></i> 連結到另一則筆記</h3>
+        <h3 class="modal-heading"><i class="fas fa-link"></i> 連結到另一則筆記</h3>
         <div style="color:#64748b; line-height:1.55;">
             可輸入畫面上的筆記編號、標題或內文尋找目標。儲存後點連結即可跳轉；編輯中可按住 Ctrl／⌘ 點擊。筆記重新排序後，連結仍會指向原本那一篇。
         </div>
@@ -249,7 +253,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="mathModal">
     <div class="modal-content math-modal-content">
-        <h3 style="color:#6d28d9;"><span aria-hidden="true">∑</span> 公式</h3>
+        <h3 class="modal-heading"><span aria-hidden="true">∑</span> 公式</h3>
         <div class="math-help">用 LaTeX 寫法輸入，下面會即時顯示排好的樣子。點下面的按鈕可以快速插入常用寫法。</div>
         <div class="math-snippets" role="group" aria-label="常用寫法">
             <button type="button" data-math-snippet="\frac{}{}" title="\frac{分子}{分母}">分數</button>
@@ -284,7 +288,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="moveModal">
     <div class="modal-content" style="max-width: 520px;">
-        <h3 style="color:#7e22ce;"><i class="fas fa-route"></i> 進階移動面板</h3>
+        <h3 class="modal-heading"><i class="fas fa-route"></i> 進階移動面板</h3>
 
         <div style="margin-bottom: 16px;">
             <label style="font-weight:bold; color:#475569;">目標筆記：</label>
@@ -293,10 +297,10 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
         </div>
 
         <div class="move-controls-box" style="display:flex; gap:10px;">
-            <button class="move-btn" style="background-color:#3b82f6;" data-on-click="executeAdvancedMove" data-args="[&quot;top&quot;]">
+            <button class="move-btn" data-on-click="executeAdvancedMove" data-args="[&quot;top&quot;]">
                 <i class="fas fa-angle-double-up"></i> 直接置頂
             </button>
-            <button class="move-btn" style="background-color:#3b82f6;" data-on-click="executeAdvancedMove" data-args="[&quot;bottom&quot;]">
+            <button class="move-btn" data-on-click="executeAdvancedMove" data-args="[&quot;bottom&quot;]">
                 <i class="fas fa-angle-double-down"></i> 直接置底
             </button>
         </div>
@@ -308,17 +312,17 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
                 <span style="font-weight:bold; color:#475569;">格</span>
             </div>
             <div style="display:flex; gap:10px;">
-                <button class="move-btn" style="background-color:#10b981;" data-on-click="executeAdvancedMove" data-args="[&quot;up&quot;]">
+                <button class="move-btn" data-on-click="executeAdvancedMove" data-args="[&quot;up&quot;]">
                     <i class="fas fa-arrow-up"></i> 往上移
                 </button>
-                <button class="move-btn" style="background-color:#ef4444;" data-on-click="executeAdvancedMove" data-args="[&quot;down&quot;]">
+                <button class="move-btn" data-on-click="executeAdvancedMove" data-args="[&quot;down&quot;]">
                     <i class="fas fa-arrow-down"></i> 往下移
                 </button>
             </div>
         </div>
 
         <div class="move-controls-box">
-            <div style="font-weight:900; color:#6d28d9; margin-bottom:10px;">
+            <div class="modal-heading" style="font-weight:700; margin-bottom:10px;">
                 <i class="fas fa-exchange-alt"></i> 互換兩則筆記的位置
             </div>
             <div class="move-swap-row">
@@ -356,7 +360,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
             <div class="note-recovery-actions"><p data-recovery-message role="status"></p><button type="button" data-recovery-remove>移除此項目</button><button type="button" data-recovery-restore>還原選取內容</button></div>
         </section>
         <section id="records-backup" class="records-panel" hidden>
-            <div class="backup-toolbar"><button type="button" id="backup-now" data-on-click="noteBackupNow">立即備份</button><span id="backup-status" role="status"></span></div>
+            <div class="backup-toolbar"><button type="button" id="backup-now" data-on-click="noteBackupNow">立即備份</button><button type="button" id="backup-full" data-on-click="noteFullBackupRun">下載五科完整備份</button><span id="backup-status" role="status"></span><span id="full-backup-status" role="status"></span></div>
             <div id="backup-list" class="backup-list"></div>
         </section>
         <div class="modal-actions"><button class="btn-cancel" data-on-click="closeRecords">關閉</button></div>
@@ -373,14 +377,14 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
         <div class="category-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="category-overview-search" type="search" placeholder="搜尋分類（名稱或標籤文字）" aria-label="搜尋分類" autocomplete="off" data-category-search="overview"><p id="category-overview-search-empty" class="category-search-empty" hidden>找不到「<b></b>」的分類。可以在下方建立。</p></div>
         <div id="category-overview-grid" class="category-overview-grid"></div>
         <div class="category-manager">
-            <div class="category-manager-label">建立／修改分類</div>
+            <div class="category-manager-label">新增分類</div>
             <div class="category-quick-create">
                 <input id="category-manager-new-abbr" class="category-abbr-input" type="text" maxlength="8" placeholder="標籤文字" title="筆記左側顯示的標籤，最多八個字（超過四個字會換行）；留白會用分類名稱前四個字">
                 <input id="category-manager-new-name" type="text" maxlength="30" placeholder="輸入新分類名稱" data-on-keydown="createCategoryFromManager" data-key="Enter" data-prevent>
                 <input id="category-manager-new-color" type="color" value="#14b8a6" title="分類顏色">
                 <button type="button" class="btn-image-import" data-on-click="createCategoryFromManager"><i class="fas fa-plus"></i> 新增分類</button>
             </div>
-            <div id="category-manager-list" style="margin-top:10px;"></div>
+            <details id="category-manager-more" class="category-manager-more"><summary>改名或刪除分類</summary><div id="category-manager-list"></div></details>
         </div>
         <div class="modal-actions"><button class="btn-cancel" data-on-click="closeCategoryOverviewModal">關閉</button></div>
     </div>
@@ -388,7 +392,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="categoryAssignModal">
     <div class="modal-content" style="max-width:700px;">
-        <h3 style="color:#7c3aed;"><i class="fas fa-tag"></i> 設定這則筆記的分類</h3>
+        <h3 class="modal-heading"><i class="fas fa-tag"></i> 設定這則筆記的分類</h3>
 
         <div class="category-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="category-assign-search" type="search" placeholder="搜尋分類（名稱或標籤文字）；只剩一個時按 Enter 勾選" aria-label="搜尋分類" autocomplete="off" data-category-search="assign"><p id="category-assign-search-empty" class="category-search-empty" hidden>找不到「<b></b>」的分類。<button type="button" id="category-assign-search-create">用這個名字建立新分類</button></p></div>
         <div id="category-assign-list" class="category-assign-list"></div>
@@ -409,7 +413,7 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 
 <div class="modal-overlay" id="randomDrawModal">
     <div class="modal-content" style="max-width:620px;">
-        <h3 style="color:#4338ca;"><i class="fas fa-shuffle"></i> 隨機抽筆記</h3>
+        <h3 class="modal-heading"><i class="fas fa-shuffle"></i> 隨機抽筆記</h3>
         <div style="color:#64748b; line-height:1.55;">抽出後會直接在主畫面顯示完整筆記，不會只顯示摘要，也不會另外放在小視窗裡。</div>
         <div class="random-settings">
             <div class="random-setting-card"><label for="random-draw-count">抽幾則</label><input id="random-draw-count" type="number" min="1" max="50" value="1" data-on-input="updateRandomCandidateHint"></div>
@@ -494,11 +498,11 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-25-pages-v64"></script>
-<script src="js/auth.js?v=2026-12-25-pages-v64"></script>
-<script src="js/drive-server.js?v=2026-12-25-pages-v64"></script>
-<script src="js/keep-login.js?v=2026-12-25-pages-v64"></script>
-<script src="js/ask-box.js?v=2026-12-25-pages-v64"></script>
-<script src="js/boot.js?v=2026-12-25-pages-v64"></script>
+<script src="js/config.js?v=2026-12-25-pages-v65"></script>
+<script src="js/auth.js?v=2026-12-25-pages-v65"></script>
+<script src="js/drive-server.js?v=2026-12-25-pages-v65"></script>
+<script src="js/keep-login.js?v=2026-12-25-pages-v65"></script>
+<script src="js/ask-box.js?v=2026-12-25-pages-v65"></script>
+<script src="js/boot.js?v=2026-12-25-pages-v65"></script>
 </body>
 </html>

@@ -10,16 +10,12 @@
 const noteActions = (() => {
     'use strict';
     const EVENTS = ['click', 'mousedown', 'input', 'change', 'keydown'];
+    const OBJECTS = {noteImageEditor: () => noteImageEditor};
     const bound = new WeakMap(), cache = new Map();
     const resolve = name => {
         if (!cache.has(name)) {
-            // Function() runs in global scope, so it also finds top-level const/let objects.
-            let fn = null, owner = null;
-            try {
-                const path = name.split('.');
-                owner = path.length > 1 ? Function('return ' + path.slice(0, -1).join('.'))() : null;
-                fn = path.length > 1 ? owner?.[path.at(-1)] : Function('return typeof ' + name + "==='function'?" + name + ':null')();
-            } catch (_) {fn = null;}
+            // Plain functions are on window; objects (const) are not and are named here. No Function() / eval: the page's own rules forbid it (v65).
+            const path = name.split('.'), owner = path.length > 1 ? OBJECTS[path[0]]?.() : null, found = path.length > 1 ? owner?.[path[1]] : window[name], fn = typeof found === 'function' ? found : null;
             cache.set(name, fn ? {fn, owner} : null);
         }
         return cache.get(name);

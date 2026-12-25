@@ -839,10 +839,11 @@ const noteDriveServer = (() => {
     }
 
     /* ---------- tidying old versions ----------
-       Every save writes a small version file. Keep the newest KEEP_VERSIONS, plus the
-       last one of each month, plus the current one; move the rest to Drive trash
-       (recoverable there for 30 days). Text pages and images are never touched. */
-    const KEEP_VERSIONS = 200;
+       Every save writes a small version file. Keep the newest KEEP_VERSIONS, everything of the last
+       KEEP_DAYS days (devices may still be merging those), plus the last one of each month, plus the
+       current one; move the rest to Drive trash (recoverable there for 30 days). Text pages and
+       images are never touched. */
+    const KEEP_VERSIONS = 200, KEEP_DAYS = 7;
     async function trashFile(id) {
         guardWrite();
         return api('/files/' + encodeURIComponent(id) + '?fields=id', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trashed: true})});
@@ -854,15 +855,22 @@ const noteDriveServer = (() => {
         await currentHead(book);
         const current = headCache.get(book.id)?.fileId, keep = new Set(heads.slice(0, KEEP_VERSIONS).map(f => f.id)), months = new Set();
         if (current) keep.add(current);
+        const recent = Date.now() - KEEP_DAYS * 86400000;
         for (const f of heads) {
+            if (!(Date.parse(f.createdTime) < recent)) keep.add(f.id);
             const month = new Date(Date.parse(f.createdTime) + 8 * 3600000).toISOString().slice(0, 7);
             if (!months.has(month)) {months.add(month); keep.add(f.id);}
         }
         return {total: heads.length, keep: heads.filter(f => keep.has(f.id)).length, trash: heads.filter(f => !keep.has(f.id)).map(f => f.id)};
     }
-    async function cleanupVersions(book, onProgress = () => {}) {
+    /* gently: () => Promise, asked before every file of the automatic tidying (99-backups.js): one file at a time, false = stop here. */
+    async function cleanupVersions(book, onProgress = () => {}, gently = null) {
         guardWrite();
         const plan = await versionPlan(book);
+        if (gently) {
+            let moved = 0; for (const id of plan.trash.reverse()) {if (!await gently()) break; await trashFile(id); moved++;}   // the oldest first
+            return {success: true, total: plan.total, kept: plan.keep, trashed: moved, left: plan.trash.length - moved};
+        }
         let done = 0;
         await limit(plan.trash, async id => {await trashFile(id); if (++done % 20 === 0 || done === plan.trash.length) onProgress(done, plan.trash.length);}, 6);
         return {success: true, total: plan.total, kept: plan.keep, trashed: done};
@@ -1068,7 +1076,7 @@ const noteDriveServer = (() => {
                 case 'weeklyBackup': return await weeklyBackup(book);
                 case 'restoreBackup': return await restoreBackup(book, packet.fileId);
                 case 'versionPlan': {const plan = await versionPlan(book); return {success: true, total: plan.total, keep: plan.keep, trash: plan.trash.length};}
-                case 'cleanupVersions': return await cleanupVersions(book, packet.onProgress);
+                case 'cleanupVersions': return await cleanupVersions(book, packet.onProgress, packet.gently);
                 case 'quota': return {success: true, ...await api('/about?fields=storageQuota,user(emailAddress,displayName)')};
                 case 'externalImage': return await externalImage(packet.url);
                 case 'legacyRead': throw fail('舊版雲端已全部搬移完成，新版網站不再讀取舊雲端。', 'LEGACY_REMOVED', false);

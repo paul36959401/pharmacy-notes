@@ -607,7 +607,7 @@
             if (!automatic) recordHistory();
             if(updated||!automatic)queueSave(automatic?null:100);
             status();
-            if(close){const id=next.id;finishSession();ending=true;closeModal();ending=false;filterNotes();focusSavedNoteAfterSave(id);}
+            if(close){const id=next.id,spot=noteOpenAt.where();finishSession();ending=true;closeModal();ending=false;filterNotes();focusSavedNoteAfterSave(id,spot);}
         }
         function recordHistory() {
             if(!editSession||editSession.historyRecorded)return;
@@ -624,7 +624,8 @@
         }
         function closing() {
             if(ending||restoring||!editSession)return;
-            saveCurrent({automatic:true,close:false});recordHistory();queueSave(100);finishSession();filterNotes();
+            const spot=noteOpenAt.where();saveCurrent({automatic:true,close:false});const id=editingNoteId||draft?.id;recordHistory();queueSave(100);finishSession();filterNotes();
+            if(id!=null)noteOpenAt.show(id,spot);   // (the window itself closes right after this)
         }
         function queueSave(delay=null) {
             if(restoring)return;

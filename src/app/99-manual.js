@@ -69,8 +69,9 @@ const noteManual = (() => {
     }
     function start() {
         const button = $('drive-manual');
-        if (button && number) button.textContent = number + '・使用說明書';
-        button?.addEventListener('click', () => void open());
+        // On the bar: a book and the version; the whole name is there for the tooltip and screen readers.
+        if (button && number) {button.querySelector('.drive-manual-text').innerHTML = number + '<span class="toolbar-sr-only">・使用說明書</span>'; $('drive-panel-manual').textContent = number + '・使用說明書';}
+        button?.addEventListener('click', () => void open()); $('drive-panel-manual')?.addEventListener('click', () => void open());
         document.querySelectorAll('[data-manual-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.manualTab)));
         $('manual-search')?.addEventListener('input', render);
         $('manualModal')?.addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault(); close();}});

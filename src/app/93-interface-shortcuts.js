@@ -15,7 +15,8 @@
 (function () {
     var sort = false;  // icons are local now (css/icons.css); only the optional sorter loads later
     document.addEventListener('pointerdown', function () {
-        if (!sort && document.getElementById('noteModal').classList.contains('active')) { sort = true; var script = document.createElement('script'); script.async = true; script.src = 'https://cdn.jsdelivr.net/npm/sortablejs@1.15.7/Sortable.min.js'; script.onload = function () { setupPreviewSorting(); }; document.head.appendChild(script); }
+        if (!sort && document.getElementById('noteModal').classList.contains('active')) { sort = true; var script = document.createElement('script'); script.async = true; script.src = 'assets/sortable/Sortable.min.js?v=' + encodeURIComponent(window.NOTE_SITE_CONFIG?.release || '');   // (MIT; the site's own copy since v65)
+            script.onload = function () { setupPreviewSorting(); }; document.head.appendChild(script); }
     }, {capture:true});
 }());
 

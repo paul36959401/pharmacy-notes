@@ -1208,3 +1208,116 @@ body.inline-image-drag-active #object-tools {visibility: hidden !important;}
 }
 @media (prefers-reduced-motion: reduce) {.note-outline-hit {animation: none; background-color: #d3ecde;}}
 @media print {#note-outline {display: none !important;} .note-later {content-visibility: visible;}}
+
+/* ==================== v65 ==================== */
+/* ---------- 最上面併成一排：科目｜搜尋｜工具｜說明書、設定 ----------
+   科目、說明書、設定（header）和搜尋那一排（.top-bar）是兩個元素：匯入時整頁會鎖住，設定裡的「停止」還要能按，所以不能放進 .container。
+   header 高度是 0，疊在 .top-bar 上面，兩個都黏在最上面，所以永遠對齊。 */
+body {padding-top: 6px;}
+.site-readonly {position: relative; margin-top: -6px;}   /* 「離線中」：捲動時不再蓋住這一排（雲朵也會顯示離線） */
+.drive-workspace {
+  position: sticky; top: 0; z-index: 101; box-sizing: border-box; height: 0; max-width: 900px; margin: 0 auto; padding: 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 14px;
+}
+.drive-workspace > :is(select, .bar-button, details) {position: absolute; top: 10px;}
+#drive-book {
+  box-sizing: border-box; left: 0; width: 138px; max-width: none; height: 46px; margin: 0; padding: 0 6px 0 11px; border: 1px solid #c1d8cb; border-radius: 12px;
+  background: #fff; color: #164b3d; font: 600 15px/1.2 inherit; font-family: inherit; text-overflow: ellipsis; cursor: pointer; box-shadow: 0 3px 12px #24493a05;
+}
+#drive-open-book {position: absolute; left: 0; top: 60px;}
+.bar-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; height: 46px; margin: 0; padding: 0 11px; border: 1px solid #ccdbd2;
+  border-radius: 12px; background: #fff; color: #2c6741; font: 600 13px/1 system-ui, sans-serif; white-space: nowrap; cursor: pointer; list-style: none;
+}
+.bar-button::-webkit-details-marker {display: none;}
+.bar-button:hover, #drive-tools[open] > .bar-button {background: #eaf5ef;}
+.bar-button:focus-visible, #drive-book:focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+.bar-button svg {flex: none; width: 19px; height: 19px; pointer-events: none;}
+#drive-manual {right: 50px; width: 74px; padding: 0;}
+#drive-tools {right: 0; margin: 0;}
+#drive-tools > .bar-button {width: 44px; padding: 0; color: #2c6741;}
+.drive-panel {
+  position: absolute; top: calc(100% + 8px); right: 0; box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-height: min(76vh, 680px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px 16px; border: 1px solid #d5e3db; border-radius: 14px; background: #fff; box-shadow: 0 12px 38px #24493a2e;
+}
+.drive-panel > p {margin: 8px 0;}
+.drive-panel-head {display: flex; align-items: center; gap: 10px;}
+.drive-panel-head b {font-size: 15px; color: #164b3d;}
+.drive-panel-head .drive-private {width: auto; margin: 0;}
+.drive-panel-manual {display: none; margin-left: auto; padding: 7px 12px; border: 1px solid #b9d6c7; border-radius: 999px; background: #f0f8f3; color: #2c6741; font: 600 13px/1 system-ui, sans-serif;}
+#drive-tools .drive-actions {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;}
+#drive-tools .drive-actions button:not([hidden]) {flex: 1 1 auto; min-height: 38px; margin: 0; padding: 7px 12px; border: 1px solid #cbe0d4; border-radius: 10px; background: #f6fbf8; color: #1f5c45; font-size: 13px;}
+#drive-tools .drive-actions button:hover:not(:disabled) {background: #e6f4ec;}
+.container {margin-top: 0;}
+.top-bar {padding-left: 146px; padding-right: 132px; gap: 8px;}
+@media (max-width: 879px) {   /* 窄視窗：科目、說明書、設定自己一小排，搜尋和工具不會太擠 */
+  .drive-workspace {position: relative; top: auto; height: 50px;}
+  .drive-workspace > :is(select, .bar-button, details) {top: 2px;}
+  #drive-book {width: auto; min-width: 138px; height: 42px;} .bar-button {height: 42px;}
+  .top-bar {padding-left: 0; padding-right: 0;}
+}
+@media (max-width: 650px) {   /* 手機：科目｜搜尋｜設定一排，下面是工具；說明書在設定裡 */
+  body {padding-top: 4px;} .site-readonly {margin-top: -4px;}
+  .drive-workspace {position: sticky; top: 0; height: 0;}
+  .drive-workspace > :is(select, .bar-button, details) {top: 6px;}
+  #drive-book {width: 104px; min-width: 0; height: 50px; padding: 0 2px 0 8px; font-size: 16px;}
+  .bar-button {height: 50px;}
+  #drive-manual {display: none;} .drive-panel-manual {display: inline-flex;}
+  .top-bar .search-container {margin-left: 110px; margin-right: 50px;}
+  .drive-panel {top: calc(100% + 6px); max-height: 72vh;} .drive-panel-head .drive-private {display: none;}
+  .drive-workspace {transition: transform .2s ease;}
+  body.note-top-tucked .drive-workspace {transform: translateY(-140px); pointer-events: none;}
+}
+@media (max-width: 650px) {.category-overview-grid {grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));}}
+@media print {.drive-workspace {display: none !important;}}
+
+/* ---------- 分類：淡色、一行一個 ---------- */
+:is(.category-overview-card, .category-choice) {border: 1px solid var(--tag-line, #d5e3db) !important; background: var(--tag-back, #f3f8f5); color: var(--tag-ink, #1f3a2d) !important; text-shadow: none; box-shadow: none;}
+#categoryOverviewModal .modal-content {width: min(920px, 94vw); max-width: none !important;}
+.category-overview-grid {grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px !important;}
+.category-overview-card {display: flex; align-items: center; gap: 6px; min-width: 0; height: 34px; padding: 0 10px !important; font: 600 14px/1.2 inherit; font-family: inherit;}
+.category-overview-card[hidden], .category-choice[hidden] {display: none;}
+.category-overview-card:hover {border-color: var(--tag-ink) !important; background: var(--tag-back); filter: saturate(1.25) brightness(.985);}
+.category-overview-card.active {box-shadow: 0 0 0 2px var(--tag-ink) !important;}
+.category-card-name {flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap;}
+.category-card-abbr {display: inline; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; max-width: none !important; height: auto !important; padding: 0 !important; background: none; color: inherit !important; font-size: 12px !important; font-weight: 500 !important; opacity: .7; text-shadow: none; box-shadow: none;}
+.category-card-count {flex: none; margin: 0 0 0 auto !important; color: inherit; font-size: 12.5px !important; font-weight: 500; opacity: .72; font-variant-numeric: tabular-nums;}
+.category-choice {opacity: 1;}
+.category-choice:hover {opacity: 1; transform: none; border-color: var(--tag-ink) !important;}
+.category-choice.selected {border-color: var(--tag-ink) !important; box-shadow: inset 0 0 0 1px var(--tag-ink) !important;}
+.category-manager-more {margin-top: 10px;}
+.category-manager-more > summary {padding: 6px 2px; color: #4d6b5a; font-size: .85rem; font-weight: 600; cursor: pointer;}
+
+/* ---------- 按鈕和視窗標題：同一種綠（以前有藍、有紫） ----------
+   主要的按鈕＝淡綠底；其他＝白底綠字；刪除仍然是紅的。筆記裡的連結、表格標題列、選取框的顏色沒有動。 */
+.modal-heading {color: #1f5c45;}
+.btn-save, .btn-category-save, .category-assign-edit-save, .btn-preview-insert, .btn-preview-edit, #sync-retry {background: #dff0e6; color: #14532d;}
+.btn-save {border: 1px solid #b5d8c4;}
+.btn-save:hover:not(:disabled), .btn-category-save:hover, .category-assign-edit-save:hover {background: #cfe7d9;}
+.btn-save:disabled {opacity: .55; cursor: default;}
+#sync-retry {border-color: #b5d8c4;}
+.btn-image-import, .btn-random, .btn-draw-log, .btn-clear-category {border: 1px solid #b9d6c7; background: #fff; color: #2c6741;}
+:is(.btn-image-import, .btn-random, .btn-draw-log, .btn-clear-category):hover {background: #eaf5ef;}
+.move-btn, .btn-swap.move-swap-button {border: 1px solid #b9d6c7; background: #f0f8f3; color: #1f5c45;}
+:is(.move-btn, .btn-swap.move-swap-button):hover {background: #dff0e6;}
+.active-category-filter, .random-filter-bar {border-color: #bcd9ca; background: #f2f9f5; color: #1f5c45;}
+.random-filter-actions button {color: #2c6741;}
+.random-setting-card {border-color: #d9e7df;}
+.random-candidate-hint {background: #f0f8f3; color: #1f5c45;}
+.history-badge {background: #2f7d5b;}
+.history-item {border-left-color: #8fc7ab;}
+.category-assign-row.selected {border-color: #b5d8c4; background: #f4faf7;}
+.category-assign-icon-button:hover {background: #eaf5ef; border-color: #b9d6c7; color: #1f5c45;}
+.paste-area.dragover {border-color: #2f7d5b; background-color: #f0f8f3;}
+.table-create-field, .table-create-caption-field, .preview-item {border-color: #d9e7df;}
+.note-link-item:hover {border-color: #b9d6c7;} .note-link-item.selected {border-color: #2f7d5b; background: #f0f8f3;} .note-link-selected {background: #f0f8f3; color: #1f5c45;}
+.draw-log-content h3, .draw-log-head button, .draw-log-note:hover, .draw-log-stats b, .draw-log-stats-title {color: #1f5c45;}
+.draw-log-filters button[aria-pressed="true"] {border-color: #b5d8c4; background: #dff0e6; color: #14532d;}
+.draw-log-stats div {border-color: #d9e7df; background: #f7fbf9;}
+#sync-details .sync-headline[data-kind="syncing"] {color: #2c6741;}
+.math-snippets button {border-color: #cfe0d6; background: #f5faf7; color: #1f5c45;} .math-snippets button:hover {background: #e3f3ea;}
+#math-input:focus {outline-color: #7dbb9c; border-color: #7dbb9c;} .math-preview {border-color: #b9d6c7;}
+#noteModal .toolbar-row-main > button.active, .editor-toolbar .arrow-tool.active {border-color: #9ccbb2; background: #dff0e6; color: #14532d;}
+#noteImageEditModal button:hover:not(:disabled) {border-color: #b9d6c7; background: #eaf5ef;}
+#note-table-offer {border-color: #b9d6c7; color: #1f5c45;}
+:is(.note-toolbar-button, .note-star-button, .note-memo-button, #sync-status):focus-visible, #note-search-navigation button:focus-visible {outline-color: #248779;}
