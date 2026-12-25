@@ -1,6 +1,6 @@
 /* Source: 88-image-preferences.js */
 /* Image annotation preferences are independent of note text colors and note/image data. */
-const noteImagePalette=Object.freeze(['#ef4444','#facc15','#22c55e','#2563eb','#8b5cf6','#111827','#ffffff']);
+const noteImagePalette=Object.freeze(['#ef4444','#2563eb','#22c55e','#8b5cf6','#facc15','#111827','#ffffff']);
 function createNoteImageColorMemory(options={}){
     const defaults=noteImagePalette;
     const color=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value.trim())?value.trim().toLowerCase():null;

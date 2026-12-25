@@ -3646,47 +3646,6 @@ body {
   outline: 3px solid #2a9b8c;
   outline-offset: 2px;
 }
-#noteImageEditModal .studio-stylebar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  padding: 9px 14px;
-  flex: none;
-  border-bottom: 1px solid #dce8e4;
-  background: #fff;
-}
-#noteImageEditModal .studio-stylebar label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  white-space: nowrap;
-  font-size: 12px;
-}
-#noteImageEditModal .studio-stylebar input,
-#noteImageEditModal .studio-stylebar select {
-  height: 30px;
-  border: 1px solid #bacfc8;
-  border-radius: 6px;
-  background: white;
-  padding: 3px 5px;
-  font: inherit;
-  color: #243047;
-}
-#noteImageEditModal .studio-stylebar input[type="number"] {
-  width: 55px;
-}
-#noteImageEditModal .studio-stylebar input[type="color"] {
-  width: 32px;
-  padding: 2px;
-  cursor: pointer;
-}
-#noteImageEditModal .studio-palette {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-}
 #noteImageEditModal .nie-swatch {
   width: 26px;
   height: 26px;
@@ -3705,21 +3664,6 @@ body {
 #noteImageEditModal .nie-swatch[aria-pressed="true"] {
   outline: 2px solid #0f766e;
   outline-offset: 2px;
-}
-#noteImageEditModal .studio-stylebar .studio-color-memory {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin: 0;
-  max-width: 100%;
-}
-#noteImageEditModal .studio-stylebar .studio-color-memory [data-nie-memory-swatches] {
-  max-width: 240px;
-  max-height: 64px;
-  overflow: auto;
-  margin: 0;
-  padding: 4px;
 }
 #noteImageEditModal .studio-inspector-close {
   float: right;
@@ -3763,120 +3707,8 @@ body {
   height: 100dvh;
   border-radius: 0;
 }
-#noteImageEditModal .studio-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex: 0 0 auto;
-  padding: 13px 18px;
-  border-bottom: 1px solid #e2e8f0;
-}
-#noteImageEditModal .studio-header h2 {
-  margin: 0;
-  font-size: 19px;
-}
-#noteImageEditModal .studio-header p {
-  margin: 2px 0 0;
-  color: #64748b;
-  font-size: 12px;
-}
-#noteImageEditModal .studio-header-actions,
-#noteImageEditModal .studio-zoom {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-#noteImageEditModal .studio-primary {
-  background: #0f766e;
-  color: #fff;
-  border-color: #0f766e;
-  font-weight: 600;
-}
-#noteImageEditModal .studio-primary:hover:not(:disabled) {
-  background: #115e59;
-  color: #fff;
-  border-color: #115e59;
-}
-#noteImageEditModal .studio-commandbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  overflow-x: auto;
-  flex: 0 0 auto;
-}
-#noteImageEditModal .studio-commandbar > * {
-  flex: 0 0 auto;
-}
-#noteImageEditModal .studio-textbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 7px 12px;
-  flex: 0 0 auto;
-  background: #f4f8f7;
-  border-bottom: 1px solid #dce8e4;
-}
-#noteImageEditModal .studio-textbar label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  white-space: nowrap;
-  font-size: 12px;
-}
-#noteImageEditModal .studio-textbar input,
-#noteImageEditModal .studio-textbar select {
-  min-width: 0;
-  height: 30px;
-  padding: 4px 6px;
-  border: 1px solid #bacfc8;
-  border-radius: 5px;
-  background: #fff;
-  color: #243047;
-  font: inherit;
-}
-#noteImageEditModal .studio-textbar input {
-  width: 64px;
-}
-#noteImageEditModal .studio-textbar input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: #0f766e;
-  margin: 0;
-  cursor: pointer;
-}
-#noteImageEditModal .studio-textbar label:has(input[type="checkbox"]) {
-  padding: 6px;
-  border: 1px solid #dce8e4;
-  border-radius: 6px;
-  cursor: pointer;
-}
-#noteImageEditModal .studio-textbar label:has(input:checked) {
-  background: #e5f5f1;
-  border-color: #76baad;
-}
 #studio-artboard:focus:not(:focus-visible) {
   outline: none;
-}
-#noteImageEditModal .studio-textbar small {
-  color: #64748b;
-}
-#noteImageEditModal .studio-divider {
-  width: 1px;
-  height: 23px;
-  background: #dbe3ed;
-}
-#noteImageEditModal .studio-snap {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  white-space: nowrap;
-  margin: 0 6px 0 auto;
 }
 #noteImageEditModal .studio-workspace {
   display: grid;
@@ -3885,33 +3717,6 @@ body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-#noteImageEditModal .studio-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  padding: 9px 6px;
-  border-right: 1px solid #e2e8f0;
-  background: #fff;
-}
-#noteImageEditModal .studio-tools button {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 3px;
-  border-color: transparent;
-  font-size: 11px;
-}
-#noteImageEditModal .studio-tools b {
-  font: 500 22px/1 system-ui,sans-serif;
-}
-#noteImageEditModal .studio-tools button[aria-pressed="true"] {
-  color: #0f766e;
-  background: #e5f5f1;
-  border-color: #76baad;
 }
 #studio-viewport {
   position: relative;
@@ -4069,43 +3874,6 @@ body {
   color: #64748b;
   font-size: 11px;
 }
-#noteImageEditModal .studio-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  flex: 0 0 auto;
-  padding: 8px 12px;
-  border-top: 1px solid #e2e8f0;
-  background: #fff;
-  font-size: 11px;
-}
-#studio-status {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-#noteImageEditModal .studio-footer button {
-  padding: 4px 8px;
-  font-size: 12px;
-}
-#noteImageEditModal .studio-footer select {
-  min-width: 40px;
-  padding: 4px;
-  border: 1px solid #d8e0ea;
-  border-radius: 5px;
-  background: #fff;
-}
-#noteImageEditModal .studio-notice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 16px;
-  color: #92400e;
-  background: #fffbeb;
-  border-bottom: 1px solid #fde68a;
-}
 #noteImageEditModal .studio-crop-panel {
   position: absolute;
   z-index: 50;
@@ -4142,149 +3910,6 @@ body {
   max-width: 500px;
   margin: 10px auto;
   touch-action: none;
-}
-#noteImageEditModal .studio-commandbar [data-studio-action="inspector"] {
-  margin-left: auto;
-}
-#noteImageEditModal.studio-inspector-open .studio-workspace {
-  grid-template-columns: 76px minmax(0,1fr) 264px;
-}
-#noteImageEditModal.studio-inspector-open .studio-inspector {
-  display: block;
-}
-@media (max-width:1000px) {
-  #noteImageEditModal.studio-inspector-open .studio-workspace {
-    grid-template-columns: 72px minmax(0,1fr);
-  }
-  #noteImageEditModal .studio-workspace {
-    grid-template-columns: 72px minmax(0,1fr);
-  }
-  #noteImageEditModal .studio-inspector {
-    display: none;
-    position: absolute;
-    z-index: 25;
-    right: 10px;
-    top: 8px;
-    bottom: 8px;
-    width: 280px;
-    max-width: calc(100% - 20px);
-    border: 1px solid #d8e0ea;
-    border-radius: 10px;
-    box-shadow: 0 8px 32px #0f172a33;
-  }
-  #noteImageEditModal.studio-inspector-open .studio-inspector {
-    display: block;
-  }
-  #noteImageEditModal .studio-commandbar [data-studio-action="inspector"] {
-    display: block;
-    position: sticky;
-    right: 0;
-    z-index: 2;
-    margin-left: auto;
-    background: #fff;
-    box-shadow: -8px 0 10px #f8fafc;
-  }
-}
-@media (max-width:650px) {
-  #noteImageEditModal.studio-inspector-open .studio-workspace {
-    grid-template-columns: minmax(0,1fr);
-  }
-  #noteImageEditModal {
-    padding: 0;
-  }
-  #noteImageEditModal .studio-dialog {
-    width: 100%;
-    height: 100dvh;
-    border-radius: 0;
-  }
-  #noteImageEditModal .studio-header {
-    padding: 9px;
-    gap: 5px;
-  }
-  #noteImageEditModal .studio-header h2 {
-    font-size: 15px;
-  }
-  #noteImageEditModal .studio-header p,
-  #noteImageEditModal [data-studio-action="fullscreen"] {
-    display: none;
-  }
-  #noteImageEditModal .studio-header-actions {
-    gap: 4px;
-  }
-  #noteImageEditModal .studio-header-actions button {
-    font-size: 12px;
-    padding: 6px 8px;
-  }
-  #noteImageEditModal .studio-commandbar {
-    display: grid;
-    grid-template-columns: repeat(4,minmax(0,1fr));
-    gap: 4px;
-    padding: 6px;
-    overflow: visible;
-  }
-  #noteImageEditModal .studio-commandbar .studio-divider {
-    display: none;
-  }
-  #noteImageEditModal .studio-commandbar .studio-snap {
-    margin: 0;
-    justify-content: center;
-    font-size: 11px;
-  }
-  #noteImageEditModal .studio-commandbar [data-studio-action="inspector"] {
-    position: static;
-    margin: 0;
-    box-shadow: none;
-    width: 100%;
-  }
-  #noteImageEditModal .studio-textbar small {
-    display: none;
-  }
-  #noteImageEditModal .studio-commandbar button {
-    font-size: 12px;
-    padding: 5px 8px;
-  }
-  #noteImageEditModal .studio-workspace {
-    grid-template-columns: minmax(0,1fr);
-    grid-template-rows: minmax(0,1fr) auto;
-  }
-  #studio-viewport {
-    grid-row: 1;
-    min-height: 160px;
-  }
-  #noteImageEditModal .studio-tools {
-    grid-row: 2;
-    display: grid;
-    grid-template-columns: repeat(5,minmax(0,1fr));
-    overflow: auto;
-    padding: 5px;
-    gap: 3px;
-    border-right: 0;
-    border-top: 1px solid #e2e8f0;
-  }
-  #noteImageEditModal .studio-tools button {
-    min-width: 50px;
-    padding: 5px 3px;
-  }
-  #noteImageEditModal .studio-tools b {
-    font-size: 19px;
-  }
-  #noteImageEditModal .studio-inspector {
-    top: 8px;
-    bottom: 110px;
-  }
-  #noteImageEditModal .studio-footer {
-    flex-wrap: wrap;
-    padding: 6px 8px;
-  }
-  #studio-status {
-    flex-basis: 100%;
-    font-size: 10px;
-    max-height: 32px;
-    overflow: auto;
-  }
-  #noteImageEditModal .studio-zoom {
-    margin-left: auto;
-  }
 }
 @media print {
   #noteImageEditModal {
@@ -4362,10 +3987,6 @@ body {
   text-align: center;
 }
 #imageViewer .image-viewer-close {
-  position: absolute;
-  top: max(12px,env(safe-area-inset-top));
-  right: max(12px,env(safe-area-inset-right));
-  z-index: 2;
   width: 40px;
   height: 40px;
   border: 1px solid #ffffff66;

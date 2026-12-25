@@ -30,7 +30,7 @@
             if (galleryFrame) {
                 event.preventDefault();
                 event.stopPropagation();
-                openImageViewer(()=>notePersistence.renderedImageSource(galleryFrame));
+                openImageViewer(()=>notePersistence.renderedImageSource(galleryFrame),{image:galleryFrame});
                 return;
             }
 
@@ -40,7 +40,7 @@
             if (inlineImage) {
                 event.preventDefault();
                 event.stopPropagation();
-                openImageViewer(()=>notePersistence.renderedImageSource(inlineImage));
+                openImageViewer(()=>notePersistence.renderedImageSource(inlineImage),{image:inlineImage});
             }
         });
 

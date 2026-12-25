@@ -186,7 +186,7 @@
                 const [h,p]=loading?['正在讀取雲端…','先顯示這台裝置上的筆記，雲端讀完會自動更新。']
                     :kind==='error'&&/合併/.test(String(cloudError))?['⟳ 正在合併其他裝置的修改…','內容已經存在這台裝置，合併完成後會自動存到雲端。']
                     :kind==='error'?['⚠ 雲端暫時存不進去',(protectedLocal?'內容已經安全存在這台裝置，':'')+'網路恢復後會自動重試，也可以按「立即重試」。']
-                    :imageDraft?['圖片編輯中','按圖片工作室的「套用」後，就會自動存到雲端。']
+                    :imageDraft?['圖片編輯中','按圖片編輯的「完成」後，就會自動存到雲端。']
                     :matched?['✓ 全部已存到雲端',countLine(at)]
                     :['⟳ 正在存到雲端…',protectedLocal?'已經先存在這台裝置，不會遺失。':'正在保存，請稍候。'];
                 if (headline.textContent!==h) headline.textContent=h;
@@ -442,6 +442,9 @@
             const ids=tokenIds(packNote(note));searchIdMemo.set(note,{text:note.text,images:note.images,image:note.image,edits:note.galleryImageEdits,ids});return ids;
         }
         function imageSearchIds(note){return noteTokenIds(note).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
+
+        /* The editing data of the pictures in a note (圖片編輯), for the search (81-picture-words.js). */
+        function pictureEditIds(note){return noteTokenIds(note).filter(id=>{const kind=chunkCloud.assetDescriptor(id)?.kind;return kind==='text'||kind==='json-source';});}
 
         async function openDatabase() {
             const req=indexedDB.open(scope,1);
@@ -701,7 +704,7 @@
             return [...result.values()];
         }
         function refreshUi() {
-            try{updateCategoryUi();filterNotes({background:true});updateHistoryBadge();updatePreviewModeUi();viewError='';}
+            try{const folds=noteFolds.readingState();updateCategoryUi();filterNotes({background:true});noteFolds.reopen(folds);updateHistoryBadge();updatePreviewModeUi();viewError='';}
             catch(e){viewError='雲端資料已讀取，但畫面更新未完成。內容仍保留，可先下載備份再重整。';console.error('筆記畫面更新失敗：',e.name);}
         }
         async function protectUpgradeSnapshot() {
@@ -1113,7 +1116,7 @@
             return {...result,remaining:chunkCloud.state().remaining};
         }
 
-        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
+        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
     })();
 
 

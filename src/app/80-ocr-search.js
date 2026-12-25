@@ -133,11 +133,12 @@ const noteImageSearch=(()=>{
         const query=normalizeSearchText(document.getElementById('search-input').value);
         for(const image of root.querySelectorAll('img')){
             const src=image.getAttribute('src')||'',id=image.dataset.cloudOriginal||image.dataset.cloudAsset||(src.startsWith('note-local-asset:')?src.slice(17):'');
-            const key=window.noteDriveCloud?.assetDescriptor(id)?.file?.key,value=entries.get(key)?.text,text=typeof value==='string'?normalizeSearchText(value):'';
+            const key=window.noteDriveCloud?.assetDescriptor(id)?.file?.key,value=entries.get(key)?.text,text=normalizeSearchText((typeof value==='string'?value:'')+' '+notePictureWords.ofImage(image));
             image.classList.toggle('note-image-text-match',!!query&&text.includes(query));
         }
     }
-    return {start,refresh,markImages,text:note=>keysFor(note).map(key=>entries.get(key)?.text||'').join(' '),state:()=>({total:assets.size,completed:[...assets.keys()].filter(key=>entries.get(key)?.complete).length,busy,paused})};
+    // What the recognition read plus the words he typed onto the pictures himself (81-picture-words.js).
+    return {start,refresh,refreshResults:publish,markImages,text:note=>keysFor(note).map(key=>entries.get(key)?.text||'').join(' ')+' '+notePictureWords.text(note),state:()=>({total:assets.size,completed:[...assets.keys()].filter(key=>entries.get(key)?.complete).length,busy,paused})};
 })();
 
 

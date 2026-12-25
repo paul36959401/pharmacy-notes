@@ -2162,7 +2162,7 @@ const noteActions = (() => {
         noteLinkedImages.initialize();
         noteAppearance.initialize();
         noteDrawLog.refreshEntry();
-        noteImageSearch.start();
+        noteImageSearch.start(); notePictureWords.start();
         await notePersistence.start();
     };
 
@@ -2413,7 +2413,8 @@ const noteActions = (() => {
         );
 
         /* 編輯／新增筆記時，側邊上鍵直接等同「儲存筆記」。
-           若上面另有表格、圖片或其他子視窗，則先不誤觸儲存。 */
+           圖片編輯打開時＝「完成」；若上面另有表格或其他子視窗，則先不誤觸儲存。 */
+        if (noteImageEditor.isOpen()) {void noteImageEditor.apply(); return;}
         if (
             noteModalActive &&
             activeOverlays.length === 1 &&
@@ -3346,8 +3347,9 @@ const noteActions = (() => {
         });
     }
 
-    function openImageViewer(src) {
-        return noteImageViewer.open(src);
+    // `image`: the picture in a note that was clicked, for 上一張／下一張 and 標記.
+    function openImageViewer(src, context = {}) {
+        return noteImageViewer.open(src, context);
     }
 
     function closeImageViewer() {
@@ -3523,7 +3525,7 @@ const noteActions = (() => {
             if (galleryFrame) {
                 event.preventDefault();
                 event.stopPropagation();
-                openImageViewer(()=>notePersistence.renderedImageSource(galleryFrame));
+                openImageViewer(()=>notePersistence.renderedImageSource(galleryFrame),{image:galleryFrame});
                 return;
             }
 
@@ -3533,7 +3535,7 @@ const noteActions = (() => {
             if (inlineImage) {
                 event.preventDefault();
                 event.stopPropagation();
-                openImageViewer(()=>notePersistence.renderedImageSource(inlineImage));
+                openImageViewer(()=>notePersistence.renderedImageSource(inlineImage),{image:inlineImage});
             }
         });
 
@@ -4571,6 +4573,30 @@ const noteActions = (() => {
             }]],
             structured: false
         };
+    }
+
+    function pasteHoldsMoreThanOneTable(clipboardData) {
+        const html = clipboardData.getData('text/html'); if (!/<table/i.test(html)) return false;
+        const box = document.createElement('template'); box.innerHTML = noteSafeContent.html(html);
+        const tables = [...box.content.querySelectorAll('table')].filter(table => !table.parentElement?.closest('table')); if (!tables.length) return false;
+        if (tables.length > 1) return true;
+        tables[0].remove();
+        return !!box.content.textContent.replace(/[\s\u00a0\u200B\uFEFF]/g, '') || !!box.content.querySelector('img,[data-note-math]');
+    }
+    // The caret in the line under the table of this cell (an empty one is used, otherwise a new one is made).
+    function placeCaretBelowTable(cell) {
+        const wrapper = cell.closest('[data-note-table="1"]'), editor = document.getElementById('modal-text');
+        clearTableCellSelection();
+        let line = wrapper.nextSibling;
+        while (line?.nodeType === 3 && !line.data.trim()) line = line.nextSibling;
+        if (!(line?.nodeType === 1 && /^(DIV|P)$/.test(line.tagName) && !line.matches('[data-note-table],.note-fold') && !line.textContent.replace(/[\s\u200B\uFEFF]/g, '') && !line.querySelector('img,[data-note-table],[data-note-math],hr'))) {
+            line = document.createElement('div'); line.innerHTML = '<br>'; wrapper.after(line);
+        }
+        editor.focus({preventScroll: true});
+        const range = document.createRange(); range.selectNodeContents(line); range.collapse(true);
+        const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        savedEditorRange = range.cloneRange();
+        showPreviewModeToast('格子裡放不下「文字＋表格」，整段貼在這張表格下面了');
     }
 
     function ensureTableSizeForPaste(wrapper, requiredRows, requiredCols) {
@@ -5768,7 +5794,12 @@ const noteActions = (() => {
                 : null
         );
 
-        if (targetCell) {
+        // Words (or a picture, or a second table) around a pasted table do not fit into cells: until v67 they were lost and the cells
+        // overwritten. All of it goes below the table instead, the cells stay as they are.
+        const below = !!targetCell && pasteHoldsMoreThanOneTable(clipboardData);
+        if (below) placeCaretBelowTable(targetCell);
+
+        if (targetCell && !below) {
             const extracted = extractClipboardTableMatrix(clipboardData);
             const selectedCells = getSelectedTableCells();
 
@@ -6455,6 +6486,8 @@ const notePastedTables = (() => {
                 const text = document.createElement('span'); text.innerHTML = cellHtml(table.rows[0].cells[0]); table.replaceWith(...text.childNodes); blocks.touched = true; continue;
             }
             const made = block(table); if (!made) continue;
+            // The title some pages put on a table (<caption>) stays, as a line above it.
+            if (table.caption?.textContent.trim()) {const title = document.createElement('div'); title.innerHTML = cellHtml(table.caption); table.before(title);}
             const line = document.createElement('div'); line.textContent = MARK(blocks.length); blocks.push(made); table.replaceWith(line);
         }
         if (!blocks.length && !blocks.touched) return null;
@@ -6676,6 +6709,16 @@ const noteFolds = (() => {
         const shown = findRenderedNoteElement(id)?.querySelectorAll('.note-text details'), mine = editor().querySelectorAll(FOLD);
         if (shown?.length === mine.length) shown.forEach((details, i) => mine[i].classList.toggle(OPEN, details.open));
     }
+
+    /* Reading: which folds are open on the screen, and the same again after the note was drawn anew (v68: a few seconds after a picture was edited the
+       finished save redraws the note, and what he had unfolded was closed again). By title and turn, so an edited note works, too. */
+    const readerFolds = item => {const seen = new Map(); return [...item.querySelectorAll('.note-text details')].map(fold => {const name = fold.querySelector(':scope > summary')?.textContent.trim() || '', turn = seen.get(name) || 0; seen.set(name, turn + 1); return [name + '\n' + turn, fold];});};
+    function readingState() {
+        const open = new Map();
+        for (const fold of document.querySelectorAll('#note-list .note-text details[open]')) {const item = fold.closest('.note-item[data-id]'); if (item && !open.has(item.dataset.id)) open.set(item.dataset.id, new Set(readerFolds(item).filter(([, f]) => f.open).map(([name]) => name)));}
+        return open;
+    }
+    function reopen(state) {for (const [id, names] of state) {const item = findRenderedNoteElement(id); if (item) for (const [name, fold] of readerFolds(item)) if (names.has(name) && !fold.open) fold.open = true;}}
 
     /* ---------- keeping the shape (after pasting, deleting across the edge, list buttons …) ---------- */
     function prepare() {
@@ -7111,7 +7154,7 @@ const noteFolds = (() => {
         window.addEventListener('resize', () => {if (current) placeTools();});
         new MutationObserver(() => {if (!modal.classList.contains('active') && !tools.hidden) {tools.hidden = true; current = null;}}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen, itemFold, makeList, unlist, shift, retag};
+    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, readingState, reopen, insert, setOpen, itemFold, makeList, unlist, shift, retag};
 })();
 function insertNoteFold() {noteFolds.insert();}
 noteFolds.start();
@@ -8276,7 +8319,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                 const [h,p]=loading?['正在讀取雲端…','先顯示這台裝置上的筆記，雲端讀完會自動更新。']
                     :kind==='error'&&/合併/.test(String(cloudError))?['⟳ 正在合併其他裝置的修改…','內容已經存在這台裝置，合併完成後會自動存到雲端。']
                     :kind==='error'?['⚠ 雲端暫時存不進去',(protectedLocal?'內容已經安全存在這台裝置，':'')+'網路恢復後會自動重試，也可以按「立即重試」。']
-                    :imageDraft?['圖片編輯中','按圖片工作室的「套用」後，就會自動存到雲端。']
+                    :imageDraft?['圖片編輯中','按圖片編輯的「完成」後，就會自動存到雲端。']
                     :matched?['✓ 全部已存到雲端',countLine(at)]
                     :['⟳ 正在存到雲端…',protectedLocal?'已經先存在這台裝置，不會遺失。':'正在保存，請稍候。'];
                 if (headline.textContent!==h) headline.textContent=h;
@@ -8532,6 +8575,9 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             const ids=tokenIds(packNote(note));searchIdMemo.set(note,{text:note.text,images:note.images,image:note.image,edits:note.galleryImageEdits,ids});return ids;
         }
         function imageSearchIds(note){return noteTokenIds(note).filter(id=>{const d=chunkCloud.assetDescriptor(id);return d&&(d.preview||d.kind==='data-url'&&/^image\//.test(d.file?.mime||''));});}
+
+        /* The editing data of the pictures in a note (圖片編輯), for the search (81-picture-words.js). */
+        function pictureEditIds(note){return noteTokenIds(note).filter(id=>{const kind=chunkCloud.assetDescriptor(id)?.kind;return kind==='text'||kind==='json-source';});}
 
         async function openDatabase() {
             const req=indexedDB.open(scope,1);
@@ -8791,7 +8837,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             return [...result.values()];
         }
         function refreshUi() {
-            try{updateCategoryUi();filterNotes({background:true});updateHistoryBadge();updatePreviewModeUi();viewError='';}
+            try{const folds=noteFolds.readingState();updateCategoryUi();filterNotes({background:true});noteFolds.reopen(folds);updateHistoryBadge();updatePreviewModeUi();viewError='';}
             catch(e){viewError='雲端資料已讀取，但畫面更新未完成。內容仍保留，可先下載備份再重整。';console.error('筆記畫面更新失敗：',e.name);}
         }
         async function protectUpgradeSnapshot() {
@@ -9203,7 +9249,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             return {...result,remaining:chunkCloud.state().remaining};
         }
 
-        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
+        return {refreshStatus:status,snapshot:note=>structuredClone(packNote(note)),restoreSnapshot:async note=>{await chunkCloud.ensureAssetIds(tokenIds(note));return noteSafeContent.note(unpackNote(structuredClone(note)));},hasOpenEditor:()=>!!editSession,resolveEditorValue,imageSearchIds,pictureEditIds,waitForCloud,importDriveData,hasUnsavedChanges:()=>dirty||editorPending||noteImageEditor.isOpen(),hasPendingCloud:()=>!cloudVerified||!ready||dirty||running||editorPending||capturePending||noteImageEditor.isOpen()||!!cloudError,refreshCloudImages:()=>refreshUi(),start,begin,changed,capture,closing,saveCurrent,queueSave,flush,packImages,resetRenderedImages,prepareRenderedImages,renderedImageSource,prepareNoteForEditing};
     })();
 
 
@@ -10220,14 +10266,100 @@ const noteImageSearch=(()=>{
         const query=normalizeSearchText(document.getElementById('search-input').value);
         for(const image of root.querySelectorAll('img')){
             const src=image.getAttribute('src')||'',id=image.dataset.cloudOriginal||image.dataset.cloudAsset||(src.startsWith('note-local-asset:')?src.slice(17):'');
-            const key=window.noteDriveCloud?.assetDescriptor(id)?.file?.key,value=entries.get(key)?.text,text=typeof value==='string'?normalizeSearchText(value):'';
+            const key=window.noteDriveCloud?.assetDescriptor(id)?.file?.key,value=entries.get(key)?.text,text=normalizeSearchText((typeof value==='string'?value:'')+' '+notePictureWords.ofImage(image));
             image.classList.toggle('note-image-text-match',!!query&&text.includes(query));
         }
     }
-    return {start,refresh,markImages,text:note=>keysFor(note).map(key=>entries.get(key)?.text||'').join(' '),state:()=>({total:assets.size,completed:[...assets.keys()].filter(key=>entries.get(key)?.complete).length,busy,paused})};
+    // What the recognition read plus the words he typed onto the pictures himself (81-picture-words.js).
+    return {start,refresh,refreshResults:publish,markImages,text:note=>keysFor(note).map(key=>entries.get(key)?.text||'').join(' ')+' '+notePictureWords.text(note),state:()=>({total:assets.size,completed:[...assets.keys()].filter(key=>entries.get(key)?.complete).length,busy,paused})};
 })();
 
 
+/* Source: 81-picture-words.js */
+/* 圖片上自己打的字 (v68): the words he typed onto pictures (圖片編輯 → 文字) are found by the search.
+ * Until now only the text recognition of the finished picture (80-ocr-search.js) could find them, and it misread about one in six. The exact words
+ * stand in the picture's editing data, one small file per picture in Drive. They are read once, quietly, and kept together in one list per
+ * subject: `nd-picture-words-<book>.json` in the Drive root folder plus a copy on this device, so opening the site costs nothing.
+ * Derived data only: notes and pictures are never touched, and the list can be deleted (it is made again).
+ * A name in the list is the checksum of the editing data: a picture that is edited again gets a new entry, so two devices can never disagree. */
+const notePictureWords = (() => {
+    'use strict';
+    const FILE = 'nd-picture-words-' + noteDriveBoot.book + '.json', LOCAL = 'words', MAX = 6000;
+    const cache = createNoteReadCache('note-picture-words-' + (noteDriveBoot.workspace || noteDriveBoot.appUrl) + '-' + noteDriveBoot.book);
+    const short = key => key.slice(0, 24), clean = text => String(text || '').replace(/\s+/g, ' ').trim();
+    let words = new Map(), version = 0, started = false, loaded = false, asked = false, busy = false, timer = 0, unsaved = new Map(), savedAt = 0, failedUntil = 0;
+    const known = new WeakMap(), skip = new Set();
+
+    /* The editing data → all words on the picture. v4: doc.objects, older pictures: doc.marks. */
+    function wordsOf(data) {
+        const doc = data?.doc; if (!doc || typeof doc !== 'object') return '';
+        return clean((Array.isArray(doc.objects) ? doc.objects : Array.isArray(doc.marks) ? doc.marks : []).filter(o => o?.text && o.visible !== false).map(o => o.text).join(' ')).slice(0, 4000);
+    }
+    const editFile = id => {const d = window.noteDriveCloud?.assetDescriptor(id); return d?.file?.key && (d.kind === 'text' || d.kind === 'json-source') ? d.file : null;};
+    const filesOf = note => notePersistence.pictureEditIds(note).map(editFile).filter(Boolean);
+    function text(note) {
+        if (!words.size) return '';
+        const kept = known.get(note); if (kept?.version === version) return kept.text;
+        const value = [...new Set(filesOf(note).map(file => words.get(short(file.key))).filter(Boolean))].join(' ');
+        known.set(note, {version, text: value}); return value;
+    }
+    function ofImage(image) {
+        const id = /^note-local-asset:(.+)$/.exec(image.getAttribute('data-note-image-edit') || '')?.[1], file = id && editFile(id);
+        return file ? words.get(short(file.key)) || '' : '';
+    }
+    function add(entries) {
+        let fresh = 0; for (const [key, value] of entries) if (!words.has(key)) {words.set(key, clean(value)); if (value) fresh++;}
+        if (fresh) {version++; noteImageSearch.refreshResults();}
+        return fresh;
+    }
+    const list = value => value && typeof value === 'object' && value.words && typeof value.words === 'object' ? Object.entries(value.words).filter(([key, text]) => /^[0-9a-f]{24}$/.test(key) && typeof text === 'string') : [];
+    const keepHere = () => cache.put([[LOCAL, {words: Object.fromEntries(words)}]]);
+
+    function missing() {
+        const found = new Map();
+        for (const note of notesData) for (const file of filesOf(note)) {const key = short(file.key); if (!words.has(key) && !skip.has(key)) found.set(key, file);}
+        return [...found];
+    }
+    const mayWork = () => !document.hidden && navigator.onLine !== false && !document.querySelector('.modal-overlay.active') && !window.noteDriveCloud?.isBusy() && Date.now() >= failedUntil;
+    const schedule = delay => {clearTimeout(timer); timer = setTimeout(() => void work(), delay);};
+    async function save() {
+        if (!unsaved.size || noteDriveServer.isReadOnly()) return;
+        const mine = unsaved; unsaved = new Map();
+        try {
+            const all = await noteDriveServer.rootJsonUpdate(FILE, current => {const next = {...Object.fromEntries(list(current)), ...Object.fromEntries(mine)}, keys = Object.keys(next); for (const key of keys.slice(0, Math.max(0, keys.length - MAX))) delete next[key]; return {v: 1, words: next};});
+            savedAt = Date.now(); add(list(all));
+        } catch (_) {for (const [key, value] of mine) unsaved.set(key, value); failedUntil = Date.now() + 120000;}
+    }
+    /* One picture after the other, only while nothing else is going on. */
+    async function work() {
+        if (busy) return; if (!mayWork()) {schedule(4000); return;}
+        busy = true; let next = 0;
+        try {
+            if (!loaded) {loaded = true; add(list(await cache.get(LOCAL)));}
+            let left = missing();
+            if (left.length && !asked) {asked = true; add(list(await noteDriveServer.rootJsonRead(FILE))); await keepHere(); left = missing();}
+            for (const [key, file] of left) {
+                if (!mayWork()) {next = 3000; break;}
+                try {const value = wordsOf(JSON.parse(await (await noteDriveCloud.plainFile(file)).text())); unsaved.set(key, value); add([[key, value]]);}
+                catch (_) {skip.add(key);}   // not readable now: tried again on the next visit
+                if (unsaved.size % 40 === 0) await keepHere();
+                if (unsaved.size >= 150) await save();
+            }
+            if (left.length) await keepHere();
+            // A single new picture waits a little for company; the long first run is saved at once.
+            if (!next && unsaved.size) {const due = savedAt + 90000 - Date.now(); if (unsaved.size > 10 || due <= 0) await save(); if (unsaved.size) next = Math.max(5000, due);}
+        } catch (_) {next = 60000;} finally {busy = false; if (next) schedule(next);}
+    }
+    function start() {
+        if (started) return; started = true;
+        // What this device knows is there at once; the rest long after the notes stand on the screen.
+        void cache.get(LOCAL).then(value => {loaded = true; add(list(value));});
+        window.addEventListener('note-drive-state', () => {if (missing().length || unsaved.size) schedule(6000);});
+        document.addEventListener('visibilitychange', () => {if (!document.hidden) schedule(3000);});
+        schedule(9000);
+    }
+    return {start, text, ofImage, wordsOf, state: () => ({known: words.size, missing: missing().length, unsaved: unsaved.size, busy})};
+})();
 /* Source: 85-search-navigation.js */
 /* Search decorations affect reader DOM only; canonical note HTML is unchanged. */
 const noteSearchNavigation = (() => {
@@ -10822,7 +10954,7 @@ function showDrawSession(id) {
 function locateDrawLogNote(id) {closeDrawLogModal(); locateHistoryNote(id);}
 /* Source: 88-image-preferences.js */
 /* Image annotation preferences are independent of note text colors and note/image data. */
-const noteImagePalette=Object.freeze(['#ef4444','#facc15','#22c55e','#2563eb','#8b5cf6','#111827','#ffffff']);
+const noteImagePalette=Object.freeze(['#ef4444','#2563eb','#22c55e','#8b5cf6','#facc15','#111827','#ffffff']);
 function createNoteImageColorMemory(options={}){
     const defaults=noteImagePalette;
     const color=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value.trim())?value.trim().toLowerCase():null;
@@ -11339,59 +11471,141 @@ const noteStudioModel = (() => {
 })();
 
 /* Source: 91-studio-ui.js */
-/* Presentation catalog: no document or persistence state here. */
+/* 圖片編輯的畫面 (v68): what stands where. No document or saved state here.
+ *  - One row on top. What he uses stands there (counted in his own 530 marked pictures: pen, text, box, highlighter, line, crop, colours,
+ *    sizes); everything he never used is behind ⋯ and in 進階調整, nothing was removed.
+ *  - Phone: that row is split up by the grid (theme.css): undo / size / done on top, colours and tools under the picture.
+ *  - Right click on the picture = `#studio-menu`, the same tools and colours next to the mouse. */
 const noteStudioUI = (() => {
-    const tools = [['select','↖','選取','V'],['pen','✎','畫筆','P'],['eraser','⌫','橡皮擦','X'],['text','T','文字','T'],['arrow','↗','箭頭','A'],['rect','□','方框','R'],['highlight','▰','螢光筆','H'],['line','╱','直線','L'],['ellipse','○','圓形','E'],['crop','⌗','裁切','C']];
-    /* 直線、箭頭、圓形合成一個按鈕：顯示上次用的形狀，▾ 可以換。方框維持獨立。 */
-    const SHAPES = ['arrow','line','ellipse'];
-    const shapeInfo = tool => tools.find(t => t[0] === tool);
-    function currentShape(){try{const v=localStorage.getItem('nd-studio-shape');return SHAPES.includes(v)?v:'arrow';}catch(_){return 'arrow';}}
-    function toolButton([tool,icon,label],extra=''){return `<button type="button" data-studio-tool="${tool}" title="${label}（W／S 上下切換工具）"${extra}><b aria-hidden="true">${icon}</b><span>${label}</span></button>`;}
-    function toolButtons(){
-        const shape=shapeInfo(currentShape());
-        const group=`<div class="studio-shape-group">${toolButton(shape,' data-studio-shape-main')}<button type="button" class="studio-shape-more" data-studio-shape-more aria-haspopup="menu" aria-expanded="false" title="換成箭頭、直線或圓形">▾</button>`+
-            `<div class="studio-shape-menu" role="menu" hidden>${SHAPES.map(s=>{const [,icon,label]=shapeInfo(s);return `<button type="button" role="menuitem" data-studio-shape="${s}"><b aria-hidden="true">${icon}</b>${label}</button>`;}).join('')}</div></div>`;
-        return tools.filter(t=>!SHAPES.includes(t[0])).map(t=>toolButton(t)+(t[0]==='rect'?group:'')).join('');
-    }
-    function markup(){
-    const NS="http://www.w3.org/2000/svg";
-    return `<section class="studio-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-title">
-          <header class="studio-header"><div><h2 id="studio-title">圖片工作室</h2><p>W／S 上下換工具 · 滾輪縮放 · 拖曳空白處移動畫面 · 套用後仍可編輯</p></div><div class="studio-header-actions"><button type="button" data-studio-action="fullscreen" aria-pressed="false">全螢幕</button><button type="button" data-studio-action="cancel" data-nie-action="cancel">取消</button><button type="button" class="studio-primary" data-studio-action="apply" data-nie-action="apply">套用到筆記</button></div></header>
-          <div id="studio-discard" class="studio-notice" hidden><span>尚有未套用的修改，草稿會保留。</span><button type="button" data-studio-action="continue">繼續編輯</button><button type="button" data-studio-action="discard">放棄這次修改</button></div>
-          <div class="studio-commandbar"><button type="button" data-studio-action="undo" title="Ctrl／⌘+Z">↶ 復原</button><button type="button" data-studio-action="redo" title="Ctrl／⌘+Shift+Z">↷ 重做</button><span class="studio-divider"></span><button type="button" data-studio-action="duplicate" title="Ctrl／⌘+D">複製物件</button><button type="button" data-studio-action="next-object" title="逐一選取，重疊的物件也能選到">切換物件</button><button type="button" data-studio-action="multi" aria-pressed="false">多選</button><button type="button" data-studio-action="delete">刪除</button><label class="studio-snap"><input type="checkbox" id="studio-snap" checked>對齊吸附</label><button type="button" data-studio-action="inspector" aria-pressed="false">進階調整</button></div>
-          <div class="studio-stylebar" aria-label="常用畫筆設定"><span class="studio-style-label">顏色</span><div class="studio-palette" role="group" aria-label="常用顏色">${noteImagePalette.map(color=>`<button type="button" class="nie-swatch" data-studio-color="${color}" style="--swatch:${color}" aria-label="使用顏色 ${color}" title="${color}" aria-pressed="false"></button>`).join('')}</div><label>自訂<input id="studio-color" type="color" value="#2563eb"></label><label id="studio-stroke-label">筆粗<input id="studio-stroke" type="number" min="1" max="100" value="3"></label><label id="studio-dash-label">線條<select id="studio-dash"><option value="solid">實線</option><option value="dashed">虛線</option><option value="dotted">點線</option></select></label><div id="studio-color-memory" class="studio-color-memory"><div data-nie-memory-swatches></div><button type="button" data-nie-memory-manage>刪色</button><small data-nie-memory-status></small></div></div><div id="studio-textbar" class="studio-textbar" aria-label="文字設定"><button type="button" data-studio-action="edit-text" id="studio-edit-text">編輯文字</button><label>字級<input id="studio-text-size" type="number" min="8" max="500" step="1" list="studio-text-sizes" aria-label="文字字級"><datalist id="studio-text-sizes">${[12,16,18,20,24,28,32,36,48,60,72,96].map(size=>`<option value="${size}">`).join('')}</datalist><button type="button" data-studio-action="font-down" aria-label="字級減小">−</button><button type="button" data-studio-action="font-up" aria-label="字級加大">＋</button></label><label>字重<select id="studio-text-weight" aria-label="文字粗細">${[[100,'極細'],[200,'特細'],[300,'細體'],[400,'一般'],[500,'中等'],[600,'半粗'],[700,'粗體'],[800,'特粗'],[900,'最粗']].map(([weight,label])=>`<option value="${weight}">${label}</option>`).join('')}</select></label><label><input id="studio-bold" type="checkbox">粗體</label><label><input id="studio-italic" type="checkbox">斜體</label><label>字型<select id="studio-family"><option value="sans">黑體／無襯線</option><option value="serif">襯線字</option><option value="mono">等寬字</option></select></label><small>Enter 換行</small></div>
-          <div class="studio-workspace"><nav class="studio-tools" aria-label="圖片工具">${toolButtons()}<button type="button" class="studio-continuous" data-studio-continuous aria-pressed="${(()=>{try{return localStorage.getItem('nd-studio-continuous')!=='0';}catch(_){return true;}})()}" title="連續繪製：畫完方框、圓形、箭頭、直線後留在同一個工具（Esc 回到選取）"><b aria-hidden="true">⟳</b><span>連續</span></button></nav>
-          <div id="studio-viewport" tabindex="0" aria-label="圖片畫布，滾輪縮放；長按後拖移"><div class="studio-space"><div id="studio-surface"><svg id="studio-artboard" xmlns="${NS}" tabindex="0" aria-label="可編輯圖片"><defs id="studio-assets"></defs><g id="studio-scene"></g><g id="studio-guides"></g><g id="studio-selection"></g></svg><textarea id="studio-text-editor" hidden wrap="off" maxlength="4000" spellcheck="false" aria-label="編輯物件文字"></textarea></div></div></div>
-          <aside id="studio-inspector" class="studio-inspector" aria-label="進階調整"><section><button type="button" class="studio-inspector-close" data-studio-action="inspector" aria-label="關閉進階調整">×</button><h3 id="studio-property-title">畫布設定</h3><p id="studio-selection-help" class="studio-muted">選取物件後調整屬性</p>
-          <div id="studio-object-properties" hidden><label>名稱<input id="studio-name" type="text" maxlength="80"></label><div class="studio-property-grid">${[['x','X'],['y','Y'],['w','寬度'],['h','高度'],['angle','角度']].map(([key,label])=>`<label>${label}<input id="studio-${key}" type="number" step="1"></label>`).join('')}<label>透明度<input id="studio-opacity" type="number" min="0" max="100" value="100"></label></div>
-          <div id="studio-vector-properties"><div class="studio-property-grid"><label>填色<input id="studio-fill" type="color" value="#ffffff"></label><label><input id="studio-no-fill" type="checkbox" checked>無填色</label></div></div>
-          <div id="studio-text-properties" hidden><div class="studio-property-grid"><label>行距<input id="studio-line-height" type="number" min="0.8" max="3" step="0.1"></label></div><label>對齊<select id="studio-text-align"><option value="left">靠左</option><option value="center">置中</option><option value="right">靠右</option></select></label></div>
-          <div id="studio-image-properties" hidden><h4>圖片調整</h4>${[['brightness','亮度'],['contrast','對比'],['saturation','飽和度']].map(([key,label])=>`<label>${label}<input id="studio-${key}" type="range" min="0" max="200" value="100"><output id="studio-${key}-value">100</output></label>`).join('')}<div class="studio-button-grid"><button type="button" data-studio-action="image-crop">裁切這張圖片</button><button type="button" data-studio-action="image-reset">還原圖片調整</button></div></div>
-          <h4>排列與對齊</h4><div class="studio-button-grid"><button type="button" data-studio-action="group">群組</button><button type="button" data-studio-action="ungroup">解散群組</button></div><div class="studio-button-grid">${[['flip-x','水平翻轉'],['flip-y','垂直翻轉'],['front','置頂'],['back','置底'],['align-left','靠左'],['align-center','水平置中'],['align-right','靠右'],['align-top','靠上'],['align-middle','垂直置中'],['align-bottom','靠下'],['distribute-x','水平等距'],['distribute-y','垂直等距']].map(([action,label])=>`<button type="button" data-studio-action="${action}">${label}</button>`).join('')}</div></div>
-          <div id="studio-canvas-properties"><div class="studio-property-grid"><label>背景<input id="studio-background" type="color" value="#ffffff"></label><label><input id="studio-transparent" type="checkbox" checked>透明背景</label><label>畫布角度<input id="studio-canvas-angle" type="number" step="1" value="0"></label><label>裁切比例<select id="studio-crop-ratio"><option value="0">自由</option><option value="1">1:1</option><option value="1.3333333333">4:3</option><option value="1.7777777778">16:9</option><option value="0.75">3:4</option><option value="0.5625">9:16</option></select></label></div><div class="studio-button-grid"><button type="button" data-studio-action="canvas-left">左轉 90°</button><button type="button" data-studio-action="canvas-right">右轉 90°</button><button type="button" data-studio-action="canvas-flip-x">整張水平翻轉</button><button type="button" data-studio-action="canvas-flip-y">整張垂直翻轉</button><button type="button" data-studio-action="uncrop">取消畫布裁切</button><button type="button" data-studio-action="finish-crop">完成裁切</button></div><h4>四周留白（像素）</h4><div class="studio-property-grid">${[['left','左'],['top','上'],['right','右'],['bottom','下']].map(([key,label])=>`<label>${label}<input type="number" id="studio-padding-${key}" min="0" max="10000" value="0"></label>`).join('')}</div><button type="button" data-studio-action="padding">更新留白</button><button type="button" data-studio-action="reset">還原整張原圖</button></div>
-          <div class="studio-legacy-actions"><button type="button" data-studio-action="unlock-all">解鎖舊物件</button><button type="button" data-studio-action="show-all">顯示隱藏物件</button></div></section></aside></div>
-          <div id="studio-image-crop-panel" class="studio-crop-panel" hidden><h3>裁切圖片</h3><p>在原圖上拖曳選取要顯示的範圍，原圖會保留。</p><canvas id="studio-crop-preview" width="500" height="340" tabindex="0" aria-label="圖片裁切預覽"></canvas><div><label>比例<select id="studio-image-ratio"><option value="0">自由</option><option value="1">1:1</option><option value="1.3333333333">4:3</option><option value="1.7777777778">16:9</option><option value="0.75">3:4</option><option value="0.5625">9:16</option></select></label><button type="button" data-studio-action="crop-reset">顯示完整原圖</button><button type="button" data-studio-action="crop-cancel">取消</button><button type="button" class="studio-primary" data-studio-action="crop-apply">套用裁切</button></div></div>
-          <footer class="studio-footer"><span id="studio-status" role="status" aria-live="polite">正在讀取圖片…</span><div class="studio-zoom"><button type="button" data-studio-action="zoom-out" aria-label="縮小">−</button><span id="studio-zoom-value">100%</span><button type="button" data-studio-action="zoom-in" aria-label="放大">＋</button><button type="button" data-studio-action="fit">符合視窗</button><select id="studio-export-scale" aria-label="匯出倍率"><option value="1">1×</option><option value="2">2×</option></select><button type="button" data-studio-action="png">PNG</button><button type="button" data-studio-action="jpg">JPG</button></div></footer></section>`;
-    }
-    return {tools, markup, SHAPES, shapeInfo};
-})();
+    // [tool, icon, name, more about it]
+    const tools = [
+        ['select', 'pointer', '選取', '點標記＝選取，拖曳＝搬動；拖曳空白的地方＝移動畫面；Ctrl+拖曳＝一次框選好幾個'],
+        ['line', 'line', '直線', '畫底線用這個：差不多水平就會自動拉平（按住 Ctrl 畫就不會）'],
+        ['pen', 'pen', '畫筆', '自由畫'],
+        ['rect', 'square', '方框', ''],
+        ['highlight', 'highlighter', '螢光筆', '拖出一塊淡淡的顏色；顏色和其他工具分開記'],
+        ['text', 'font', '文字', '點一下就可以打字；點在打好的字上＝修改'],
+        ['eraser', 'eraser', '橡皮擦', '只擦畫筆畫的；用滾輪放大，可以擦得更細'],
+        ['crop', 'crop', '裁切', '拉邊或角調整，也可以直接拖出要留下的範圍']
+    ];
+    const rare = [['arrow', 'arrow-up-right', '箭頭', ''], ['ellipse', 'circle', '圓形', '']];
+    const icon = name => `<i class="fas fa-${name}" aria-hidden="true"></i>`;
+    const named = (label, detail = '') => `aria-label="${label}" data-tool-label="${label}" data-tool-detail="${detail}"`;
+    const toolButton = ([tool, image, label, detail]) => `<button type="button" data-studio-tool="${tool}" ${named(label, detail)}>${icon(image)}</button>`;
+    const act = (name, label, inner, detail = '', extra = '') => `<button type="button" data-studio-action="${name}" ${named(label, detail)}${extra}>${inner}</button>`;
+    const FIRST = noteImagePalette.slice(0, 6), REST = noteImagePalette.slice(6);
+    const swatch = colour => `<button type="button" class="nie-swatch" data-studio-color="${colour}" style="--swatch:${colour}" aria-label="顏色 ${colour}" aria-pressed="false"></button>`;
+    const more = id => `<button type="button" class="studio-colour-more-button" data-studio-pop="studio-colours" ${named('其他顏色', '白色、自己用過的顏色、自選顏色')} aria-expanded="false" id="${id}">${icon('caret-down')}</button>`;
+    const row = (label, name, extra = '') => `<button type="button" data-studio-action="${name}"${extra}>${label}</button>`;
+    const RATIOS = [['0', '自由'], ['1', '1:1'], ['1.3333333333', '4:3'], ['1.7777777778', '16:9'], ['0.75', '3:4'], ['0.5625', '9:16']].map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
 
+    function markup() {
+        const NS = 'http://www.w3.org/2000/svg';
+        return `<section class="studio-dialog" role="dialog" aria-modal="true" aria-label="圖片編輯">
+          <div class="studio-bar">
+            <div class="studio-group studio-history">${act('undo', '復原', icon('rotate-left'), 'Ctrl+Z')}${act('redo', '重做', icon('rotate-right'), 'Ctrl+Y')}</div>
+            <div class="studio-group studio-tools" role="toolbar" aria-label="圖片工具">${tools.map(toolButton).join('')}</div>
+            <div class="studio-group studio-colours" role="group" aria-label="顏色">${FIRST.map(swatch).join('')}${more('studio-bar-colours')}</div>
+            <div class="studio-group studio-size">${act('size-down', '細一點／小一點', '−')}<label id="studio-stroke-label"><span>粗細</span><input id="studio-stroke" type="number" min="1" max="200" aria-label="線的粗細"></label><label id="studio-font-label" hidden><span>字級</span><input id="studio-text-size" type="number" min="8" max="500" step="1" aria-label="文字大小"></label>${act('size-up', '粗一點／大一點', '＋')}${act('delete', '刪除選到的標記', icon('trash'), 'Delete', ' class="studio-danger"')}</div>
+            <div class="studio-group studio-end"><button type="button" data-studio-pop="studio-more" ${named('更多', '箭頭、圓形、旋轉、存成圖片…')} aria-expanded="false">${icon('ellipsis')}</button><button type="button" class="studio-word" data-studio-action="cancel">取消</button><button type="button" class="studio-word studio-primary" data-studio-action="apply" ${named('完成', '放回筆記，以後還可以再改（Ctrl+Enter，或滑鼠側鍵前面那顆）')}>完成</button></div>
+          </div>
+          <div class="studio-workspace">
+            <div id="studio-viewport" tabindex="0" aria-label="圖片，滾輪縮放"><div class="studio-space"><div id="studio-surface"><svg id="studio-artboard" xmlns="${NS}" tabindex="0" aria-label="可編輯圖片"><defs id="studio-assets"></defs><g id="studio-scene"></g><g id="studio-guides"></g><g id="studio-selection"></g></svg><textarea id="studio-text-editor" hidden wrap="off" maxlength="4000" spellcheck="false" aria-label="編輯物件文字"></textarea></div></div></div>
+            <div id="studio-crop-bar" class="studio-float" hidden><span>拉邊或角調整</span><label>比例<select id="studio-crop-ratio">${RATIOS}</select></label>${row('整張', 'uncrop')}${row('取消', 'cancel-crop')}${row('完成裁切', 'finish-crop', ' class="studio-primary"')}</div>
+            <div id="studio-discard" class="studio-float studio-notice" hidden><span>剛剛改的還沒放回筆記。</span>${row('繼續編輯', 'continue')}${row('放棄修改', 'discard')}</div>
+            <div id="studio-status" class="studio-float" role="status" aria-live="polite" hidden></div>
+            <aside id="studio-inspector" class="studio-inspector" aria-label="進階調整">${inspector()}</aside>
+          </div>
+          <div id="studio-more" class="studio-pop" hidden>
+            <div class="studio-pop-grid">${rare.map(([tool, image, label]) => `<button type="button" data-studio-tool="${tool}">${icon(image)}${label}</button>`).join('')}
+              ${row('左轉 90°', 'canvas-left')}${row('右轉 90°', 'canvas-right')}
+              ${row('複製標記', 'duplicate')}${row('修改文字', 'edit-text')}
+              ${row('多選', 'multi', ' aria-pressed="false"')}${row('換下一個標記', 'next-object')}
+              ${row('存成 PNG', 'png')}${row('存成 JPG', 'jpg')}
+              ${row('全螢幕', 'fullscreen', ' aria-pressed="false"')}${row('進階調整', 'inspector', ' aria-pressed="false"')}</div>
+            <label class="studio-check"><input type="checkbox" id="studio-continuous">畫完留在同一個工具</label>
+            <label class="studio-check"><input type="checkbox" id="studio-snap" checked>搬動時對齊其他標記</label>
+            <div class="studio-zoom"><span>大小</span>${act('zoom-out', '縮小', '−')}<output id="studio-zoom-value">100%</output>${act('zoom-in', '放大', '＋')}${row('整張看', 'fit')}</div>
+          </div>
+          <div id="studio-colours" class="studio-pop" hidden><div class="studio-colour-row">${REST.map(swatch).join('')}<label class="studio-own-colour">＋ 自選<input id="studio-color" type="color" value="#ef4444"></label></div><div id="studio-color-memory" class="studio-color-memory"><div data-nie-memory-swatches></div><button type="button" data-nie-memory-manage>刪色</button><small data-nie-memory-status></small></div></div>
+          <div id="studio-menu" class="studio-pop studio-menu" role="toolbar" aria-label="右鍵工具" hidden><div>${tools.map(toolButton).join('')}</div><div>${FIRST.map(swatch).join('')}${more('studio-menu-colours')}<span class="studio-split"></span>${act('size-down', '細一點／小一點', '−')}${act('size-up', '粗一點／大一點', '＋')}${act('edit-text', '修改文字', icon('keyboard'))}${act('delete', '刪除這個標記', icon('trash'), 'Delete', ' class="studio-danger"')}</div></div>
+          <div id="studio-image-crop-panel" class="studio-crop-panel" hidden><h3>裁切圖片</h3><p>在原圖上拖曳選取要顯示的範圍，原圖會保留。</p><canvas id="studio-crop-preview" width="500" height="340" tabindex="0" aria-label="圖片裁切預覽"></canvas><div><label>比例<select id="studio-image-ratio">${RATIOS}</select></label>${row('顯示完整原圖', 'crop-reset')}${row('取消', 'crop-cancel')}${row('套用裁切', 'crop-apply', ' class="studio-primary"')}</div></div>
+        </section>`;
+    }
+    /* 進階調整: numbers and settings for one mark or for the whole picture. */
+    function inspector() {
+        const number = (key, label) => `<label>${label}<input id="studio-${key}" type="number" step="1"></label>`;
+        const weights = [[100, '極細'], [200, '特細'], [300, '細體'], [400, '一般'], [500, '中等'], [600, '半粗'], [700, '粗體'], [800, '特粗'], [900, '最粗']].map(([weight, label]) => `<option value="${weight}">${label}</option>`).join('');
+        return `<section><button type="button" class="studio-inspector-close" data-studio-action="inspector" aria-label="關閉進階調整">×</button><h3 id="studio-property-title">整張圖片</h3><p id="studio-selection-help" class="studio-muted">選取標記後調整</p>
+          <div id="studio-object-properties" hidden><label>名稱<input id="studio-name" type="text" maxlength="80"></label><div class="studio-property-grid">${[['x', 'X'], ['y', 'Y'], ['w', '寬度'], ['h', '高度'], ['angle', '角度']].map(([key, label]) => number(key, label)).join('')}<label>透明度<input id="studio-opacity" type="number" min="0" max="100" value="100"></label></div>
+          <div id="studio-vector-properties"><div class="studio-property-grid"><label id="studio-dash-label">線條<select id="studio-dash"><option value="solid">實線</option><option value="dashed">虛線</option><option value="dotted">點線</option></select></label><label>填色<input id="studio-fill" type="color" value="#ffffff"></label><label><input id="studio-no-fill" type="checkbox" checked>無填色</label></div></div>
+          <div id="studio-text-properties" hidden><h4>文字</h4><div class="studio-property-grid"><label>粗細<select id="studio-text-weight" aria-label="文字粗細">${weights}</select></label><label>字型<select id="studio-family"><option value="sans">黑體／無襯線</option><option value="serif">襯線字</option><option value="mono">等寬字</option></select></label><label><input id="studio-bold" type="checkbox">粗體</label><label><input id="studio-italic" type="checkbox">斜體</label><label>行距<input id="studio-line-height" type="number" min="0.8" max="3" step="0.1"></label><label>對齊<select id="studio-text-align"><option value="left">靠左</option><option value="center">置中</option><option value="right">靠右</option></select></label></div></div>
+          <div id="studio-image-properties" hidden><h4>圖片調整</h4>${[['brightness', '亮度'], ['contrast', '對比'], ['saturation', '飽和度']].map(([key, label]) => `<label>${label}<input id="studio-${key}" type="range" min="0" max="200" value="100"><output id="studio-${key}-value">100</output></label>`).join('')}<div class="studio-button-grid">${row('裁切這張圖片', 'image-crop')}${row('還原圖片調整', 'image-reset')}</div></div>
+          <h4>排列與對齊</h4><div class="studio-button-grid">${[['group', '群組'], ['ungroup', '解散群組'], ['flip-x', '水平翻轉'], ['flip-y', '垂直翻轉'], ['front', '置頂'], ['back', '置底'], ['align-left', '靠左'], ['align-center', '水平置中'], ['align-right', '靠右'], ['align-top', '靠上'], ['align-middle', '垂直置中'], ['align-bottom', '靠下'], ['distribute-x', '水平等距'], ['distribute-y', '垂直等距']].map(([name, label]) => row(label, name)).join('')}</div></div>
+          <div id="studio-canvas-properties"><div class="studio-property-grid"><label>背景<input id="studio-background" type="color" value="#ffffff"></label><label><input id="studio-transparent" type="checkbox" checked>透明背景</label><label>角度<input id="studio-canvas-angle" type="number" step="1" value="0"></label></div><div class="studio-button-grid">${row('整張水平翻轉', 'canvas-flip-x')}${row('整張垂直翻轉', 'canvas-flip-y')}</div><h4>四周留白（像素）</h4><div class="studio-property-grid">${[['left', '左'], ['top', '上'], ['right', '右'], ['bottom', '下']].map(([key, label]) => `<label>${label}<input type="number" id="studio-padding-${key}" min="0" max="10000" value="0"></label>`).join('')}</div><div class="studio-button-grid">${row('更新留白', 'padding')}${row('還原整張原圖', 'reset')}</div><label>存成圖片的大小<select id="studio-export-scale" aria-label="匯出倍率"><option value="1">1×</option><option value="2">2×</option></select></label></div>
+          <div class="studio-legacy-actions">${row('解鎖舊標記', 'unlock-all')}${row('顯示隱藏的標記', 'show-all')}</div></section>`;
+    }
+    /* A small window next to something: under it, otherwise above, beside, or as far as it fits. */
+    function place(node, box, gap = 8) {
+        const w = node.offsetWidth, h = node.offsetHeight, W = innerWidth, H = innerHeight, inside = (v, max) => Math.max(6, Math.min(v, max - 6));
+        const middle = inside(box.left + box.width / 2 - w / 2, W - w), beside = inside(box.top + box.height / 2 - h / 2, H - h);
+        const spots = [[middle, box.bottom + gap], [middle, box.top - gap - h], [box.right + gap, beside], [box.left - gap - w, beside]];
+        const [left, top] = spots.find(([x, y]) => x >= 6 && y >= 6 && x + w <= W - 6 && y + h <= H - 6) || [inside(box.left + 14, W - w), inside(box.bottom - h - 14, H - h)];
+        node.style.left = Math.round(left) + 'px'; node.style.top = Math.round(top) + 'px';
+    }
+    return {tools, markup, place};
+})();
 /* Source: 92-image-studio.js */
 /* Note image studio. Original assets are retained separately from editable objects. */
 const noteImageStudio = (() => {
     const M=noteStudioModel,NS='http://www.w3.org/2000/svg',ATTR='data-note-image-edit';
     const names={eraser:'橡皮擦',image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
-    const colorMemory=createNoteImageColorMemory();
-    let session=null,sequence=0,frame=0,clipboard=null,space=false;
+    const colorMemory=createNoteImageColorMemory(),TEXTS=['text','callout','badge'],LINES=['pen','line','arrow','rect','ellipse'];
+    let session=null,sequence=0,frame=0,clipboard=null,space=false,messageTimer=0;
     const el=id=>document.getElementById(id),isOpen=()=>!!session;
     const snapshot=()=>JSON.stringify(session.doc);
     const selected=()=>session?.doc?session.doc.objects.filter(o=>session.selected.includes(o.id)):[];
     const editable=()=>selected().filter(o=>!o.locked&&o.visible);
     function units(items){const groups=new Map();for(const o of items){const key=o.groupId||o.id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(o);}return [...groups.values()].map(objects=>({objects,bounds:M.box(objects.flatMap(M.objectCorners))}));}
-    function toolStyle(type){const d={...session.defaults};if(!['text','callout','badge'].includes(type))delete d.weight;return {...d,opacity:type==='highlight'?d.opacity*.28:d.opacity,fill:type==='highlight'?d.fill||d.color:type==='callout'?d.fill||'#ffffff':d.fill};}
+    function toolStyle(type){const d={...session.defaults};if(!['text','callout','badge'].includes(type))delete d.weight;if(type==='highlight')return {...d,color:session.highlight,fill:session.highlight,opacity:.28};return {...d,fill:type==='callout'?d.fill||'#ffffff':d.fill};}
+    /* What he used last, kept on this device: sizes as a part of the picture's longer side (a 4-point line on a small screenshot is 16 points on
+       a photo), and the highlighter's own colour (it used to take the colour of the pen). */
+    const STYLE='nd-studio-style';
+    function keptStyle(){try{return JSON.parse(localStorage.getItem(STYLE)||'{}')||{};}catch(_){return {};}}
+    function keepStyle(values){const s=session;if(!s)return;const base=Math.max(s.w,s.h),next=keptStyle();if(values.stroke)next.stroke=values.stroke/base;if(values.font)next.font=values.font/base;if(values.highlight)next.highlight=values.highlight;try{localStorage.setItem(STYLE,JSON.stringify(next));}catch(_){}}
     const inputTarget=node=>!!node?.closest?.('input,textarea,select,[contenteditable="true"]');
     const readBlob=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('圖片讀取失敗'));r.readAsDataURL(blob);});
-    function message(text){if(el('studio-status'))el('studio-status').textContent=text;}
+    /* A line at the bottom of the picture; goes away by itself unless something is still going on or went wrong. */
+    function message(text='',stay=false){const node=el('studio-status');if(!node)return;clearTimeout(messageTimer);node.textContent=text;node.hidden=!text;if(text&&!stay)messageTimer=setTimeout(()=>{node.hidden=true;},4500);}
+    /* ---------- small windows: ⋯, ▾ (colours), right click ---------- */
+    const POPS=['studio-more','studio-colours','studio-menu'];
+    function showPop(id,box){
+        const node=el(id),root=el('noteImageEditModal');node.hidden=false;noteStudioUI.place(node,box);
+        root.querySelectorAll('[data-studio-pop="'+id+'"]').forEach(b=>b.setAttribute('aria-expanded','true'));
+    }
+    function closePops(keep=[]){
+        let closed=false;
+        for(const id of POPS){const node=el(id);if(!node||node.hidden||keep.includes(id))continue;node.hidden=true;closed=true;el('noteImageEditModal').querySelectorAll('[data-studio-pop="'+id+'"]').forEach(b=>b.setAttribute('aria-expanded','false'));
+            if(id==='studio-menu'&&session){if(session.tool!=='select')session.selected=[];update();schedule();}}
+        return closed;
+    }
+    const menuOpen=()=>!!el('studio-menu')&&!el('studio-menu').hidden;
+    /* Right click: the tools and colours next to the mouse, for the mark under it (if there is one). A second right click at the same mark (or beside it) closes it again. */
+    function openMenu(event){
+        if(event.target.closest('input,textarea'))return;
+        const s=session;if(event.shiftKey)return;event.preventDefault();
+        if(!s?.ready||s.busy||s.imageCrop||s.tool==='crop'||event.pointerType==='touch'||!event.target.closest('#studio-viewport'))return;
+        finishText();cancelGesture();
+        const id=event.target.closest('[data-studio-object]')?.dataset.studioObject,o=s.doc.objects.find(o=>o.id===id&&!o.locked);
+        if(menuOpen()&&(!o||s.selected.includes(o.id))){closePops();return;}
+        closePops(['studio-menu']);
+        if(!o||!s.selected.includes(o.id))setSelection(o?[o.id]:[]);
+        el('studio-menu').hidden=false;update();schedule();
+        // Beside the mark, never on it; without a mark a little below the mouse.
+        const f=o&&frameFor()?.map(p=>M.transform(p,sceneGeometry().m)),r=el('studio-artboard').getBoundingClientRect(),b=f&&M.box(f);
+        const box=b?{left:r.left+b.x*s.zoom,top:r.top+b.y*s.zoom,width:b.w*s.zoom,height:b.h*s.zoom}:{left:event.clientX,top:event.clientY,width:0,height:0};
+        showPop('studio-menu',{...box,right:box.left+box.width,bottom:box.top+box.height});
+    }
     function setSelection(ids,{individual=false}={}){
         if(!session)return;const wanted=new Set(ids),groups=new Set(session.doc.objects.filter(o=>wanted.has(o.id)&&o.groupId).map(o=>o.groupId));
         const next=session.doc.objects.filter(o=>o.visible&&(wanted.has(o.id)||!individual&&groups.has(o.groupId))).map(o=>o.id);
@@ -11409,8 +11623,15 @@ const noteImageStudio = (() => {
         const root=document.createElement('div');root.id='noteImageEditModal';root.className='modal-overlay';root.hidden=true;
         root.innerHTML=noteStudioUI.markup();
         document.body.append(root);
-        root.addEventListener('pointerdown',event=>{if(!event.target.closest('.studio-shape-group'))toggleShapeMenu(false);},true);
-        root.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.disabled)return;if(button.dataset.studioColor)setStyle({color:button.dataset.studioColor});if(button.dataset.studioAction)void action(button.dataset.studioAction);if(button.dataset.studioShapeMore!==undefined){toggleShapeMenu();return;}if(button.dataset.studioShape){toggleShapeMenu(false);setTool(button.dataset.studioShape);return;}if(button.dataset.studioTool)setTool(button.dataset.studioTool);});
+        root.addEventListener('pointerdown',event=>{if(event.button!==2&&!event.target.closest('.studio-pop,[data-studio-pop]'))closePops();},true);
+        root.addEventListener('contextmenu',openMenu);
+        root.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.disabled)return;const pop=button.dataset.studioPop,inMenu=button.closest('#studio-menu');
+            if(pop){const open=!el(pop).hidden;closePops(inMenu?['studio-menu']:[]);if(!open)showPop(pop,(inMenu||button).getBoundingClientRect());return;}
+            if(button.dataset.studioColor){if(!inMenu)closePops(['studio-menu']);setStyle({color:button.dataset.studioColor});}
+            if(button.dataset.studioAction){if(button.closest('#studio-more .studio-pop-grid')&&!['multi','next-object'].includes(button.dataset.studioAction))closePops();void action(button.dataset.studioAction);if(inMenu&&['delete','edit-text'].includes(button.dataset.studioAction))closePops();}
+            if(button.dataset.studioTool){if(!inMenu)closePops();setTool(button.dataset.studioTool);}});
+        el('studio-continuous').checked=studioContinuous();el('studio-continuous').addEventListener('change',event=>{try{localStorage.setItem('nd-studio-continuous',event.target.checked?'1':'0');}catch(_){}});
+        bindNoteToolbarTooltip(root.querySelector('.studio-bar'));bindNoteToolbarTooltip(el('studio-menu'));
         root.addEventListener('change',propertyChange);
         root.addEventListener('input',event=>{if(['studio-brightness','studio-contrast','studio-saturation'].includes(event.target.id))el(event.target.id+'-value').textContent=event.target.value;if(['studio-text-size'].includes(event.target.id)&&event.target.value!=='')propertyChange(event);});
         root.addEventListener('pointerdown',event=>{if(session?.textEdit&&event.target!==el('studio-text-editor')){if(event.target.closest('[data-studio-action="edit-text"]')){event.preventDefault();return;}finishText();}},true);
@@ -11451,9 +11672,9 @@ const noteImageStudio = (() => {
         init();resetInlineImageDrag();clearInlineImageSelection();window.getSelection()?.removeAllRanges();
         const root=el('noteImageEditModal'),note=el('noteModal');
         const s=session={id:++sequence,target,source,ready:false,busy:false,doc:null,sources:{},loaded:new Map(),selected:[],tool:'select',undo:[],redo:[],zoom:1,fit:true,resizeFrame:0,gesture:null,pointers:new Map(),abort:new AbortController(),inert:note.inert,overflow:document.body.style.overflow,color:colorMemory.begin(),stroke:3,font:24,dragGuides:[],nodes:new Map(),assetSignature:'',textEdit:null,imageCrop:null};
-        s.defaults={color:s.color,stroke:s.stroke,font:s.font,fill:null,opacity:1,dash:'solid',family:'sans',bold:true,weight:600,italic:false,lineHeight:1.4,align:'left'};
-        note.inert=true;document.body.style.overflow='hidden';root.hidden=false;root.classList.add('active');root.classList.remove('studio-inspector-open','studio-cropping');for(const node of root.querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=false;el('studio-discard').hidden=true;el('studio-image-crop-panel').hidden=true;
-        el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();el('studio-selection').replaceChildren();el('studio-guides').replaceChildren();message('正在讀取原圖與標記…');notePersistence.refreshStatus();update();root.querySelector('[data-studio-action="cancel"]').focus();
+        s.highlight=M.color(keptStyle().highlight,'#facc15');s.cropBefore=null;s.defaults={color:s.color,stroke:s.stroke,font:s.font,fill:null,opacity:1,dash:'solid',family:'sans',bold:true,weight:600,italic:false,lineHeight:1.4,align:'left'};
+        note.inert=true;document.body.style.overflow='hidden';root.hidden=false;root.classList.add('active');target.shown?.();root.classList.remove('studio-inspector-open','studio-cropping');for(const node of root.querySelectorAll('.studio-workspace,.studio-bar'))node.inert=false;closePops();el('studio-viewport').classList.remove('studio-erasing');el('studio-discard').hidden=true;el('studio-image-crop-panel').hidden=true;
+        el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();el('studio-selection').replaceChildren();el('studio-guides').replaceChildren();message('正在讀取原圖與標記…',true);notePersistence.refreshStatus();update();el('studio-artboard').focus({preventScroll:true});
         const timer=setTimeout(()=>s.abort.abort(),20000);
         try{
             let metadata=null;try{metadata=target.image?JSON.parse(target.image.getAttribute(ATTR)||'null'):currentGalleryImageEdits[noteImageStorage.galleryKey(source)];}catch(_){throw Error('圖片編輯資料無法讀取，未修改原圖片');}
@@ -11471,19 +11692,21 @@ const noteImageStudio = (() => {
             s.initial=recovered?.initial?JSON.stringify(M.migrate(recovered.initial,s.w,s.h)):JSON.stringify(s.doc);
             // Older drafts carry no asset keys; canonicalize their initial original reference too.
             if(recovered?.initial){const initial=JSON.parse(s.initial);for(const[id,a]of Object.entries(initial.assets))if(s.sources[id])a.key=noteImageStorage.sourceKey(s.sources[id]);s.initial=JSON.stringify(initial);}
-            s.ready=true;s.font=Math.round(M.clamp(Math.max(s.w,s.h)/24,18,64));s.stroke=Math.round(M.clamp(Math.max(s.w,s.h)/200,2,12));colorMemory.adopt(s.doc.objects.map(o=>o.color));
+            const base=Math.max(s.w,s.h),kept=keptStyle();
+            s.ready=true;s.font=Math.round(kept.font?M.clamp(kept.font*base,8,500):M.clamp(base/24,18,64));s.stroke=Math.round(kept.stroke?M.clamp(kept.stroke*base,1,200):M.clamp(base/200,2,12));colorMemory.adopt(s.doc.objects.map(o=>o.color));
             Object.assign(s.defaults,{font:s.font,stroke:s.stroke});
-            fit();update();schedule();message('選取物件調整；長按後拖動畫布；滾輪縮放。');
-        }catch(error){if(session===s){message('圖片開啟未完成：'+error.message+'。原內容未更動。');update();}}
+            fit();update();schedule();message();
+        }catch(error){if(session===s){message('圖片開啟未完成：'+error.message+'。原內容未更動。',true);update();}}
         finally{clearTimeout(timer);}
     }
     function close(force=false){
-        if(!session)return;finishText();const s=session;
-        if(!force&&s.ready&&(s.gesture||snapshot()!==s.initial)){el('studio-discard').hidden=false;el('studio-discard').querySelector('button').focus();return;}
+        if(!session)return;finishText();closePops();const s=session;
+        if(!force&&s.ready&&(s.gesture||snapshot()!==s.initial)){message();el('studio-discard').hidden=false;el('studio-discard').querySelector('button').focus();return;}
         cancelGesture();clearWheel();s.abort.abort();cancelAnimationFrame(s.resizeFrame);s.resizeFrame=0;cancelAnimationFrame(frame);frame=0;session=null;space=false;
-        el('noteImageEditModal').hidden=true;el('noteImageEditModal').classList.remove('active');el('studio-text-editor').hidden=true;
+        el('noteImageEditModal').hidden=true;el('noteImageEditModal').classList.remove('active');el('studio-text-editor').hidden=true;el('studio-crop-bar').hidden=true;message();
         el('noteModal').inert=s.inert;document.body.style.overflow=s.overflow;el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();s.loaded.clear();notePersistence.changed();
         if(s.target.image?.isConnected)selectInlineImage(s.target.image);else el('modal-text').focus({preventScroll:true});
+        s.target.closed?.();
     }
     function frameFor(items=selected()){
         if(!items.length)return null;if(items.length===1)return M.objectCorners(items[0]);return M.corners(M.box(items.flatMap(M.objectCorners)));
@@ -11510,18 +11733,21 @@ const noteImageStudio = (() => {
     function renderSelection(g){
         const s=session,overlay=el('studio-selection'),guides=el('studio-guides');let markup='';overlay.dataset.selectedIds=JSON.stringify(s.selected);
         if(s.tool==='crop'){
-            const c=M.corners(s.doc.crop).map(p=>M.transform(p,g.m));markup=`<path d="M0 0H${g.w}V${g.h}H0Z M${c.map(p=>p.x+' '+p.y).join('L')}Z" fill="#0f172a77" fill-rule="evenodd"/><polygon points="${c.map(p=>p.x+','+p.y)}" fill="none" stroke="#ffffff" stroke-width="${2/s.zoom}"/>`;
+            const c=M.corners(s.doc.crop).map(p=>M.transform(p,g.m)),mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}),dot=12/s.zoom,reach=30/s.zoom;
+            const grips=[['nw',c[0]],['n',mid(c[0],c[1])],['ne',c[1]],['e',mid(c[1],c[2])],['se',c[2]],['s',mid(c[2],c[3])],['sw',c[3]],['w',mid(c[3],c[0])]];
+            markup=`<path d="M0 0H${g.w}V${g.h}H0Z M${c.map(p=>p.x+' '+p.y).join('L')}Z" fill="#0f172a88" fill-rule="evenodd"/><polygon points="${c.map(p=>p.x+','+p.y)}" fill="none" stroke="#fff" stroke-width="${2/s.zoom}"/>`+
+                grips.map(([side,p])=>`<rect x="${p.x-dot/2}" y="${p.y-dot/2}" width="${dot}" height="${dot}" rx="${3/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${2/s.zoom}"/><rect data-studio-handle="crop" data-side="${side}" x="${p.x-reach/2}" y="${p.y-reach/2}" width="${reach}" height="${reach}" fill="transparent"/>`).join('');
         }else if(s.gesture?.mode==='marquee'){
-            const b=M.box([s.gesture.startDisplay,s.gesture.currentDisplay||s.gesture.startDisplay]);markup=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#2563eb18" stroke="#2563eb" stroke-width="${1.5/s.zoom}"/>`;
-        }else if(s.tool==='select'){
+            const b=M.box([s.gesture.startDisplay,s.gesture.currentDisplay||s.gesture.startDisplay]);markup=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#2c8a5b18" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`;
+        }else if(s.tool==='select'||menuOpen()){
             const f=frameFor()?.map(p=>M.transform(p,g.m));if(f){
                 const movable=editable().length===selected().length;
-                markup=`<polygon points="${f.map(p=>p.x+','+p.y)}" fill="none" stroke="${movable?'#7c3aed':'#64748b'}" stroke-width="${1.5/s.zoom}"/>`;
-                if(movable){
+                markup=`<polygon points="${f.map(p=>p.x+','+p.y)}" fill="none" stroke="${movable?'#2c8a5b':'#64748b'}" stroke-width="${1.5/s.zoom}"/>`;
+                if(movable&&s.tool==='select'){
                     const handles=[];for(let i=0;i<4;i++){handles.push({p:f[i],corner:i});handles.push({p:{x:(f[i].x+f[(i+1)%4].x)/2,y:(f[i].y+f[(i+1)%4].y)/2},edge:i});}
-                    const size=10/s.zoom;markup+=handles.map(h=>`<rect data-studio-handle="resize" ${h.corner!=null?'data-corner="'+h.corner+'"':'data-edge="'+h.edge+'"'} x="${h.p.x-size/2}" y="${h.p.y-size/2}" width="${size}" height="${size}" rx="${2/s.zoom}" fill="#fff" stroke="#7c3aed" stroke-width="${1.5/s.zoom}"/>`).join('');
+                    const size=10/s.zoom;markup+=handles.map(h=>`<rect data-studio-handle="resize" ${h.corner!=null?'data-corner="'+h.corner+'"':'data-edge="'+h.edge+'"'} x="${h.p.x-size/2}" y="${h.p.y-size/2}" width="${size}" height="${size}" rx="${2/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`).join('');
                     const top={x:(f[0].x+f[1].x)/2,y:(f[0].y+f[1].y)/2},center={x:(f[0].x+f[2].x)/2,y:(f[0].y+f[2].y)/2},length=Math.hypot(top.x-center.x,top.y-center.y)||1,turn={x:top.x+(top.x-center.x)/length*28/s.zoom,y:top.y+(top.y-center.y)/length*28/s.zoom};
-                    markup+=`<path d="M${top.x} ${top.y}L${turn.x} ${turn.y}" stroke="#7c3aed" stroke-width="${1/s.zoom}"/><circle data-studio-handle="rotate" cx="${turn.x}" cy="${turn.y}" r="${8/s.zoom}" fill="#fff" stroke="#7c3aed" stroke-width="${1.5/s.zoom}"/>`;
+                    markup+=`<path d="M${top.x} ${top.y}L${turn.x} ${turn.y}" stroke="#2c8a5b" stroke-width="${1/s.zoom}"/><circle data-studio-handle="rotate" cx="${turn.x}" cy="${turn.y}" r="${8/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`;
                 }
             }
         }
@@ -11550,12 +11776,13 @@ const noteImageStudio = (() => {
     function fit(){
         if(!session?.ready)return;
         const g=sceneGeometry(),v=el('studio-viewport');if(!v.clientWidth||!v.clientHeight)return;
+        // Small pictures are shown larger, up to three times.
         // Use the actual space around the image. The previous 64px allowance
         // was smaller than its 48px + 48px padding, so scrollbars oscillated.
         const space=getComputedStyle(v.querySelector('.studio-space'));
         const inset=(a,b)=>(parseFloat(space[a])||0)+(parseFloat(space[b])||0);
         const width=Math.max(1,v.clientWidth-inset('paddingLeft','paddingRight')-2),height=Math.max(1,v.clientHeight-inset('paddingTop','paddingBottom')-2);
-        session.zoom=Math.max(.01,Math.min(width/g.w,height/g.h,1));session.fit=true;render();update();
+        session.zoom=Math.max(.01,Math.min(width/g.w,height/g.h,3));session.fit=true;render();update();
     }
     function zoomAt(factor,x,y){
         const s=session;if(!s?.ready)return;const v=el('studio-viewport'),vr=v.getBoundingClientRect(),r=el('studio-artboard').getBoundingClientRect();x=x??vr.left+vr.width/2;y=y??vr.top+vr.height/2;
@@ -11579,8 +11806,8 @@ const noteImageStudio = (() => {
     }
     function value(id,next){const node=el(id);if(node&&document.activeElement!==node)node.value=next;}
     function update(){
-        const s=session;if(!s)return;const ready=s.ready&&!s.busy,items=selected(),o=items.length===1?items[0]:null,locked=items.some(o=>o.locked),style=o||s.defaults;
-        el('noteImageEditModal').querySelectorAll('button').forEach(button=>button.disabled=!ready&&!['cancel','discard','continue','fullscreen','inspector'].includes(button.dataset.studioAction));
+        const s=session;if(!s)return;const ready=s.ready&&!s.busy,items=selected(),o=items.length===1?items[0]:null,locked=items.some(o=>o.locked),marker=!items.length&&s.tool==='highlight',style=o?{...o,color:o.type==='highlight'?o.fill||o.color:o.color}:marker?{...s.defaults,color:s.highlight}:s.defaults;
+        el('noteImageEditModal').querySelectorAll('button').forEach(button=>button.disabled=!ready&&!['cancel','discard','continue','fullscreen','inspector'].includes(button.dataset.studioAction)&&!button.dataset.studioPop);
         el('studio-inspector').querySelectorAll('input,select').forEach(node=>node.disabled=!ready||locked&&!!node.closest('#studio-object-properties'));
         for(const action of ['duplicate','group','ungroup','delete','front','back','up','down','align-left','align-center','align-right','align-top','align-middle','align-bottom','distribute-x','distribute-y','flip-x','flip-y','image-crop','image-reset','edit-text']){
             const min=action==='group'?2:action.startsWith('distribute')?3:1;
@@ -11589,12 +11816,15 @@ const noteImageStudio = (() => {
         el('noteImageEditModal').querySelector('[data-studio-action="undo"]').disabled=!ready||!s.undo.length;el('noteImageEditModal').querySelector('[data-studio-action="redo"]').disabled=!ready||!s.redo.length;
         el('noteImageEditModal').querySelectorAll('[data-studio-tool]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.studioTool===s.tool)));
         el('studio-zoom-value').textContent=Math.round(s.zoom*100)+'%';
-        const drawing=!['select','hand','crop'].includes(s.tool);el('studio-object-properties').hidden=!items.length&&!drawing;
-        const textContext=items.length?items.every(o=>['text','callout','badge'].includes(o.type)):s.tool==='text';
-        el('studio-textbar').hidden=false;el('studio-textbar').querySelectorAll('input,select,[data-studio-action^="font-"]').forEach(node=>node.disabled=!ready||locked||!textContext);el('studio-edit-text').textContent=s.textEdit?'完成輸入':'編輯文字';el('studio-edit-text').disabled=!ready||locked||!o||!textContext;el('studio-textbar').querySelector('small').textContent=textContext?'只在 Enter 換行':'選取文字以調整';
-        el('studio-stroke-label').hidden=false;el('studio-dash-label').hidden=false;el('studio-stroke').disabled=!ready||locked||textContext;el('studio-dash').disabled=!ready||locked||textContext;
-        el('studio-property-title').textContent=items.length>1?'已選 '+items.length+' 個物件':o?(o.name||names[o.type]):drawing?'工具樣式':'畫布設定';
-        el('studio-selection-help').textContent=locked?'已鎖定；在進階調整按「解鎖舊物件」。':items.length>1?'可群組、對齊或一起調整透明度。':o?.type==='text'?'雙擊或按 Enter 編輯；邊緣把手調框大小，角落調整字級。':drawing?'這些設定會用於接下來建立的物件。':'拖曳選取，Shift 加選；Alt 可單獨選取群組內物件。';
+        const drawing=!['select','hand','crop','eraser'].includes(s.tool),kind=sizeKind();el('studio-object-properties').hidden=!items.length&&!drawing;
+        el('studio-stroke-label').hidden=kind==='font';el('studio-font-label').hidden=kind!=='font';
+        for(const node of el('noteImageEditModal').querySelectorAll('#studio-stroke,#studio-text-size,[data-studio-action="size-up"],[data-studio-action="size-down"]'))node.disabled=!ready||locked||!kind;
+        el('noteImageEditModal').querySelectorAll('[data-studio-action="edit-text"]').forEach(button=>{button.disabled=!ready||locked||!o||!TEXTS.includes(o.type);if(button.closest('#studio-menu'))button.hidden=button.disabled;});
+        el('studio-dash').disabled=!ready||locked||kind!=='stroke';
+        el('studio-crop-bar').hidden=s.tool!=='crop'||!ready;
+        el('noteImageEditModal').querySelector('.studio-end [data-studio-pop]').classList.toggle('on',['arrow','ellipse'].includes(s.tool));
+        el('studio-property-title').textContent=items.length>1?'選了 '+items.length+' 個標記':o?(o.name||names[o.type]):drawing?'接下來畫的':'整張圖片';
+        el('studio-selection-help').textContent=locked?'這個標記鎖住了，按最下面的「解鎖舊標記」。':items.length>1?'可以群組、對齊，或一起調整。':o?.type==='text'?'拉邊調框的大小，拉角調字的大小。':drawing?'接下來畫的都用這些設定。':'選取標記後，可以調整它的設定。';
         el('studio-name').closest('label').hidden=!o;el('studio-x').closest('.studio-property-grid').hidden=!items.length;
         el('studio-canvas-properties').hidden=!!items.length&&s.tool!=='crop';el('studio-vector-properties').hidden=o?.type==='image'||items.length>1&&items.every(o=>o.type==='image');
         el('studio-text-properties').hidden=!(o&&['text','callout','badge'].includes(o.type)||!items.length&&['text','callout','badge'].includes(s.tool));
@@ -11607,57 +11837,53 @@ const noteImageStudio = (() => {
             value('studio-padding-left',Math.max(0,-s.doc.bounds.x));value('studio-padding-top',Math.max(0,-s.doc.bounds.y));value('studio-padding-right',Math.max(0,s.doc.bounds.x+s.doc.bounds.w-s.w));value('studio-padding-bottom',Math.max(0,s.doc.bounds.y+s.doc.bounds.h-s.h));}
         colorMemory.render(style.color,ready);
         for(const button of el('noteImageEditModal').querySelectorAll('[data-studio-color]')){button.disabled=!ready||locked;button.setAttribute('aria-pressed',String(button.dataset.studioColor===style.color));}
-        for(const node of el('noteImageEditModal').querySelectorAll('.studio-stylebar input,.studio-stylebar select'))node.disabled=!ready||locked||textContext&&['studio-stroke','studio-dash'].includes(node.id);
+        el('studio-color').disabled=!ready||locked;
         el('noteImageEditModal').querySelector('[data-studio-action="multi"]').setAttribute('aria-pressed',String(!!s.multi));
         for(const [name,key,test] of [['unlock-all','locked',true],['show-all','visible',false]]){const button=el('noteImageEditModal').querySelector('[data-studio-action="'+name+'"]');if(button)button.hidden=!s.doc?.objects.some(o=>o[key]===test);}
         el('studio-artboard').style.cursor=space||s.tool==='hand'?'grab':s.tool==='select'?'default':'crosshair';
     }
-    /* 連續繪製 (continuous drawing) setting, remembered on this device; on by default. */
+    /* What − ＋ change now: the thickness of a line, the size of the letters, or nothing. */
+    function sizeKind(){const s=session,items=selected();if(items.length)return items.every(o=>TEXTS.includes(o.type))?'font':items.some(o=>LINES.includes(o.type))?'stroke':null;return s.tool==='text'?'font':['highlight','eraser','crop'].includes(s.tool)?null:'stroke';}
+    function stepSize(direction){
+        const s=session,kind=sizeKind();if(!kind)return;const now=(selected().find(o=>(kind==='font'?TEXTS:LINES).includes(o.type))||s.defaults)[kind],step=Math.max(1,Math.round(now*.1));
+        setStyle({[kind]:M.clamp(Math.round(now)+direction*step,kind==='font'?8:1,kind==='font'?500:200)});
+    }
+    /* 畫完留在同一個工具: remembered on this device; on by default. */
     function studioContinuous(){try{return localStorage.getItem('nd-studio-continuous')!=='0';}catch(_){return true;}}
-    function setStudioContinuous(on){try{localStorage.setItem('nd-studio-continuous',on?'1':'0');}catch(_){}const b=document.querySelector('[data-studio-continuous]');if(b)b.setAttribute('aria-pressed',String(on));}
-    document.addEventListener('click',event=>{const b=event.target.closest?.('[data-studio-continuous]');if(!b)return;setStudioContinuous(!studioContinuous());message(studioContinuous()?'連續繪製：開啟。畫完方框等形狀會留在同一個工具，按 Esc 或 V 回到選取。':'連續繪製：關閉。畫完一個形狀就回到選取。');});
-    /* 直線／箭頭／圓形共用一個按鈕：選了哪個，按鈕就換成哪個（下次也記得）。 */
-    function toggleShapeMenu(open){
-        const menu=el('noteImageEditModal').querySelector('.studio-shape-menu'),more=el('noteImageEditModal').querySelector('[data-studio-shape-more]');if(!menu)return;
-        const show=open??menu.hidden;menu.hidden=!show;more?.setAttribute('aria-expanded',String(show));
-        if(show){   // fixed position, so the scrolling tool column cannot cut the menu off
-            const r=menu.parentElement.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
-            const side=r.right+6+w<=innerWidth;
-            menu.style.left=(side?r.right+6:Math.max(6,Math.min(r.left,innerWidth-w-6)))+'px';
-            menu.style.top=(side?Math.min(r.top,innerHeight-h-6):Math.min(r.bottom+4,innerHeight-h-6))+'px';
-        }
-    }
-    function showShape(tool){
-        if(!noteStudioUI.SHAPES.includes(tool))return;
-        const main=el('noteImageEditModal').querySelector('[data-studio-shape-main]');if(!main)return;
-        const [,icon,label]=noteStudioUI.shapeInfo(tool);
-        main.dataset.studioTool=tool;main.title=label+'（W／S 上下切換工具）';main.querySelector('b').textContent=icon;main.querySelector('span').textContent=label;
-        try{localStorage.setItem('nd-studio-shape',tool);}catch(_){}
-    }
     function stepTool(delta){
         const s=session;if(!s?.ready||s.busy)return;
-        const buttons=[...el('noteImageEditModal').querySelectorAll('.studio-tools [data-studio-tool]')].filter(b=>!b.disabled&&b.getClientRects().length);
-        if(!buttons.length)return;
-        const at=buttons.findIndex(b=>b.dataset.studioTool===s.tool);
-        const next=buttons[((at<0?0:at+delta)%buttons.length+buttons.length)%buttons.length];
-        setTool(next.dataset.studioTool);
-        next.scrollIntoView({block:'nearest',inline:'nearest'});
+        const list=noteStudioUI.tools.map(t=>t[0]),at=list.indexOf(s.tool);
+        setTool(list[((at<0?0:at+delta)%list.length+list.length)%list.length]);
     }
-    function setTool(tool){if(!session?.ready||session.busy)return;if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。',eraser:'拖曳擦掉畫筆的筆跡（只擦畫筆，圖片和其他標記不會被擦到）；滾輪放大可以擦得更細。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
+    function setTool(tool){
+        const s=session;if(!s?.ready||s.busy)return;
+        if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');
+        finishText();cancelGesture();
+        const cropped=s.tool==='crop'&&tool!=='crop';if(cropped)endCrop(true);
+        if(tool==='crop'&&s.tool!=='crop'){closePops();s.cropBefore=snapshot();el('studio-crop-ratio').value='0';}
+        s.tool=tool;s.selected=[];update();if(tool==='crop'||cropped)fit();else schedule();message();
+    }
+    /* 裁切 is one step for 復原, however often the frame was moved. While it is on, `cropBefore` holds the picture as it was. */
+    function endCrop(keep){const s=session,before=s?.cropBefore;if(before==null)return;s.cropBefore=null;if(keep)commit(before);else s.doc.crop=JSON.parse(before).crop;}
+    function cancelCrop(){cancelGesture();endCrop(false);session.tool='select';update();fit();}
     function setStyle(values){
         const s=session;if(!s?.ready||s.busy)return;const items=editable();
         if(Object.hasOwn(values,'bold'))values={...values,weight:values.bold?700:400};if(Object.hasOwn(values,'weight'))values={...values,bold:values.weight>=600};
-        if(values.color){s.color=values.color;colorMemory.remember(values.color,selected().map(o=>o.color));}if(values.stroke)s.stroke=values.stroke;if(values.font)s.font=values.font;
-        for(const[key,value]of Object.entries(values))if(Object.hasOwn(s.defaults,key))s.defaults[key]=value;
-        if(items.length)change(()=>{for(const o of editable()){Object.assign(o,values);M.fitText(o);}});else update();
+        // The highlighter keeps its own colour; the other tools share one.
+        const chosen=selected(),marker=!!values.color&&(chosen.length?chosen.every(o=>o.type==='highlight'):s.tool==='highlight');
+        if(marker){s.highlight=values.color;colorMemory.adopt([values.color]);keepStyle({highlight:values.color});}
+        else if(values.color){s.color=values.color;colorMemory.remember(values.color,chosen.map(o=>o.color));}
+        if(values.stroke)s.stroke=values.stroke;if(values.font)s.font=values.font;keepStyle({stroke:values.stroke,font:values.font});
+        for(const[key,value]of Object.entries(values))if(Object.hasOwn(s.defaults,key)&&!(marker&&key==='color'))s.defaults[key]=value;
+        if(items.length)change(()=>{for(const o of editable()){Object.assign(o,values);if(values.color&&o.type==='highlight')o.fill=values.color;M.fitText(o);}});else update();
     }
     function propertyChange(event){
         const s=session;if(!s?.ready||s.busy)return;const id=event.target.id,v=event.target.value,items=selected(),o=items.length===1?items[0]:null;
         if(id==='studio-image-ratio'){if(id==='studio-image-ratio')resetCropRatio();return;}
-        if(id==='studio-snap')return;
+        if(id==='studio-snap'||id==='studio-continuous'||id==='studio-export-scale')return;
         if(id==='studio-background'||id==='studio-transparent'){change(()=>s.doc.background=el('studio-transparent').checked?null:el('studio-background').value);return;}
         if(id==='studio-canvas-angle'){change(()=>s.doc.angle=M.clamp(v,-36000,36000));fit();return;}
-        if(id==='studio-crop-ratio'){if(s.tool==='crop')change(()=>s.doc.crop=ratioRect(s.doc.crop,Number(v),s.doc.bounds));return;}
+        if(id==='studio-crop-ratio'){if(s.tool==='crop'){s.doc.crop=ratioRect(s.doc.crop,Number(v),s.doc.bounds);schedule();}return;}
         if(items.some(o=>o.locked))return;
         if(id==='studio-text-size'){setStyle({font:M.clamp(v,8,500)});return;}
         if(id==='studio-text-weight'){setStyle({weight:M.clamp(v,100,900)});return;}
@@ -11674,7 +11900,7 @@ const noteImageStudio = (() => {
     function applyTransform(matrix,originals=null){const items=editable();for(const o of items){const original=originals?.find(item=>item.id===o.id)||o;o.matrix=M.mul(matrix,original.matrix);}}
     function beginText(id,before=null){
         const s=session;if(!s?.ready||s.busy)return;finishText();cancelGesture();const o=s.doc.objects.find(o=>o.id===id);if(!o||o.locked||!['text','badge','callout'].includes(o.type))return;
-        s.tool='select';setSelection([id],{individual:true});s.textEdit={id,before:before||snapshot(),composing:false};const input=el('studio-text-editor');input.value=o.text;input.maxLength=o.type==='badge'?12:4000;input.hidden=false;update();positionText();render();input.focus({preventScroll:true});input.select();message('直接編輯文字；Enter 換行，按「完成輸入」或 Ctrl／⌘ + Enter 完成。');
+        s.tool='select';setSelection([id],{individual:true});s.textEdit={id,before:before||snapshot(),composing:false};const input=el('studio-text-editor');input.value=o.text;input.maxLength=o.type==='badge'?12:4000;input.hidden=false;update();positionText();render();input.focus({preventScroll:true});input.select();
     }
     function finishText(cancel=false){
         const s=session,e=s?.textEdit;if(!e)return;s.textEdit=null;const o=s.doc.objects.find(o=>o.id===e.id);
@@ -11701,17 +11927,21 @@ const noteImageStudio = (() => {
     }
     async function action(name){
         const s=session;if(!s)return;
-        if(name==='cancel')return close();if(name==='discard')return close(true);if(name==='continue'){el('studio-discard').hidden=true;return el('studio-artboard').focus();}
+        if(name==='cancel')return close();if(name==='discard')return close(true);if(name==='continue'){el('studio-discard').hidden=true;return el('studio-artboard').focus({preventScroll:true});}
         if(name==='fullscreen'){const root=el('noteImageEditModal'),on=root.classList.toggle('studio-fullscreen');root.querySelector('[data-studio-action="fullscreen"]').setAttribute('aria-pressed',String(on));if(s.ready)fit();return;}
-        if(name==='inspector'){const on=el('noteImageEditModal').classList.toggle('studio-inspector-open');el('noteImageEditModal').querySelector('.studio-commandbar [data-studio-action="inspector"]').setAttribute('aria-pressed',String(on));if(!on)el('noteImageEditModal').querySelector('.studio-commandbar [data-studio-action="inspector"]').focus({preventScroll:true});if(s.ready&&s.fit)scheduleViewportResize();return;}
+        if(name==='inspector'){const root=el('noteImageEditModal'),on=root.classList.toggle('studio-inspector-open');root.querySelector('#studio-more [data-studio-action="inspector"]').setAttribute('aria-pressed',String(on));if(s.ready&&s.fit)scheduleViewportResize();return;}
         if(name==='multi'){s.multi=!s.multi;update();message(s.multi?'多選已開啟：逐一點選物件即可加選／取消。':'多選已關閉。');return;}
         if(name==='edit-text'){if(s.textEdit){finishText();el('studio-artboard').focus({preventScroll:true});}else beginText(selected()[0]?.id);return;}
         if(!s.ready||s.busy)return;finishText();if(!name.startsWith('crop-'))cancelGesture();
         if(name==='next-object'){const objects=s.doc.objects.filter(o=>o.visible);if(objects.length){s.tool='select';const index=objects.findIndex(o=>o.id===s.selected.at(-1)),o=objects[(index+1)%objects.length];setSelection([o.id],{individual:true});message('已選取：'+(o.name||names[o.type])+(o.locked?'（已鎖定）':''));}return;}
-        if(name==='apply')return apply();if(name==='png'||name==='jpg')return exportImage(name);
-        if(name==='font-up'||name==='font-down')return setStyle({font:M.clamp((selected()[0]||s.defaults).font+(name==='font-up'?2:-2),8,500)});
         if(name==='fit'){clearWheel();return fit();}if(name==='zoom-in'||name==='zoom-out')return zoomAt(name==='zoom-in'?1.25:.8);
-        
+        if(s.tool==='crop'){
+            if(name==='uncrop'){s.doc.crop={...s.doc.bounds};update();schedule();return;}
+            if(name==='cancel-crop'||name==='undo')return cancelCrop();
+            setTool('select');if(name==='finish-crop')return;   // anything else: the frame counts first
+        }
+        if(name==='apply')return apply();if(name==='png'||name==='jpg')return exportImage(name);
+        if(name==='size-up'||name==='size-down')return stepSize(name==='size-up'?1:-1);
         if(name==='image-crop')return openImageCrop();if(name==='crop-cancel'){closeImageCrop();return;}
         if(name==='crop-reset'){if(s.imageCrop){const a=s.doc.assets[s.imageCrop.assetId];s.imageCrop.rect={x:0,y:0,w:a.w,h:a.h};drawImageCrop();}return;}
         if(name==='crop-apply'){if(s.imageCrop){const crop=s.imageCrop,o=s.doc.objects.find(o=>o.id===crop.id);closeImageCrop();change(()=>{o.crop={...crop.rect};o.h=o.w*o.crop.h/o.crop.w;});}return;}
@@ -11731,7 +11961,6 @@ const noteImageStudio = (() => {
             change(()=>{if(name==='canvas-left')s.doc.angle-=90;if(name==='canvas-right')s.doc.angle+=90;if(name==='canvas-flip-x')s.doc.flipX=!s.doc.flipX;if(name==='canvas-flip-y')s.doc.flipY=!s.doc.flipY;
                 if(name==='uncrop')s.doc.crop={...s.doc.bounds};if(name==='padding'){const p=Object.fromEntries(['left','right','top','bottom'].map(key=>[key,M.clamp(el('studio-padding-'+key).value,0,10000)]));s.doc.bounds={x:-p.left,y:-p.top,w:s.w+p.left+p.right,h:s.h+p.top+p.bottom};s.doc.crop={...s.doc.bounds};}});fit();return;
         }
-        if(name==='finish-crop'){setTool('select');fit();return;}
         arrange(name);
     }
     function eventPoint(event){const r=el('studio-artboard').getBoundingClientRect(),g=sceneGeometry(),display={x:(event.clientX-r.left)/session.zoom,y:(event.clientY-r.top)/session.zoom};return {display,world:M.inverse(display,g.m)};}
@@ -11763,8 +11992,12 @@ const noteImageStudio = (() => {
         if(event.pointerType==='touch'&&s.pointers.size===2){cancelGesture();const values=[...s.pointers.values()];s.pinch={distance:Math.hypot(values[1].x-values[0].x,values[1].y-values[0].y),center:{x:(values[0].x+values[1].x)/2,y:(values[0].y+values[1].y)/2}};for(const id of s.pointers.keys())viewport.setPointerCapture(id);return;}
         if(s.pointers.size>1)return;
         const point=eventPoint(event),before=snapshot(),g={id:event.pointerId,before,start:point.world,startDisplay:point.display,startClient:{x:event.clientX,y:event.clientY},previous:[...s.selected],originals:[],frame:null};
-        const handle=event.target.closest('[data-studio-handle]');
+        const handle=event.target.closest('[data-studio-handle]');if(s.tool!=='select'&&s.tool!=='crop'&&!menuOpen())s.selected=[];
         if(space||s.tool==='hand'||event.button===1){g.mode='pan';g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
+        else if(s.tool==='crop'){
+            const c=s.doc.crop,b=s.doc.bounds,p=point.world,whole=c.w>=b.w-1&&c.h>=b.h-1;
+            g.mode='crop';g.rect={...c};g.grab=handle?.dataset.side||(!whole&&p.x>c.x&&p.x<c.x+c.w&&p.y>c.y&&p.y<c.y+c.h?'move':'new');
+        }
         else if(handle&&editable().length===selected().length){g.mode=handle.dataset.studioHandle;g.corner=handle.hasAttribute('data-corner')?Number(handle.dataset.corner):null;g.edge=handle.hasAttribute('data-edge')?Number(handle.dataset.edge):null;g.frame=frameFor();g.originals=M.copy(editable());g.center={x:(g.frame[0].x+g.frame[2].x)/2,y:(g.frame[0].y+g.frame[2].y)/2};g.angle=Math.atan2(point.world.y-g.center.y,point.world.x-g.center.x);}
         else if(s.tool==='select'){
             const id=event.target.closest('[data-studio-object]')?.dataset.studioObject,o=s.doc.objects.find(o=>o.id===id);
@@ -11777,7 +12010,6 @@ const noteImageStudio = (() => {
             // 按住左鍵拖曳照片的空白處（或鎖定的底圖）＝移動畫面；框選改成 Ctrl+拖曳。只點一下照樣選取／取消選取。
             else{setSelection(o?[o.id]:[]);g.mode='pan';g.clickId=o?.id||null;g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
         }else if(s.tool==='eraser'){g.mode='erase';g.last=point.world;eraseAt(point.world);}
-        else if(s.tool==='crop'){g.mode='crop';}
         else if(s.tool==='text'){
             const hit=event.target.closest('[data-studio-object]'),existing=s.doc.objects.find(o=>o.id===hit?.dataset.studioObject);if(existing?.type==='text'&&!existing.locked){beginText(existing.id);return;}
             if(s.doc.objects.length>=1000){message('這張圖片已達 1000 個物件，請先整理標記。');return;}
@@ -11833,11 +12065,13 @@ const noteImageStudio = (() => {
             for(let i=1;i<=steps;i++)eraseAt({x:g.last.x+(p.x-g.last.x)*i/steps,y:g.last.y+(p.y-g.last.y)*i/steps});
             g.last=p;
         }
-        else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
+        else if(g.mode==='crop'){if(g.grab!=='new'||g.moved||Math.hypot(event.clientX-g.startClient.x,event.clientY-g.startClient.y)>3){g.moved=true;s.doc.crop=cropRect(g,p);}}
         else if(g.mode==='draw'){
             const o=s.doc.objects.find(o=>o.id===g.objectId);if(!o)return;
             if(o.type==='pen'){const point={x:p.x-g.start.x,y:p.y-g.start.y},last=o.points.at(-1);if(o.points.length<20000&&Math.hypot(point.x-last.x,point.y-last.y)*s.zoom>1.2)o.points.push(point);}
             else{let q=p;if(event.shiftKey&&['rect','ellipse','highlight'].includes(o.type)){const length=Math.max(Math.abs(p.x-g.start.x),Math.abs(p.y-g.start.y));q={x:g.start.x+Math.sign(p.x-g.start.x)*length,y:g.start.y+Math.sign(p.y-g.start.y)*length};}if(['line','arrow'].includes(o.type)&&event.shiftKey){const angle=Math.round(Math.atan2(p.y-g.start.y,p.x-g.start.x)/(Math.PI/4))*Math.PI/4,length=Math.hypot(p.x-g.start.x,p.y-g.start.y);q={x:g.start.x+length*Math.cos(angle),y:g.start.y+length*Math.sin(angle)};}
+                // Nearly level (or upright): made level, so an underline is straight. Ctrl = exactly as drawn.
+                if(['line','arrow'].includes(o.type)&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){const dx=Math.abs(p.x-g.start.x),dy=Math.abs(p.y-g.start.y),near=12/s.zoom;if(dy<=near&&dy<dx*.15)q={x:p.x,y:g.start.y};else if(dx<=near&&dx<dy*.15)q={x:g.start.x,y:p.y};}
                 const b=M.box([g.start,q]);o.w=Math.max(1,b.w);o.h=Math.max(1,b.h);o.matrix=M.translate(b.x,b.y);if(['line','arrow'].includes(o.type))o.points=[{x:g.start.x-b.x,y:g.start.y-b.y},{x:q.x-b.x,y:q.y-b.y}];}
         }
         schedule();
@@ -11853,10 +12087,36 @@ const noteImageStudio = (() => {
             const o=s.doc.objects.find(o=>o.id===g.objectId);
             if(o?.type==='pen'){const b=M.box(o.points);o.points=o.points.map(p=>({x:p.x-b.x,y:p.y-b.y}));o.matrix=M.mul(o.matrix,M.translate(b.x,b.y));o.w=Math.max(1,b.w);o.h=Math.max(1,b.h);}
             else if(Math.hypot(event.clientX-g.startClient.x,event.clientY-g.startClient.y)<3){s.doc=JSON.parse(g.before);s.selected=[];}
-            // 連續繪製: stay on the shape tool so several boxes can be drawn in a row.
-            if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';
+            // 畫完留在同一個工具: several in a row. What was just drawn is not selected then: it shows no frame, and choosing the colour of the next one
+            // used to change it, too.
+            if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';else s.selected=[];
         }
+        if(g.mode==='crop'){notePersistence.changed();update();schedule();return;}   // one step when 裁切 is done (endCrop)
+        if(g.mode==='resize'&&g.corner!=null&&g.originals.length===1&&g.originals[0].type==='text'){const o=s.doc.objects.find(o=>o.id===g.originals[0].id);if(o&&snapshot()!==g.before){s.font=s.defaults.font=Math.round(o.font);keepStyle({font:o.font});}}
         commit(g.before);
+    }
+    /* The frame of 裁切 for a drag: from a corner or a side, moved as a whole, or drawn anew. Always inside the picture. */
+    function cropRect(g,p){
+        const b=session.doc.bounds,r=g.rect,ratio=Number(el('studio-crop-ratio').value)||0,side=g.grab,least=Math.min(16/session.zoom,b.w/4,b.h/4);
+        const px=M.clamp(p.x,b.x,b.x+b.w),py=M.clamp(p.y,b.y,b.y+b.h);
+        if(side==='move')return {x:M.clamp(r.x+p.x-g.start.x,b.x,b.x+b.w-r.w),y:M.clamp(r.y+p.y-g.start.y,b.y,b.y+b.h-r.h),w:r.w,h:r.h};
+        if(side.length===1){
+            let {x,y,w,h}=r;
+            if(side==='e')w=Math.max(least,px-x);if(side==='s')h=Math.max(least,py-y);
+            if(side==='w'){w=Math.max(least,x+w-px);x=r.x+r.w-w;}if(side==='n'){h=Math.max(least,y+h-py);y=r.y+r.h-h;}
+            if(ratio){   // the other two sides follow, around the middle
+                if(side==='e'||side==='w'){const next=Math.min(w/ratio,b.h);w=next*ratio;if(side==='w')x=r.x+r.w-w;y=M.clamp(r.y+r.h/2-next/2,b.y,b.y+b.h-next);h=next;}
+                else {const next=Math.min(h*ratio,b.w);h=next/ratio;if(side==='n')y=r.y+r.h-h;x=M.clamp(r.x+r.w/2-next/2,b.x,b.x+b.w-next);w=next;}
+            }
+            return {x,y,w,h};
+        }
+        // A corner: the one opposite stays where it is.
+        const from=side==='new'?{x:M.clamp(g.start.x,b.x,b.x+b.w),y:M.clamp(g.start.y,b.y,b.y+b.h)}:{x:side.includes('w')?r.x+r.w:r.x,y:side.includes('n')?r.y+r.h:r.y};
+        const left=side==='new'?px<from.x:side.includes('w'),up=side==='new'?py<from.y:side.includes('n');
+        let w=Math.max(least,left?from.x-px:px-from.x),h=Math.max(least,up?from.y-py:py-from.y);const roomX=left?from.x-b.x:b.x+b.w-from.x,roomY=up?from.y-b.y:b.y+b.h-from.y;
+        if(ratio){if(w/h>ratio)h=w/ratio;else w=h*ratio;}
+        const k=Math.min(1,roomX/w,roomY/h);if(ratio){w*=k;h*=k;}else{w=Math.min(w,roomX);h=Math.min(h,roomY);}
+        w=Math.max(1,w);h=Math.max(1,h);return {x:left?from.x-w:from.x,y:up?from.y-h:from.y,w,h};
     }
     /* 橡皮擦：只擦畫筆（pen）的筆跡。擦到中間的筆畫會分成兩段，各自仍可選取、移動、復原。 */
     const ERASER_SIZE=24;   // 螢幕上的直徑（像素）；放大圖片就能擦得更細
@@ -11947,9 +12207,10 @@ const noteImageStudio = (() => {
             if(event.shiftKey&&(document.activeElement===first||!el('noteImageEditModal').contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}return;
         }
         if(event.target===el('studio-text-editor')){if(event.key==='Escape'){event.preventDefault();finishText(true);}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();finishText();el('studio-artboard').focus();}return;}
-        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
+        if(event.key==='Escape'){event.preventDefault();if(closePops())return;if(!el('studio-discard').hidden){el('studio-discard').hidden=true;el('studio-artboard').focus({preventScroll:true});return;}if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(s.tool==='crop')cancelCrop();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
         if(s.imageCrop){if(event.key==='Enter'&&!inputTarget(event.target)){event.preventDefault();void action('crop-apply');}return;}
         if(inputTarget(event.target))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
+        if(s.tool==='crop'&&event.key==='Enter'&&!mod){event.preventDefault();void action('finish-crop');return;}
         if(mod&&(key==='c'||key==='v'||key==='x'))return;
         if(mod&&key==='z'){event.preventDefault();void action(event.shiftKey?'redo':'undo');}else if(mod&&key==='y'){event.preventDefault();void action('redo');}
         else if(mod&&key==='d'){event.preventDefault();void action('duplicate');}else if(mod&&key==='g'){event.preventDefault();void action(event.shiftKey?'ungroup':'group');}
@@ -11968,9 +12229,9 @@ const noteImageStudio = (() => {
     document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInteraction();});
     async function openImageCrop(){
         const s=session,o=selected()[0];if(!s?.ready||!o||o.type!=='image'||o.locked)return;
-        const image=s.loaded.get(o.assetId);if(!image)return;finishText();s.imageCrop={id:o.id,assetId:o.assetId,rect:{...o.crop},image,drag:null};el('studio-image-ratio').value='0';el('studio-image-crop-panel').hidden=false;el('noteImageEditModal').classList.add('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=true;drawImageCrop();el('studio-crop-preview').focus();
+        const image=s.loaded.get(o.assetId);if(!image)return;finishText();s.imageCrop={id:o.id,assetId:o.assetId,rect:{...o.crop},image,drag:null};el('studio-image-ratio').value='0';el('studio-image-crop-panel').hidden=false;el('noteImageEditModal').classList.add('studio-cropping');closePops();for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-bar'))node.inert=true;drawImageCrop();el('studio-crop-preview').focus();
     }
-    function closeImageCrop(){if(session)session.imageCrop=null;el('studio-image-crop-panel').hidden=true;el('noteImageEditModal').classList.remove('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=false;el('studio-artboard').focus({preventScroll:true});}
+    function closeImageCrop(){if(session)session.imageCrop=null;el('studio-image-crop-panel').hidden=true;el('noteImageEditModal').classList.remove('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-bar'))node.inert=false;el('studio-artboard').focus({preventScroll:true});}
     function drawImageCrop(){
         const s=session,c=s?.imageCrop;if(!c)return;const canvas=el('studio-crop-preview'),ctx=canvas.getContext('2d'),a=s.doc.assets[c.assetId],scale=Math.min((canvas.width-24)/a.w,(canvas.height-24)/a.h),x=(canvas.width-a.w*scale)/2,y=(canvas.height-a.h*scale)/2;
         c.view={scale,x,y};ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#e2e8f0';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(c.image,x,y,a.w*scale,a.h*scale);
@@ -11991,7 +12252,7 @@ const noteImageStudio = (() => {
         return {src,metadata:{v:4,sourceKey:s.originalKey,storedKey:noteImageStorage.sourceKey(s.original),w:s.w,h:s.h,doc:d}};
     }
     async function apply(){
-        const s=session;if(!s?.ready||s.busy)return;finishText();cancelGesture();if(snapshot()===s.initial&&!s.needsTextMigration&&!/^https?:/i.test(s.source)){close(true);return;}s.busy=true;update();message('正在校驗並產生可再次編輯的圖片…');
+        const s=session;if(!s?.ready||s.busy)return;if(s.imageCrop){void action('crop-apply');return;}finishText();cancelGesture();closePops();if(s.tool==='crop')setTool('select');if(snapshot()===s.initial&&!s.needsTextMigration&&!/^https?:/i.test(s.source)){close(true);return;}s.busy=true;update();message('正在放回筆記…',true);
         try{
             const {src,metadata}=await packageImage();if(session!==s)return;
             if(s.target.image){
@@ -12002,7 +12263,7 @@ const noteImageStudio = (() => {
                 if(currentPastedImages[s.target.gallery]!==s.source)throw Error('原圖片順序已變更，請重新開啟');const key=noteImageStorage.galleryKey(src);currentPastedImages[s.target.gallery]=src;currentGalleryImageEdits[key]=metadata;renderPreviewGrid();
             }
             close(true);
-        }catch(error){if(session===s){el('noteModal').inert=true;s.busy=false;update();message('套用未完成：'+error.message+'。原筆記與編輯草稿仍保留。');}}
+        }catch(error){if(session===s){el('noteModal').inert=true;s.busy=false;update();message('沒有放回筆記：'+error.message+'。原筆記與編輯草稿仍保留。',true);}}
     }
     async function exportImage(type){
         const s=session;if(!s?.ready||s.busy)return;finishText();s.busy=true;update();
@@ -12018,13 +12279,13 @@ const noteImageStudio = (() => {
         const s=session;if(!s?.ready)return null;const initial=JSON.parse(s.initial),used=new Set([...Object.keys(s.doc.assets),...Object.keys(initial.assets)]);
         return {studioVersion:4,source:s.original,sourceKey:s.originalKey,doc:M.copy(s.doc),initial,textLayoutUpgrade:!!s.needsTextMigration,images:Object.fromEntries([...used].filter(id=>id!=='original'&&s.sources[id]).map(id=>[id,s.sources[id]])),imageIndex:s.target.image?[...el('modal-text').querySelectorAll('img[data-inline-image="1"]')].indexOf(s.target.image):null,gallery:s.target.gallery??null};
     }
-    return {open,close,isOpen,identity,exportDraft};
+    return {open,close,isOpen,identity,exportDraft,apply};
 })();
 
 const noteImageEditor={
     open:noteImageStudio.open,close:noteImageStudio.close,isOpen:noteImageStudio.isOpen,
     galleryKey:noteImageStorage.galleryKey,galleryData:noteImageStorage.galleryData,
-    imageIdentity:noteImageStudio.identity,sourceKey:noteImageStorage.sourceKey,
+    apply:noteImageStudio.apply,imageIdentity:noteImageStudio.identity,sourceKey:noteImageStorage.sourceKey,
     compactPayload:noteImageStorage.compactPayload,exportDraft:noteImageStudio.exportDraft
 };
 
@@ -12051,14 +12312,15 @@ const noteImageEditor={
 }());
 
 /* Source: 94-image-viewer.js */
-/* One cancellable viewing session owns loading, zooming and pointer capture. */
+/* One cancellable viewing session owns loading, zooming and pointer capture. Opened from a note (`image`): the other pictures of that note are one
+ * step away (not those inside a closed 摺疊區: that may be the answer), and 標記 goes straight to 圖片編輯 (noteQuickMark below). */
 const noteImageViewer=(()=>{
     let initialized=false,sequence=0,frame=0,active=null,lastSource='',lastSize=null;
     const el=id=>document.getElementById(id),clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
     function init(){
         if(initialized)return;initialized=true;const root=el('imageViewer'),viewport=el('image-viewer-viewport');
         root.addEventListener('click',event=>{
-            if(event.target.closest('[data-viewer-action="close"]'))return close();
+            const press=event.target.closest('[data-viewer-action]')?.dataset.viewerAction;if(press==='close')return close();if(press==='previous'||press==='next')return step(press==='next'?1:-1);if(press==='mark')return void mark();
             if(!active||active.ignoreBackdropClick)return;
             const background=event.target===root||event.target===viewport||event.target.classList.contains('image-viewer-content');
             if(background){const r=el('image-viewer-img').getBoundingClientRect(),overImage=active.ready&&event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom;if(!overImage)close();}
@@ -12070,6 +12332,8 @@ const noteImageViewer=(()=>{
             if(!active)return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();return;}
             if(event.key==='Tab'){const nodes=[...root.querySelectorAll('button:not(:disabled),[tabindex="0"]')].filter(n=>n.getClientRects().length),first=nodes[0],last=nodes.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}return;}
             if(event.ctrlKey||event.metaKey||event.altKey||event.isComposing)return;
+            if(['a','A','d','D'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();step(event.key.toLowerCase()==='d'?1:-1);return;}
+            if(['ArrowLeft','ArrowRight'].includes(event.key)&&active.list.length>1&&(!active.ready||active.w*active.scale<=active.view.w)){event.preventDefault();event.stopImmediatePropagation();step(event.key==='ArrowRight'?1:-1);return;}
             if(['+','=','-','0','f','F','ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();if(!active.ready)return;
                 if(event.key==='+'||event.key==='=')zoomBy(1.25);else if(event.key==='-')zoomBy(.8);else if(event.key==='0')zoomTo(1);else if(event.key.toLowerCase()==='f')fit();else if(event.key.startsWith('Arrow')){active.x+=event.key==='ArrowLeft'?60:event.key==='ArrowRight'?-60:0;active.y+=event.key==='ArrowUp'?60:event.key==='ArrowDown'?-60:0;bound();schedule();}}
         },true);
@@ -12084,16 +12348,43 @@ const noteImageViewer=(()=>{
     function zoomBy(factor,x,y){if(active?.ready)zoomTo(active.scale*factor,x,y);}
     function releasePointers(){const s=active;if(!s)return;const viewport=el('image-viewer-viewport'),ids=[...s.pointers.keys()];s.pointers.clear();s.drag=null;s.pinch=null;viewport.classList.remove('viewer-dragging');for(const id of ids)try{if(viewport.hasPointerCapture(id))viewport.releasePointerCapture(id);}catch(_){} }
     function pointerDown(event){const s=active;if(!s?.ready||event.button!==0)return;event.preventDefault();const v=el('image-viewer-viewport');v.focus({preventScroll:true});if(!s.pointers.size)s.ignoreBackdropClick=false;s.pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});try{v.setPointerCapture(event.pointerId);}catch(_){}
-        if(s.pointers.size===2){s.ignoreBackdropClick=true;const p=[...s.pointers.values()];s.pinch={distance:Math.hypot(p[1].x-p[0].x,p[1].y-p[0].y),x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2};s.drag=null;}else if(s.pointers.size===1){s.drag={id:event.pointerId,x:event.clientX,y:event.clientY,tx:s.x,ty:s.y};v.classList.add('viewer-dragging');}}
+        if(s.pointers.size===2){s.swipe=null;s.ignoreBackdropClick=true;const p=[...s.pointers.values()];s.pinch={distance:Math.hypot(p[1].x-p[0].x,p[1].y-p[0].y),x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2};s.drag=null;}else if(s.pointers.size===1){s.swipe=event.pointerType==='touch'&&s.w*s.scale<=s.view.w+1?{x:event.clientX,y:event.clientY,at:performance.now()}:null;s.drag={id:event.pointerId,x:event.clientX,y:event.clientY,tx:s.x,ty:s.y};v.classList.add('viewer-dragging');}}
     function pointerMove(event){const s=active;if(!s?.ready||!s.pointers.has(event.pointerId))return;if(event.pointerType==='mouse'&&!(event.buttons&1)){releasePointers();return;}event.preventDefault();s.pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
         if(s.pinch&&s.pointers.size>=2){const p=[...s.pointers.values()],distance=Math.hypot(p[1].x-p[0].x,p[1].y-p[0].y),x=(p[0].x+p[1].x)/2,y=(p[0].y+p[1].y)/2;zoomBy(distance/(s.pinch.distance||1),x,y);s.x+=x-s.pinch.x;s.y+=y-s.pinch.y;s.pinch={distance,x,y};bound();schedule();}
         else if(s.drag?.id===event.pointerId){if(Math.hypot(event.clientX-s.drag.x,event.clientY-s.drag.y)>6)s.ignoreBackdropClick=true;s.x=s.drag.tx+event.clientX-s.drag.x;s.y=s.drag.ty+event.clientY-s.drag.y;s.fitted=false;bound();schedule();}}
-    function pointerEnd(event){const s=active;if(!s?.pointers.has(event.pointerId))return;releasePointers();}
+    function pointerEnd(event){
+        const s=active;if(!s?.pointers.has(event.pointerId))return;const swipe=event.type==='pointerup'?s.swipe:null,dx=swipe?event.clientX-swipe.x:0;s.swipe=null;releasePointers();
+        if(swipe&&Math.abs(dx)>55&&Math.abs(event.clientY-swipe.y)<Math.abs(dx)*.6&&performance.now()-swipe.at<700)step(dx<0?1:-1);
+    }
+    /* ---------- the other pictures of the note ---------- */
+    const PICTURES='.note-text img.inline-note-image, .note-text .inline-note-image img, .note-text img[data-cloud-asset], .note-text img[data-cloud-original], .note-image-frame[data-view-src]';
+    function around(image){
+        const item=image?.closest?.('.note-item[data-id]');if(!item)return [];
+        const shown=[...item.querySelectorAll(PICTURES)].filter((node,i,all)=>all.indexOf(node)===i&&!node.closest('details:not([open])'));return shown.includes(image)?shown:[image];
+    }
+    function step(by){
+        const s=active;if(!s||s.list.length<2)return;const next=s.list[(s.index+by+s.list.length)%s.list.length];if(!next?.isConnected)return;
+        void open(()=>notePersistence.renderedImageSource(next),{image:next,keep:true});
+    }
+    function controls(s){
+        const root=el('imageViewer'),many=s.list.length>1;
+        for(const node of root.querySelectorAll('.image-viewer-step'))node.hidden=!many;
+        el('image-viewer-count').hidden=!many;el('image-viewer-count').textContent=many?s.index+1+'／'+s.list.length:'';
+        root.querySelector('[data-viewer-action="mark"]').hidden=!s.image||!noteQuickMark.allowed(s.image);
+    }
+    async function mark(){const image=active?.image;if(image)await noteQuickMark.start(image);}
+    /* The next picture is read ahead, so going on is immediate. */
+    function readAhead(s){
+        if(s.list.length<2||navigator.connection?.saveData)return;const next=s.list[(s.index+1)%s.list.length],picture=next.matches('img')?next:next.querySelector('img'),id=picture?.dataset.cloudOriginal||picture?.dataset.cloudAsset;
+        if(id)setTimeout(()=>{if(active===s)void window.noteDriveCloud?.ensureAsset(id,undefined,10).catch(()=>{});},250);
+    }
     function message(value){el('image-viewer-message').textContent=value;el('image-viewer-message').hidden=!value;}
-    async function open(source){
-        init();const root=el('imageViewer'),image=el('image-viewer-img'),previous=active?.focus||document.activeElement;close(false);
-        const s=active={id:++sequence,ready:false,w:0,h:0,scale:1,x:0,y:0,fitted:true,view:null,pointers:new Map(),drag:null,pinch:null,ignoreBackdropClick:false,abort:new AbortController(),focus:previous};
-        root.hidden=false;root.classList.add('active');root.setAttribute('aria-busy','true');image.hidden=true;message('正在讀取原圖…');root.querySelector('[data-viewer-action="close"]').focus({preventScroll:true});
+    async function open(source,{image:from=null,keep=false}={}){
+        init();const root=el('imageViewer'),image=el('image-viewer-img'),previous=active?.focus||document.activeElement,going=keep&&!!active?.ready;if(going)leave();else close(false);
+        const s=active={id:++sequence,ready:false,w:0,h:0,scale:1,x:0,y:0,fitted:true,view:null,pointers:new Map(),drag:null,pinch:null,ignoreBackdropClick:false,abort:new AbortController(),focus:previous,image:from,list:around(from),swipe:null};s.index=Math.max(0,s.list.indexOf(from));
+        root.hidden=false;root.classList.add('active');root.setAttribute('aria-busy','true');controls(s);
+        // Going on to the next picture: the one before stays until the next is there, nothing flashes.
+        const wait=()=>{if(active===s&&!s.ready){image.hidden=true;message('正在讀取原圖…');}};if(going)setTimeout(wait,600);else{wait();root.querySelector('[data-viewer-action="close"]').focus({preventScroll:true});}
         const editorRequest=noteOpenRequest,fromEditor=el('noteModal').classList.contains('active');let timer,abort;
         try{
             const cancelled=new Promise((_,reject)=>{abort=()=>reject(Error('已取消圖片載入'));s.abort.signal.addEventListener('abort',abort,{once:true});}),timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('原圖讀取逾時，請關閉後重試')),30000);});
@@ -12101,12 +12392,50 @@ const noteImageViewer=(()=>{
             if(active!==s)return;if(fromEditor&&(editorRequest!==noteOpenRequest||!el('noteModal').classList.contains('active'))){close();return;}if(!full)throw Error('這張原圖目前無法讀取，請稍後重試');
             let size=lastSource===full&&image.complete&&image.naturalWidth?lastSize:null;
             if(!size){const decoded=new Image();decoded.decoding='async';decoded.src=full;await Promise.race([noteImageReady(decoded),cancelled,timeout]);size={w:decoded.naturalWidth,h:decoded.naturalHeight};}
-            if(active!==s)return;if(fromEditor&&(editorRequest!==noteOpenRequest||!el('noteModal').classList.contains('active'))){close();return;}if(!size?.w||!size?.h)throw Error('圖片尺寸無效');if(lastSource!==full)image.src=full;lastSource=full;lastSize=size;s.w=size.w;s.h=size.h;s.ready=true;image.style.width=s.w+'px';image.style.height=s.h+'px';image.hidden=false;message('');root.removeAttribute('aria-busy');fit();
-        }catch(error){if(active===s){root.removeAttribute('aria-busy');message(error.message+'；筆記與原圖仍保留。');}}
+            if(active!==s)return;if(fromEditor&&(editorRequest!==noteOpenRequest||!el('noteModal').classList.contains('active'))){close();return;}if(!size?.w||!size?.h)throw Error('圖片尺寸無效');if(lastSource!==full)image.src=full;lastSource=full;lastSize=size;s.w=size.w;s.h=size.h;s.ready=true;image.style.width=s.w+'px';image.style.height=s.h+'px';image.hidden=false;message('');root.removeAttribute('aria-busy');fit();paint();readAhead(s);
+        }catch(error){if(active===s){root.removeAttribute('aria-busy');image.hidden=true;message(error.message+'；筆記與原圖仍保留。');}}
         finally{clearTimeout(timer);if(abort)s.abort.signal.removeEventListener('abort',abort);}
     }
-    function close(restoreFocus=true){const s=active;releasePointers();active=null;sequence++;cancelAnimationFrame(frame);frame=0;s?.abort.abort();const root=el('imageViewer');if(root){root.classList.remove('active');root.hidden=true;root.removeAttribute('aria-busy');}if(restoreFocus&&s?.focus?.isConnected&&!root?.contains(s.focus))s.focus.focus?.({preventScroll:true});}
-    return {open,close};
+    function leave(){const s=active;releasePointers();active=null;sequence++;cancelAnimationFrame(frame);frame=0;s?.abort.abort();return s;}
+    function close(restoreFocus=true){const s=leave();const root=el('imageViewer');if(root){root.classList.remove('active');root.hidden=true;root.removeAttribute('aria-busy');}if(restoreFocus&&s?.focus?.isConnected&&!root?.contains(s.focus))s.focus.focus?.({preventScroll:true});}
+    return {open,close,isOpen:()=>!!active};
+})();
+
+/* 看大圖 → 標記 (v68): straight from reading to 圖片編輯 and back, without the note's editor in between. Behind the curtain it is still the normal
+ * way: the note is opened for editing (kept out of sight), the picture is edited there, and 完成 saves and closes the note, so 復原 of the
+ * version, 編輯紀錄 and joining with other devices work as always. Afterwards the picture stands where it stood. */
+const noteQuickMark=(()=>{
+    'use strict';
+    const HIDE='note-quick-mark',pictureOf=node=>node?.matches?.('img')?node:node?.querySelector('img');
+    const idOf=image=>image.dataset.cloudOriginal||image.dataset.cloudAsset||(image.getAttribute('src')||'').replace(/^note-local-asset:/,'');
+    let running=false;
+    const allowed=node=>!!node?.closest?.('.note-text')&&!isPreviewMode&&!noteDriveServer.isReadOnly()&&!document.getElementById('noteModal').classList.contains('active');
+    async function start(node){
+        const image=pictureOf(node),item=image?.closest('.note-item[data-id]');if(running||!item||!allowed(node))return;running=true;
+        const id=item.dataset.id,all=[...item.querySelectorAll('.note-text img')],index=all.indexOf(image),key=idOf(image),turn=all.slice(0,index).filter(other=>idOf(other)===key).length;
+        const top=image.getBoundingClientRect().top,folds=noteFolds.readingState(),page=document.documentElement;
+        const finish=()=>{
+            running=false;if(document.getElementById('noteModal').classList.contains('active'))closeModal();
+            page.classList.remove(HIDE);back(id,index,top,folds);
+        };
+        page.classList.add(HIDE);
+        try{
+            await openEditModal(id);const editor=document.getElementById('modal-text');
+            const same=document.getElementById('noteModal').classList.contains('active')&&editingNoteId===id?[...editor.querySelectorAll('img')].filter(other=>idOf(other)===key):[];
+            if(!same.length)throw new Error('picture');
+            let opened=false;
+            await noteImageEditor.open({image:same[turn]||same[0],shown:()=>{opened=true;noteImageViewer.close(false);},closed:finish});
+            if(!opened)throw new Error('studio');
+        }catch(_){if(running){finish();showPreviewModeToast('這張圖片暫時打不開，請稍後再試一次。');}}
+    }
+    function back(id,index,top,folds){
+        const find=()=>{const item=findRenderedNoteElement(id);return item&&{item,image:item.querySelectorAll('.note-text img')[index]};};
+        const now=find();if(!now?.image)return;
+        noteFolds.reopen(folds);noteLong.finish();const session=++savedNoteFocusSession;   // (takes the place of the usual going back to the edited line)
+        const settle=()=>{const at=session===savedNoteFocusSession&&find()?.image;if(!at)return;const delta=at.getBoundingClientRect().top-top;if(Math.abs(delta)>1)window.scrollTo({top:Math.max(0,scrollY+delta),behavior:'instant'});};
+        settle();setTimeout(settle,120);setTimeout(settle,450);
+    }
+    return {start,allowed,isRunning:()=>running};
 })();
 
 /* Source: 95-note-keyboard.js */

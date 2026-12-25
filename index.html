@@ -13,11 +13,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="藥學筆記">
 <title>藥學筆記雲端</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-25-pages-v67">
-<link rel="stylesheet" href="css/icons.css?v=2026-12-25-pages-v67">
-<link rel="stylesheet" href="css/site.css?v=2026-12-25-pages-v67">
-<link rel="stylesheet" href="css/theme.css?v=2026-12-25-pages-v67">
-<link rel="stylesheet" href="css/ask.css?v=2026-12-25-pages-v67">
+<link rel="stylesheet" href="css/app.css?v=2026-12-25-pages-v68">
+<link rel="stylesheet" href="css/icons.css?v=2026-12-25-pages-v68">
+<link rel="stylesheet" href="css/site.css?v=2026-12-25-pages-v68">
+<link rel="stylesheet" href="css/theme.css?v=2026-12-25-pages-v68">
+<link rel="stylesheet" href="css/ask.css?v=2026-12-25-pages-v68">
 <script>/* apply the saved light/dark choice before the page draws */try{var c=localStorage.getItem('nd-theme')||'light';document.documentElement.dataset.theme=(c==='dark'||(c==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))?'dark':'light';var z=localStorage.getItem('nd-reading-zoom'),l=localStorage.getItem('nd-reading-line'),d=document.documentElement;if(z&&z!=='1'){d.dataset.readingZoom=z;d.style.setProperty('--reading-zoom',z);}if(l&&l!=='normal')d.dataset.readingLine=l;}catch(e){}
 try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 </head>
@@ -494,15 +494,18 @@ try{localStorage.removeItem('nd-font-first');}catch(e){}</script>
 <div class="modal-overlay" id="imageViewer" role="dialog" aria-modal="true" aria-label="圖片檢視" hidden>
     <div class="image-viewer-content">
         <div id="image-viewer-viewport" tabindex="0" aria-label="圖片，滾輪縮放、拖曳移動，Esc 關閉"><img id="image-viewer-img" alt="放大圖片" decoding="async" draggable="false" hidden><div id="image-viewer-message" role="status" aria-live="polite" hidden></div></div>
-        <button class="image-viewer-close" type="button" data-viewer-action="close" aria-label="關閉圖片">×</button>
+        <button class="image-viewer-step image-viewer-previous" type="button" data-viewer-action="previous" aria-label="上一張圖片" title="上一張（A 或 ←）" hidden><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+        <button class="image-viewer-step image-viewer-next" type="button" data-viewer-action="next" aria-label="下一張圖片" title="下一張（D 或 →）" hidden><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+        <div class="image-viewer-count" id="image-viewer-count" hidden></div>
+        <div class="image-viewer-top"><button class="image-viewer-mark" type="button" data-viewer-action="mark" title="直接在這張圖上畫記，完成後回到這裡" hidden><i class="fas fa-pen" aria-hidden="true"></i>標記</button><button class="image-viewer-close" type="button" data-viewer-action="close" aria-label="關閉圖片">×</button></div>
     </div>
 </div>
 
-<script src="js/config.js?v=2026-12-25-pages-v67"></script>
-<script src="js/auth.js?v=2026-12-25-pages-v67"></script>
-<script src="js/drive-server.js?v=2026-12-25-pages-v67"></script>
-<script src="js/keep-login.js?v=2026-12-25-pages-v67"></script>
-<script src="js/ask-box.js?v=2026-12-25-pages-v67"></script>
-<script src="js/boot.js?v=2026-12-25-pages-v67"></script>
+<script src="js/config.js?v=2026-12-25-pages-v68"></script>
+<script src="js/auth.js?v=2026-12-25-pages-v68"></script>
+<script src="js/drive-server.js?v=2026-12-25-pages-v68"></script>
+<script src="js/keep-login.js?v=2026-12-25-pages-v68"></script>
+<script src="js/ask-box.js?v=2026-12-25-pages-v68"></script>
+<script src="js/boot.js?v=2026-12-25-pages-v68"></script>
 </body>
 </html>

@@ -169,6 +169,16 @@ const noteFolds = (() => {
         if (shown?.length === mine.length) shown.forEach((details, i) => mine[i].classList.toggle(OPEN, details.open));
     }
 
+    /* Reading: which folds are open on the screen, and the same again after the note was drawn anew (v68: a few seconds after a picture was edited the
+       finished save redraws the note, and what he had unfolded was closed again). By title and turn, so an edited note works, too. */
+    const readerFolds = item => {const seen = new Map(); return [...item.querySelectorAll('.note-text details')].map(fold => {const name = fold.querySelector(':scope > summary')?.textContent.trim() || '', turn = seen.get(name) || 0; seen.set(name, turn + 1); return [name + '\n' + turn, fold];});};
+    function readingState() {
+        const open = new Map();
+        for (const fold of document.querySelectorAll('#note-list .note-text details[open]')) {const item = fold.closest('.note-item[data-id]'); if (item && !open.has(item.dataset.id)) open.set(item.dataset.id, new Set(readerFolds(item).filter(([, f]) => f.open).map(([name]) => name)));}
+        return open;
+    }
+    function reopen(state) {for (const [id, names] of state) {const item = findRenderedNoteElement(id); if (item) for (const [name, fold] of readerFolds(item)) if (names.has(name) && !fold.open) fold.open = true;}}
+
     /* ---------- keeping the shape (after pasting, deleting across the edge, list buttons …) ---------- */
     function prepare() {
         const root = editor(); if (!root) return;
@@ -603,7 +613,7 @@ const noteFolds = (() => {
         window.addEventListener('resize', () => {if (current) placeTools();});
         new MutationObserver(() => {if (!modal.classList.contains('active') && !tools.hidden) {tools.hidden = true; current = null;}}).observe(modal, {attributes: true, attributeFilter: ['class']});
     }
-    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, insert, setOpen, itemFold, makeList, unlist, shift, retag};
+    return {start, toEditor, toSaved, html, prepare, repair, reveal, state, restoreState, matchReading, readingState, reopen, insert, setOpen, itemFold, makeList, unlist, shift, retag};
 })();
 function insertNoteFold() {noteFolds.insert();}
 noteFolds.start();

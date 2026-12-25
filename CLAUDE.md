@@ -117,6 +117,14 @@
   column; phone = a row of its own on top of the toolbar. The list of tools and their names (`TOOLS`) is also what the right-click
   bar shows. Tables have no controls of their own in the editor any more; `bindNoteTableElement` keeps a WeakSet, not an attribute
   (undo puts back copies, whose tools were dead before v56). Tests: the "pictures and tables" block of `test/quick-menu.js`.
+- 圖片編輯 (v68; `92-image-studio.js` = logic, `91-studio-ui.js` = what stands where, `91-image-studio-model.js` = the document). One row on top, everything else is the picture; what stands in the row was counted in his own
+  530 marked pictures (12/2025: pen 615, text 502, box 433, highlighter 299, line 7, arrow 2, circle 0; dashes, italics, fonts, fill, groups, flips, brightness: never), the rest is behind ⋯ and in 進階調整: do not
+  put more into the row. Phone: the same row split up by CSS grid (`.studio-bar {display: contents}`). Right click on the picture = `#studio-menu` (`openMenu`: beside the mark, never on it; stays open; second
+  right click closes). Front side button = `apply()`. Sizes are kept as a part of the picture's longer side (`nd-studio-style`), the highlighter keeps its own colour. After drawing nothing is selected, so the
+  next colour does not change the last mark. 直線 becomes level within 12 screen points (Ctrl = not). 裁切: `cropBefore` … `endCrop` = one undo step; Esc = `cancelCrop`. Messages float (`#studio-status`), nothing moves the picture.
+- 看大圖 (`94-image-viewer.js`, v68): ← → / A D / swipe = other pictures of the same note (not those in closed folds). 標記 = `noteQuickMark`: opens the note's editor out of sight (`html.note-quick-mark`), then 圖片編輯, then
+  saves and closes the normal way and puts the picture back at the same height. Words typed on pictures (`81-picture-words.js`): read from the editing data once, list in Drive `nd-picture-words-<book>.json` (derived, can be
+  deleted), used by `noteImageSearch.text`. `noteFolds.readingState()/reopen()`: open folds stay open when a finished save redraws the note. Test for all of this: `node test/harness.mjs test/picture-editor.js` (all must PASS).
 - 小鍵盤 (`src/app/95-note-keyboard.js`, right-click twice; rebuilt in v57): one row of tabs, 我的 = pins (fixed places) + recent, no
   scrolling, every symbol in one place only (Δ excepted). Pins: Drive root file `nd-keyboard-pins.json` (per entry the newer
   pin/removal wins, one order list; copy in localStorage `nd-keyboard-pins`), recent: `nd-keyboard-recent.json`. The 自訂 symbols of
@@ -214,7 +222,8 @@
   Markdown signs (`**`, `|---|`) converted or dark backgrounds of copied text removed: leave those alone.
   `45-note-merge.js` joins tables row by row and falls back to a clash when the grid would break.
   Paste goes into a table only when the caret is in a cell or cells are selected; `tableSelectionState` is cleared as soon as the
-  caret leaves the table (v58: a table pasted below used to overwrite the cell used last). Test: `node test/harness.mjs test/table-paste.js`.
+  caret leaves the table (v58: a table pasted below used to overwrite the cell used last). Words (picture, second table) around a table do not fit into cells: all of it goes below the table (v68,
+  `pasteHoldsMoreThanOneTable`; the words were lost before). Test: `node test/harness.mjs test/table-paste.js`.
 
 ## Every release (the owner asked for this)
 1. Add a changelog entry for the new version at the top of `assets/manual.json` → `changelog`

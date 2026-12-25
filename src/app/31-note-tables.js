@@ -307,6 +307,8 @@ const notePastedTables = (() => {
                 const text = document.createElement('span'); text.innerHTML = cellHtml(table.rows[0].cells[0]); table.replaceWith(...text.childNodes); blocks.touched = true; continue;
             }
             const made = block(table); if (!made) continue;
+            // The title some pages put on a table (<caption>) stays, as a line above it.
+            if (table.caption?.textContent.trim()) {const title = document.createElement('div'); title.innerHTML = cellHtml(table.caption); table.before(title);}
             const line = document.createElement('div'); line.textContent = MARK(blocks.length); blocks.push(made); table.replaceWith(line);
         }
         if (!blocks.length && !blocks.touched) return null;

@@ -716,6 +716,30 @@
         };
     }
 
+    function pasteHoldsMoreThanOneTable(clipboardData) {
+        const html = clipboardData.getData('text/html'); if (!/<table/i.test(html)) return false;
+        const box = document.createElement('template'); box.innerHTML = noteSafeContent.html(html);
+        const tables = [...box.content.querySelectorAll('table')].filter(table => !table.parentElement?.closest('table')); if (!tables.length) return false;
+        if (tables.length > 1) return true;
+        tables[0].remove();
+        return !!box.content.textContent.replace(/[\s\u00a0\u200B\uFEFF]/g, '') || !!box.content.querySelector('img,[data-note-math]');
+    }
+    // The caret in the line under the table of this cell (an empty one is used, otherwise a new one is made).
+    function placeCaretBelowTable(cell) {
+        const wrapper = cell.closest('[data-note-table="1"]'), editor = document.getElementById('modal-text');
+        clearTableCellSelection();
+        let line = wrapper.nextSibling;
+        while (line?.nodeType === 3 && !line.data.trim()) line = line.nextSibling;
+        if (!(line?.nodeType === 1 && /^(DIV|P)$/.test(line.tagName) && !line.matches('[data-note-table],.note-fold') && !line.textContent.replace(/[\s\u200B\uFEFF]/g, '') && !line.querySelector('img,[data-note-table],[data-note-math],hr'))) {
+            line = document.createElement('div'); line.innerHTML = '<br>'; wrapper.after(line);
+        }
+        editor.focus({preventScroll: true});
+        const range = document.createRange(); range.selectNodeContents(line); range.collapse(true);
+        const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        savedEditorRange = range.cloneRange();
+        showPreviewModeToast('格子裡放不下「文字＋表格」，整段貼在這張表格下面了');
+    }
+
     function ensureTableSizeForPaste(wrapper, requiredRows, requiredCols) {
         const table = wrapper.querySelector('table');
 
@@ -1911,7 +1935,12 @@
                 : null
         );
 
-        if (targetCell) {
+        // Words (or a picture, or a second table) around a pasted table do not fit into cells: until v67 they were lost and the cells
+        // overwritten. All of it goes below the table instead, the cells stay as they are.
+        const below = !!targetCell && pasteHoldsMoreThanOneTable(clipboardData);
+        if (below) placeCaretBelowTable(targetCell);
+
+        if (targetCell && !below) {
             const extracted = extractClipboardTableMatrix(clipboardData);
             const selectedCells = getSelectedTableCells();
 

@@ -215,7 +215,7 @@ try {
     await page.waitForFunction(() => document.getElementById('noteModal').classList.contains('active'));
     await page.waitForTimeout(800);
     await page.evaluate(() => {const img = document.querySelector('#modal-text img'); const wrapper = img.closest('[data-inline-image-wrapper],.inline-image-wrapper') || img; noteImageEditor.open({image: wrapper});});
-    await page.waitForFunction(() => noteImageEditor.isOpen() && !document.querySelector('#noteImageEditModal [data-studio-tool="rect"]').disabled, null, {timeout: 20000});
+    await page.waitForFunction(() => noteImageEditor.isOpen() && !document.querySelector('#noteImageEditModal .studio-tools [data-studio-tool="rect"]').disabled, null, {timeout: 20000});
     await page.waitForTimeout(800);
     await page.click('#noteImageEditModal [data-studio-tool="rect"]');
     const box = await page.locator('#studio-viewport').boundingBox();
@@ -239,25 +239,12 @@ try {
         await drag(box.width * .9, box.height * .15, box.width * .6, box.height * .05);
         const s1 = await scroll(), c1 = await count();
         check(noHand && (s1[0] !== s0[0] || s1[1] !== s0[1]) && c1 === c0, 'no 移動 button; dragging the empty photo moves the view (zoomed by the wheel) and draws nothing: ' + JSON.stringify({s0, s1, c0, c1}));
-        // Shapes share one button: ▾ menu, and A / L / E keys update it.
-        const main = () => page.evaluate(() => {const b = document.querySelector('#noteImageEditModal [data-studio-shape-main]'); return b.dataset.studioTool + ':' + b.getAttribute('aria-pressed');});
-        const m0 = await main();
-        await page.click('#noteImageEditModal [data-studio-shape-more]');
-        await page.click('#noteImageEditModal [data-studio-shape="ellipse"]');
-        const m1 = await main();
-        const rectAlone = await page.evaluate(() => !!document.querySelector('#noteImageEditModal .studio-tools > [data-studio-tool="rect"]'));
-        check(m0.startsWith('arrow') && m1 === 'ellipse:true' && rectAlone, 'line/arrow/ellipse share one button (▾ menu); 方框 stays separate: ' + [m0, m1].join(' → '));
-        // W / S move up / down the tool column; the old letter keys do nothing now.
+        // W / S go through the tools of the row (v68: 直線 has its own button; 箭頭 and 圓形 are behind ⋯); the old letter keys do nothing.
         const pressed = () => page.evaluate(() => document.querySelector('#noteImageEditModal .studio-tools [data-studio-tool][aria-pressed="true"]')?.dataset.studioTool);
-        const seq = [];
-        await page.keyboard.press('s'); seq.push(await pressed());
-        await page.keyboard.press('w'); seq.push(await pressed());
-        await page.keyboard.press('w'); seq.push(await pressed());
-        await page.keyboard.press('v'); seq.push(await pressed());
-        for (let i = 0; i < 3; i++) await page.keyboard.press('w');
-        seq.push(await pressed());
-        await page.keyboard.press('w'); seq.push(await pressed());
-        check(seq.join(',') === 'highlight,ellipse,rect,rect,pen,select', 'W/S step through the tools (橡皮擦 after 畫筆), V no longer switches: ' + seq.join(','));
+        const seq = [await pressed()];
+        for (const key of ['s', 's', 's', 'w', 'v', 'w', 'w', 'w']) {await page.keyboard.press(key); seq.push(await pressed());}
+        check(seq.join(',') === 'select,line,pen,rect,pen,pen,line,select,crop', 'W/S step through the tools, V no longer switches: ' + seq.join(','));
+        await page.keyboard.press('Escape');
         await page.keyboard.press('s');
     }
     await page.evaluate(() => noteImageEditor.close(true));
@@ -1100,7 +1087,7 @@ try {
         await page.waitForFunction(() => document.getElementById('noteModal').classList.contains('active'));
         await page.waitForTimeout(800);
         await page.evaluate(() => {const img = document.querySelector('#modal-text img'); const wrapper = img.closest('[data-inline-image-wrapper],.inline-image-wrapper') || img; noteImageEditor.open({image: wrapper});});
-        await page.waitForFunction(() => noteImageEditor.isOpen() && !document.querySelector('#noteImageEditModal [data-studio-tool="pen"]').disabled, null, {timeout: 20000});
+        await page.waitForFunction(() => noteImageEditor.isOpen() && !document.querySelector('#noteImageEditModal .studio-tools [data-studio-tool="pen"]').disabled, null, {timeout: 20000});
         await page.waitForTimeout(800);
         const art = await page.locator('#studio-artboard').boundingBox();
         const stroke = async (x1, y1, x2, y2, steps) => {await page.mouse.move(art.x + x1, art.y + y1); await page.mouse.down(); await page.mouse.move(art.x + x2, art.y + y2, {steps}); await page.mouse.up(); await page.waitForTimeout(250);};

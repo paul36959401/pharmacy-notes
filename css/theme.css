@@ -16,7 +16,7 @@ html[data-theme="dark"] body,
 html[data-theme="dark"] .site-gate {
   background-color: #e3e0db;   /* becomes a soft warm near-black */
 }
-html[data-theme="dark"] :is(img, video, canvas, picture, #studio-scene, .keep-original-colors) {
+html[data-theme="dark"] :is(img, video, canvas, picture, #studio-scene, #studio-text-editor, .nie-swatch, .keep-original-colors) {
   filter: invert(1) hue-rotate(180deg);
 }
 /* Images inside a re-inverted area must not flip twice. */
@@ -525,14 +525,6 @@ body .category-manager-row {grid-template-columns: 130px minmax(130px, 1fr) auto
 @media (max-width: 650px) {body .category-manager-row {grid-template-columns: 110px minmax(100px, 1fr);}}
 
 /* 圖片工作室：直線／箭頭／圓形合成一個按鈕 */
-#noteImageEditModal .studio-shape-group {position: relative; display: flex; flex-direction: column;}
-#noteImageEditModal .studio-shape-group [data-studio-shape-main] {width: 100%;}
-#noteImageEditModal .studio-tools .studio-shape-more {position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; padding: 0; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; font-size: 10px; line-height: 1; color: #475569; gap: 0;}
-#noteImageEditModal .studio-tools .studio-shape-more:hover {background: #f1f5f9;}
-#noteImageEditModal .studio-shape-menu {position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 2px; min-width: 120px; padding: 5px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.15);}
-#noteImageEditModal .studio-shape-menu[hidden] {display: none;}
-#noteImageEditModal .studio-tools .studio-shape-menu button {flex-direction: row; justify-content: flex-start; gap: 8px; padding: 7px 9px; font-size: 13px; border-radius: 7px;}
-#noteImageEditModal .studio-shape-menu kbd {margin-left: auto; color: #94a3b8; font: 600 11px/1 ui-monospace, monospace;}
 
 /* 編輯筆記：復原／重做 */
 #noteModal .editor-history-button {font-size: 18px; font-weight: 700; line-height: 1; color: #334155;}
@@ -1323,3 +1315,116 @@ body {padding-top: 6px;}
 #noteImageEditModal button:hover:not(:disabled) {border-color: #b9d6c7; background: #eaf5ef;}
 #note-table-offer {border-color: #b9d6c7; color: #1f5c45;}
 :is(.note-toolbar-button, .note-star-button, .note-memo-button, #sync-status):focus-visible, #note-search-navigation button:focus-visible {outline-color: #248779;}
+
+/* ---------- 圖片編輯 (v68): one row on top, everything else is the picture (src/app/91-studio-ui.js) ---------- */
+#noteImageEditModal .studio-dialog {background: #f6faf8; color: #30423a;}
+#noteImageEditModal .studio-bar {display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 0; padding: 7px 10px; border-bottom: 1px solid #dce8e1; background: #f6faf8;}
+#noteImageEditModal .studio-group {display: flex; align-items: center; gap: 2px;}
+#noteImageEditModal .studio-group + .studio-group {margin-left: 8px; padding-left: 8px; border-left: 1px solid #dbe6e0;}
+#noteImageEditModal .studio-group.studio-end {margin-left: auto; border-left: 0; gap: 4px;}
+#noteImageEditModal :is(.studio-bar, .studio-menu) button:not(.nie-swatch) {display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: #30423a; font-size: 15px;}
+#noteImageEditModal :is(.studio-bar, .studio-menu) button:not(.nie-swatch):hover:not(:disabled) {background: #e6f0eb;}
+#noteImageEditModal :is(.studio-bar, .studio-menu) button:not(.nie-swatch):is([aria-pressed="true"], .on, [aria-expanded="true"]) {background: #d6ecdf; color: #1f6b45;}
+#noteImageEditModal .studio-bar button.studio-word {width: auto; padding: 0 11px; font-size: 14px;}
+#noteImageEditModal :is(.studio-bar, .studio-float, .studio-crop-panel) button.studio-primary {padding: 0 16px; border: 1px solid #b9dcc8; background: #dcefe5; color: #1f6b45; font-weight: 600;}
+#noteImageEditModal :is(.studio-bar, .studio-float, .studio-crop-panel) button.studio-primary:hover:not(:disabled) {background: #cbe6d7;}
+#noteImageEditModal button.studio-danger:not(:disabled) {color: #b4433c;}
+#noteImageEditModal button.studio-danger:hover:not(:disabled) {background: #fdf0ef;}
+#noteImageEditModal .nie-swatch {width: 24px; height: 24px; flex: 0 0 24px; margin: 0 1px; padding: 0; border: 3px solid #fff; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px #d3ddd8;}
+#noteImageEditModal .nie-swatch:hover:not(:disabled) {border-color: #fff; background: var(--swatch); outline: 2px solid #a9c4b6; outline-offset: 0;}
+#noteImageEditModal .nie-swatch[aria-pressed="true"]:hover:not(:disabled) {outline-color: #2c8a5b;}
+#noteImageEditModal .nie-swatch[aria-pressed="true"] {outline: 2px solid #2c8a5b; outline-offset: 0;}   /* (dark mode takes every shadow away) */
+#noteImageEditModal .studio-size label {display: inline-flex; align-items: center; gap: 4px; margin: 0; color: #5b6b63; font-size: 12px; white-space: nowrap;}
+#noteImageEditModal .studio-size input {width: 40px; height: 28px; padding: 0 2px; border: 1px solid #d5e0da; border-radius: 6px; background: #fff; color: #30423a; font-size: 14px; text-align: center; appearance: textfield; -moz-appearance: textfield;}
+#noteImageEditModal .studio-size input::-webkit-inner-spin-button {display: none;}
+#noteImageEditModal .studio-size input:disabled {opacity: .45;}
+#noteImageEditModal .studio-workspace {position: relative; display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden;}
+#noteImageEditModal .studio-space {padding: 34px;}
+#noteImageEditModal #studio-selection [data-side] {cursor: nwse-resize;}
+#noteImageEditModal #studio-selection :is([data-side="n"], [data-side="s"]) {cursor: ns-resize;}
+#noteImageEditModal #studio-selection :is([data-side="e"], [data-side="w"]) {cursor: ew-resize;}
+#noteImageEditModal #studio-selection :is([data-side="ne"], [data-side="sw"]) {cursor: nesw-resize;}
+/* What floats over the picture never changes its place or size. */
+#noteImageEditModal .studio-float {position: absolute; z-index: 20; bottom: 14px; left: 50%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: max-content; max-width: calc(100% - 20px); padding: 8px 12px; border: 1px solid #d3dcd7; border-radius: 11px; background: #fff; box-shadow: 0 6px 20px rgba(15,23,42,.16); transform: translateX(-50%); font-size: 13px;}
+#noteImageEditModal .studio-float button {height: 32px; padding: 0 11px; border-color: #d5e0da; border-radius: 8px;}
+#noteImageEditModal .studio-float label {display: inline-flex; align-items: center; gap: 5px; margin: 0;}
+#noteImageEditModal .studio-float select {height: 32px; padding: 0 5px; border: 1px solid #d5e0da; border-radius: 8px; background: #fff; color: inherit;}
+#noteImageEditModal #studio-status {z-index: 19; padding: 6px 14px; pointer-events: none;}
+#noteImageEditModal #studio-crop-bar:not([hidden]) ~ #studio-status {bottom: 74px;}
+#noteImageEditModal .studio-notice {z-index: 24; top: 12px; bottom: auto; border-color: #f3dca4; background: #fffbeb; color: #7a4d12;}
+#noteImageEditModal .studio-inspector {position: absolute; z-index: 22; top: 8px; right: 8px; bottom: 8px; width: 270px; max-width: calc(100% - 16px); border: 1px solid #d3dcd7; border-radius: 11px; box-shadow: 0 8px 28px rgba(15,23,42,.18);}
+#noteImageEditModal.studio-inspector-open .studio-inspector {display: block;}
+#noteImageEditModal .studio-pop {position: fixed; z-index: 60; padding: 8px; border: 1px solid #d3dcd7; border-radius: 11px; background: #fff; box-shadow: 0 6px 20px rgba(15,23,42,.18); font-size: 13px;}
+#noteImageEditModal .studio-pop-grid {display: grid; grid-template-columns: 1fr 1fr; gap: 3px;}
+#noteImageEditModal .studio-pop-grid button {display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: #30423a; text-align: left;}
+#noteImageEditModal .studio-pop-grid button:hover:not(:disabled) {background: #edf3f0;}
+#noteImageEditModal .studio-pop-grid button[aria-pressed="true"] {background: #d6ecdf; color: #1f6b45;}
+#noteImageEditModal .studio-check {display: flex; align-items: center; gap: 7px; margin: 0; padding: 7px 11px; cursor: pointer;}
+#noteImageEditModal .studio-pop-grid + .studio-check {margin-top: 5px; border-top: 1px solid #e6eeea;}
+#noteImageEditModal .studio-check input {width: 16px; height: 16px; margin: 0; accent-color: #2c8a5b;}
+#noteImageEditModal .studio-zoom {display: flex; align-items: center; gap: 4px; padding: 5px 4px 0 11px;}
+#noteImageEditModal .studio-zoom span {white-space: nowrap;}
+#noteImageEditModal .studio-zoom button {min-width: 32px; height: 30px; padding: 0 8px; border-color: #d5e0da;}
+#noteImageEditModal .studio-zoom output {min-width: 44px; text-align: center;}
+#noteImageEditModal .studio-colour-row, #noteImageEditModal .studio-pop .studio-color-memory {display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 236px; margin: 0;}
+#noteImageEditModal .studio-pop .studio-color-memory {margin-top: 8px; padding-top: 8px; border-top: 1px solid #e6eeea;}
+#noteImageEditModal .studio-pop .studio-color-memory [data-nie-memory-swatches] {max-height: 130px; margin: 0; padding: 3px; overflow: auto;}
+#noteImageEditModal .studio-own-colour {display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer;}
+#noteImageEditModal .studio-own-colour input {width: 34px; height: 26px; padding: 2px; border: 1px solid #d5e0da; border-radius: 6px; background: #fff; cursor: pointer;}
+#noteImageEditModal .studio-menu {display: grid; gap: 3px; padding: 5px;}
+#noteImageEditModal .studio-menu > div {display: flex; align-items: center; gap: 1px;}
+#noteImageEditModal .studio-menu button:not(.nie-swatch) {width: 28px; height: 27px; font-size: 14px;}
+#noteImageEditModal .studio-menu .nie-swatch {width: 22px; height: 22px; flex-basis: 22px; margin: 0 1.5px;}
+#noteImageEditModal .studio-split {width: 1px; height: 18px; margin: 0 4px; background: #e2e8e5;}
+#noteImageEditModal .studio-crop-panel button {height: 32px;}
+html:has(#noteImageEditModal.active) #note-toolbar-tooltip {z-index: 9500;}
+/* Half of his 27-inch screen (from about 960): still one row. */
+@media (max-width: 1000px) {
+  #noteImageEditModal .studio-bar {padding: 7px 6px;}
+  #noteImageEditModal .studio-group + .studio-group:not(.studio-end) {margin-left: 5px; padding-left: 5px;}
+  #noteImageEditModal .studio-bar button:not(.nie-swatch, .studio-word) {width: 30px;}
+  #noteImageEditModal .studio-size label span {display: none;}
+}
+@media (max-width: 650px) {
+  #noteImageEditModal {padding: 0;}
+  /* The row is split up: undo, size, done above the picture; colours and tools under it, near the thumb and off the iPhone's home line. */
+  #noteImageEditModal .studio-dialog {display: grid; grid-template: 'back size end' auto 'picture picture picture' minmax(0, 1fr) 'colours colours colours' auto 'tools tools tools' auto / auto 1fr auto; width: 100%; height: 100dvh; border-radius: 0;}
+  #noteImageEditModal .studio-bar {display: contents;}
+  #noteImageEditModal .studio-bar > .studio-group.studio-group {margin: 0; padding: 6px 0; border: 0;}
+  #noteImageEditModal .studio-history {grid-area: back; padding-left: 5px !important;}
+  #noteImageEditModal .studio-size {grid-area: size; justify-content: center; gap: 0;}
+  #noteImageEditModal .studio-size label span {display: none;}
+  #noteImageEditModal .studio-size input {width: 34px; font-size: 16px;}
+  #noteImageEditModal .studio-end {grid-area: end; gap: 0 !important; padding-right: 5px !important;}
+  #noteImageEditModal .studio-bar button.studio-word {padding: 0 8px;}
+  #noteImageEditModal .studio-bar button.studio-primary {padding: 0 12px;}
+  #noteImageEditModal .studio-workspace {grid-area: picture; border-top: 1px solid #dce8e1;}
+  #noteImageEditModal .studio-bar > .studio-colours.studio-colours {grid-area: colours; justify-content: space-around; padding: 7px 8px 1px; border-top: 1px solid #dce8e1;}
+  #noteImageEditModal .studio-colours .nie-swatch {width: 32px; height: 32px; flex-basis: 32px;}
+  #noteImageEditModal .studio-bar > .studio-tools.studio-tools {grid-area: tools; justify-content: space-around; padding: 4px 6px max(26px, env(safe-area-inset-bottom));}
+  #noteImageEditModal .studio-tools button:not(.nie-swatch) {width: 42px; height: 42px; font-size: 18px;}
+  #noteImageEditModal .studio-space {padding: 12px;}
+  #noteImageEditModal #studio-crop-bar > span {display: none;}
+  #noteImageEditModal .studio-float {gap: 6px; padding: 7px 9px;}
+  #noteImageEditModal .studio-pop-grid button {height: 40px;}
+  #noteImageEditModal #studio-more [data-studio-action="fullscreen"] {display: none;}
+}
+
+/* ---------- 看大圖 (v68): 標記, 上一張／下一張 ---------- */
+#imageViewer .image-viewer-top {position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 8px;}
+#imageViewer :is(.image-viewer-mark, .image-viewer-step) {display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #ffffff66; background: #111827b3; color: #fff; cursor: pointer; font: 600 15px/1 system-ui, sans-serif; touch-action: manipulation;}
+#imageViewer .image-viewer-close {position: static; flex: none; margin: 0;}
+#imageViewer .image-viewer-mark {height: 40px; padding: 0 16px; border-radius: 20px;}
+#imageViewer .image-viewer-step {position: absolute; z-index: 2; top: 50%; width: 46px; height: 46px; border-radius: 50%; font-size: 18px; transform: translateY(-50%);}
+#imageViewer .image-viewer-previous {left: max(12px, env(safe-area-inset-left));}
+#imageViewer .image-viewer-next {right: max(12px, env(safe-area-inset-right));}
+#imageViewer :is(.image-viewer-mark, .image-viewer-step, .image-viewer-close):hover {background: #1f6b45e6;}
+#imageViewer :is(.image-viewer-mark, .image-viewer-step)[hidden], #imageViewer .image-viewer-count[hidden] {display: none;}
+#imageViewer :is(.image-viewer-mark, .image-viewer-step):focus-visible {outline: 2px solid #fff; outline-offset: 3px;}
+#imageViewer .image-viewer-count {position: absolute; z-index: 2; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; padding: 5px 13px; border-radius: 14px; background: #111827b3; color: #fff; font: 14px/1.4 system-ui, sans-serif; transform: translateX(-50%); pointer-events: none;}
+/* 標記 from 看大圖: the note's editor does its work out of sight. */
+html.note-quick-mark #noteModal {opacity: 0 !important; pointer-events: none; transition: none !important;}
+@media (max-width: 650px) {
+  #imageViewer .image-viewer-step {top: auto; bottom: max(40px, env(safe-area-inset-bottom)); transform: none;}
+  #imageViewer .image-viewer-count {bottom: max(50px, env(safe-area-inset-bottom));}
+}

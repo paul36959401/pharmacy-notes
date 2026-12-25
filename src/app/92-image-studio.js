@@ -3,17 +3,52 @@
 const noteImageStudio = (() => {
     const M=noteStudioModel,NS='http://www.w3.org/2000/svg',ATTR='data-note-image-edit';
     const names={eraser:'橡皮擦',image:'圖片',pen:'畫筆',arrow:'箭頭',line:'直線',rect:'方框',ellipse:'圓形',highlight:'螢光標記',text:'文字',badge:'編號',callout:'說明框'};
-    const colorMemory=createNoteImageColorMemory();
-    let session=null,sequence=0,frame=0,clipboard=null,space=false;
+    const colorMemory=createNoteImageColorMemory(),TEXTS=['text','callout','badge'],LINES=['pen','line','arrow','rect','ellipse'];
+    let session=null,sequence=0,frame=0,clipboard=null,space=false,messageTimer=0;
     const el=id=>document.getElementById(id),isOpen=()=>!!session;
     const snapshot=()=>JSON.stringify(session.doc);
     const selected=()=>session?.doc?session.doc.objects.filter(o=>session.selected.includes(o.id)):[];
     const editable=()=>selected().filter(o=>!o.locked&&o.visible);
     function units(items){const groups=new Map();for(const o of items){const key=o.groupId||o.id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(o);}return [...groups.values()].map(objects=>({objects,bounds:M.box(objects.flatMap(M.objectCorners))}));}
-    function toolStyle(type){const d={...session.defaults};if(!['text','callout','badge'].includes(type))delete d.weight;return {...d,opacity:type==='highlight'?d.opacity*.28:d.opacity,fill:type==='highlight'?d.fill||d.color:type==='callout'?d.fill||'#ffffff':d.fill};}
+    function toolStyle(type){const d={...session.defaults};if(!['text','callout','badge'].includes(type))delete d.weight;if(type==='highlight')return {...d,color:session.highlight,fill:session.highlight,opacity:.28};return {...d,fill:type==='callout'?d.fill||'#ffffff':d.fill};}
+    /* What he used last, kept on this device: sizes as a part of the picture's longer side (a 4-point line on a small screenshot is 16 points on
+       a photo), and the highlighter's own colour (it used to take the colour of the pen). */
+    const STYLE='nd-studio-style';
+    function keptStyle(){try{return JSON.parse(localStorage.getItem(STYLE)||'{}')||{};}catch(_){return {};}}
+    function keepStyle(values){const s=session;if(!s)return;const base=Math.max(s.w,s.h),next=keptStyle();if(values.stroke)next.stroke=values.stroke/base;if(values.font)next.font=values.font/base;if(values.highlight)next.highlight=values.highlight;try{localStorage.setItem(STYLE,JSON.stringify(next));}catch(_){}}
     const inputTarget=node=>!!node?.closest?.('input,textarea,select,[contenteditable="true"]');
     const readBlob=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('圖片讀取失敗'));r.readAsDataURL(blob);});
-    function message(text){if(el('studio-status'))el('studio-status').textContent=text;}
+    /* A line at the bottom of the picture; goes away by itself unless something is still going on or went wrong. */
+    function message(text='',stay=false){const node=el('studio-status');if(!node)return;clearTimeout(messageTimer);node.textContent=text;node.hidden=!text;if(text&&!stay)messageTimer=setTimeout(()=>{node.hidden=true;},4500);}
+    /* ---------- small windows: ⋯, ▾ (colours), right click ---------- */
+    const POPS=['studio-more','studio-colours','studio-menu'];
+    function showPop(id,box){
+        const node=el(id),root=el('noteImageEditModal');node.hidden=false;noteStudioUI.place(node,box);
+        root.querySelectorAll('[data-studio-pop="'+id+'"]').forEach(b=>b.setAttribute('aria-expanded','true'));
+    }
+    function closePops(keep=[]){
+        let closed=false;
+        for(const id of POPS){const node=el(id);if(!node||node.hidden||keep.includes(id))continue;node.hidden=true;closed=true;el('noteImageEditModal').querySelectorAll('[data-studio-pop="'+id+'"]').forEach(b=>b.setAttribute('aria-expanded','false'));
+            if(id==='studio-menu'&&session){if(session.tool!=='select')session.selected=[];update();schedule();}}
+        return closed;
+    }
+    const menuOpen=()=>!!el('studio-menu')&&!el('studio-menu').hidden;
+    /* Right click: the tools and colours next to the mouse, for the mark under it (if there is one). A second right click at the same mark (or beside it) closes it again. */
+    function openMenu(event){
+        if(event.target.closest('input,textarea'))return;
+        const s=session;if(event.shiftKey)return;event.preventDefault();
+        if(!s?.ready||s.busy||s.imageCrop||s.tool==='crop'||event.pointerType==='touch'||!event.target.closest('#studio-viewport'))return;
+        finishText();cancelGesture();
+        const id=event.target.closest('[data-studio-object]')?.dataset.studioObject,o=s.doc.objects.find(o=>o.id===id&&!o.locked);
+        if(menuOpen()&&(!o||s.selected.includes(o.id))){closePops();return;}
+        closePops(['studio-menu']);
+        if(!o||!s.selected.includes(o.id))setSelection(o?[o.id]:[]);
+        el('studio-menu').hidden=false;update();schedule();
+        // Beside the mark, never on it; without a mark a little below the mouse.
+        const f=o&&frameFor()?.map(p=>M.transform(p,sceneGeometry().m)),r=el('studio-artboard').getBoundingClientRect(),b=f&&M.box(f);
+        const box=b?{left:r.left+b.x*s.zoom,top:r.top+b.y*s.zoom,width:b.w*s.zoom,height:b.h*s.zoom}:{left:event.clientX,top:event.clientY,width:0,height:0};
+        showPop('studio-menu',{...box,right:box.left+box.width,bottom:box.top+box.height});
+    }
     function setSelection(ids,{individual=false}={}){
         if(!session)return;const wanted=new Set(ids),groups=new Set(session.doc.objects.filter(o=>wanted.has(o.id)&&o.groupId).map(o=>o.groupId));
         const next=session.doc.objects.filter(o=>o.visible&&(wanted.has(o.id)||!individual&&groups.has(o.groupId))).map(o=>o.id);
@@ -31,8 +66,15 @@ const noteImageStudio = (() => {
         const root=document.createElement('div');root.id='noteImageEditModal';root.className='modal-overlay';root.hidden=true;
         root.innerHTML=noteStudioUI.markup();
         document.body.append(root);
-        root.addEventListener('pointerdown',event=>{if(!event.target.closest('.studio-shape-group'))toggleShapeMenu(false);},true);
-        root.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.disabled)return;if(button.dataset.studioColor)setStyle({color:button.dataset.studioColor});if(button.dataset.studioAction)void action(button.dataset.studioAction);if(button.dataset.studioShapeMore!==undefined){toggleShapeMenu();return;}if(button.dataset.studioShape){toggleShapeMenu(false);setTool(button.dataset.studioShape);return;}if(button.dataset.studioTool)setTool(button.dataset.studioTool);});
+        root.addEventListener('pointerdown',event=>{if(event.button!==2&&!event.target.closest('.studio-pop,[data-studio-pop]'))closePops();},true);
+        root.addEventListener('contextmenu',openMenu);
+        root.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.disabled)return;const pop=button.dataset.studioPop,inMenu=button.closest('#studio-menu');
+            if(pop){const open=!el(pop).hidden;closePops(inMenu?['studio-menu']:[]);if(!open)showPop(pop,(inMenu||button).getBoundingClientRect());return;}
+            if(button.dataset.studioColor){if(!inMenu)closePops(['studio-menu']);setStyle({color:button.dataset.studioColor});}
+            if(button.dataset.studioAction){if(button.closest('#studio-more .studio-pop-grid')&&!['multi','next-object'].includes(button.dataset.studioAction))closePops();void action(button.dataset.studioAction);if(inMenu&&['delete','edit-text'].includes(button.dataset.studioAction))closePops();}
+            if(button.dataset.studioTool){if(!inMenu)closePops();setTool(button.dataset.studioTool);}});
+        el('studio-continuous').checked=studioContinuous();el('studio-continuous').addEventListener('change',event=>{try{localStorage.setItem('nd-studio-continuous',event.target.checked?'1':'0');}catch(_){}});
+        bindNoteToolbarTooltip(root.querySelector('.studio-bar'));bindNoteToolbarTooltip(el('studio-menu'));
         root.addEventListener('change',propertyChange);
         root.addEventListener('input',event=>{if(['studio-brightness','studio-contrast','studio-saturation'].includes(event.target.id))el(event.target.id+'-value').textContent=event.target.value;if(['studio-text-size'].includes(event.target.id)&&event.target.value!=='')propertyChange(event);});
         root.addEventListener('pointerdown',event=>{if(session?.textEdit&&event.target!==el('studio-text-editor')){if(event.target.closest('[data-studio-action="edit-text"]')){event.preventDefault();return;}finishText();}},true);
@@ -73,9 +115,9 @@ const noteImageStudio = (() => {
         init();resetInlineImageDrag();clearInlineImageSelection();window.getSelection()?.removeAllRanges();
         const root=el('noteImageEditModal'),note=el('noteModal');
         const s=session={id:++sequence,target,source,ready:false,busy:false,doc:null,sources:{},loaded:new Map(),selected:[],tool:'select',undo:[],redo:[],zoom:1,fit:true,resizeFrame:0,gesture:null,pointers:new Map(),abort:new AbortController(),inert:note.inert,overflow:document.body.style.overflow,color:colorMemory.begin(),stroke:3,font:24,dragGuides:[],nodes:new Map(),assetSignature:'',textEdit:null,imageCrop:null};
-        s.defaults={color:s.color,stroke:s.stroke,font:s.font,fill:null,opacity:1,dash:'solid',family:'sans',bold:true,weight:600,italic:false,lineHeight:1.4,align:'left'};
-        note.inert=true;document.body.style.overflow='hidden';root.hidden=false;root.classList.add('active');root.classList.remove('studio-inspector-open','studio-cropping');for(const node of root.querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=false;el('studio-discard').hidden=true;el('studio-image-crop-panel').hidden=true;
-        el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();el('studio-selection').replaceChildren();el('studio-guides').replaceChildren();message('正在讀取原圖與標記…');notePersistence.refreshStatus();update();root.querySelector('[data-studio-action="cancel"]').focus();
+        s.highlight=M.color(keptStyle().highlight,'#facc15');s.cropBefore=null;s.defaults={color:s.color,stroke:s.stroke,font:s.font,fill:null,opacity:1,dash:'solid',family:'sans',bold:true,weight:600,italic:false,lineHeight:1.4,align:'left'};
+        note.inert=true;document.body.style.overflow='hidden';root.hidden=false;root.classList.add('active');target.shown?.();root.classList.remove('studio-inspector-open','studio-cropping');for(const node of root.querySelectorAll('.studio-workspace,.studio-bar'))node.inert=false;closePops();el('studio-viewport').classList.remove('studio-erasing');el('studio-discard').hidden=true;el('studio-image-crop-panel').hidden=true;
+        el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();el('studio-selection').replaceChildren();el('studio-guides').replaceChildren();message('正在讀取原圖與標記…',true);notePersistence.refreshStatus();update();el('studio-artboard').focus({preventScroll:true});
         const timer=setTimeout(()=>s.abort.abort(),20000);
         try{
             let metadata=null;try{metadata=target.image?JSON.parse(target.image.getAttribute(ATTR)||'null'):currentGalleryImageEdits[noteImageStorage.galleryKey(source)];}catch(_){throw Error('圖片編輯資料無法讀取，未修改原圖片');}
@@ -93,19 +135,21 @@ const noteImageStudio = (() => {
             s.initial=recovered?.initial?JSON.stringify(M.migrate(recovered.initial,s.w,s.h)):JSON.stringify(s.doc);
             // Older drafts carry no asset keys; canonicalize their initial original reference too.
             if(recovered?.initial){const initial=JSON.parse(s.initial);for(const[id,a]of Object.entries(initial.assets))if(s.sources[id])a.key=noteImageStorage.sourceKey(s.sources[id]);s.initial=JSON.stringify(initial);}
-            s.ready=true;s.font=Math.round(M.clamp(Math.max(s.w,s.h)/24,18,64));s.stroke=Math.round(M.clamp(Math.max(s.w,s.h)/200,2,12));colorMemory.adopt(s.doc.objects.map(o=>o.color));
+            const base=Math.max(s.w,s.h),kept=keptStyle();
+            s.ready=true;s.font=Math.round(kept.font?M.clamp(kept.font*base,8,500):M.clamp(base/24,18,64));s.stroke=Math.round(kept.stroke?M.clamp(kept.stroke*base,1,200):M.clamp(base/200,2,12));colorMemory.adopt(s.doc.objects.map(o=>o.color));
             Object.assign(s.defaults,{font:s.font,stroke:s.stroke});
-            fit();update();schedule();message('選取物件調整；長按後拖動畫布；滾輪縮放。');
-        }catch(error){if(session===s){message('圖片開啟未完成：'+error.message+'。原內容未更動。');update();}}
+            fit();update();schedule();message();
+        }catch(error){if(session===s){message('圖片開啟未完成：'+error.message+'。原內容未更動。',true);update();}}
         finally{clearTimeout(timer);}
     }
     function close(force=false){
-        if(!session)return;finishText();const s=session;
-        if(!force&&s.ready&&(s.gesture||snapshot()!==s.initial)){el('studio-discard').hidden=false;el('studio-discard').querySelector('button').focus();return;}
+        if(!session)return;finishText();closePops();const s=session;
+        if(!force&&s.ready&&(s.gesture||snapshot()!==s.initial)){message();el('studio-discard').hidden=false;el('studio-discard').querySelector('button').focus();return;}
         cancelGesture();clearWheel();s.abort.abort();cancelAnimationFrame(s.resizeFrame);s.resizeFrame=0;cancelAnimationFrame(frame);frame=0;session=null;space=false;
-        el('noteImageEditModal').hidden=true;el('noteImageEditModal').classList.remove('active');el('studio-text-editor').hidden=true;
+        el('noteImageEditModal').hidden=true;el('noteImageEditModal').classList.remove('active');el('studio-text-editor').hidden=true;el('studio-crop-bar').hidden=true;message();
         el('noteModal').inert=s.inert;document.body.style.overflow=s.overflow;el('studio-scene').replaceChildren();el('studio-assets').replaceChildren();s.loaded.clear();notePersistence.changed();
         if(s.target.image?.isConnected)selectInlineImage(s.target.image);else el('modal-text').focus({preventScroll:true});
+        s.target.closed?.();
     }
     function frameFor(items=selected()){
         if(!items.length)return null;if(items.length===1)return M.objectCorners(items[0]);return M.corners(M.box(items.flatMap(M.objectCorners)));
@@ -132,18 +176,21 @@ const noteImageStudio = (() => {
     function renderSelection(g){
         const s=session,overlay=el('studio-selection'),guides=el('studio-guides');let markup='';overlay.dataset.selectedIds=JSON.stringify(s.selected);
         if(s.tool==='crop'){
-            const c=M.corners(s.doc.crop).map(p=>M.transform(p,g.m));markup=`<path d="M0 0H${g.w}V${g.h}H0Z M${c.map(p=>p.x+' '+p.y).join('L')}Z" fill="#0f172a77" fill-rule="evenodd"/><polygon points="${c.map(p=>p.x+','+p.y)}" fill="none" stroke="#ffffff" stroke-width="${2/s.zoom}"/>`;
+            const c=M.corners(s.doc.crop).map(p=>M.transform(p,g.m)),mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}),dot=12/s.zoom,reach=30/s.zoom;
+            const grips=[['nw',c[0]],['n',mid(c[0],c[1])],['ne',c[1]],['e',mid(c[1],c[2])],['se',c[2]],['s',mid(c[2],c[3])],['sw',c[3]],['w',mid(c[3],c[0])]];
+            markup=`<path d="M0 0H${g.w}V${g.h}H0Z M${c.map(p=>p.x+' '+p.y).join('L')}Z" fill="#0f172a88" fill-rule="evenodd"/><polygon points="${c.map(p=>p.x+','+p.y)}" fill="none" stroke="#fff" stroke-width="${2/s.zoom}"/>`+
+                grips.map(([side,p])=>`<rect x="${p.x-dot/2}" y="${p.y-dot/2}" width="${dot}" height="${dot}" rx="${3/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${2/s.zoom}"/><rect data-studio-handle="crop" data-side="${side}" x="${p.x-reach/2}" y="${p.y-reach/2}" width="${reach}" height="${reach}" fill="transparent"/>`).join('');
         }else if(s.gesture?.mode==='marquee'){
-            const b=M.box([s.gesture.startDisplay,s.gesture.currentDisplay||s.gesture.startDisplay]);markup=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#2563eb18" stroke="#2563eb" stroke-width="${1.5/s.zoom}"/>`;
-        }else if(s.tool==='select'){
+            const b=M.box([s.gesture.startDisplay,s.gesture.currentDisplay||s.gesture.startDisplay]);markup=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#2c8a5b18" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`;
+        }else if(s.tool==='select'||menuOpen()){
             const f=frameFor()?.map(p=>M.transform(p,g.m));if(f){
                 const movable=editable().length===selected().length;
-                markup=`<polygon points="${f.map(p=>p.x+','+p.y)}" fill="none" stroke="${movable?'#7c3aed':'#64748b'}" stroke-width="${1.5/s.zoom}"/>`;
-                if(movable){
+                markup=`<polygon points="${f.map(p=>p.x+','+p.y)}" fill="none" stroke="${movable?'#2c8a5b':'#64748b'}" stroke-width="${1.5/s.zoom}"/>`;
+                if(movable&&s.tool==='select'){
                     const handles=[];for(let i=0;i<4;i++){handles.push({p:f[i],corner:i});handles.push({p:{x:(f[i].x+f[(i+1)%4].x)/2,y:(f[i].y+f[(i+1)%4].y)/2},edge:i});}
-                    const size=10/s.zoom;markup+=handles.map(h=>`<rect data-studio-handle="resize" ${h.corner!=null?'data-corner="'+h.corner+'"':'data-edge="'+h.edge+'"'} x="${h.p.x-size/2}" y="${h.p.y-size/2}" width="${size}" height="${size}" rx="${2/s.zoom}" fill="#fff" stroke="#7c3aed" stroke-width="${1.5/s.zoom}"/>`).join('');
+                    const size=10/s.zoom;markup+=handles.map(h=>`<rect data-studio-handle="resize" ${h.corner!=null?'data-corner="'+h.corner+'"':'data-edge="'+h.edge+'"'} x="${h.p.x-size/2}" y="${h.p.y-size/2}" width="${size}" height="${size}" rx="${2/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`).join('');
                     const top={x:(f[0].x+f[1].x)/2,y:(f[0].y+f[1].y)/2},center={x:(f[0].x+f[2].x)/2,y:(f[0].y+f[2].y)/2},length=Math.hypot(top.x-center.x,top.y-center.y)||1,turn={x:top.x+(top.x-center.x)/length*28/s.zoom,y:top.y+(top.y-center.y)/length*28/s.zoom};
-                    markup+=`<path d="M${top.x} ${top.y}L${turn.x} ${turn.y}" stroke="#7c3aed" stroke-width="${1/s.zoom}"/><circle data-studio-handle="rotate" cx="${turn.x}" cy="${turn.y}" r="${8/s.zoom}" fill="#fff" stroke="#7c3aed" stroke-width="${1.5/s.zoom}"/>`;
+                    markup+=`<path d="M${top.x} ${top.y}L${turn.x} ${turn.y}" stroke="#2c8a5b" stroke-width="${1/s.zoom}"/><circle data-studio-handle="rotate" cx="${turn.x}" cy="${turn.y}" r="${8/s.zoom}" fill="#fff" stroke="#2c8a5b" stroke-width="${1.5/s.zoom}"/>`;
                 }
             }
         }
@@ -172,12 +219,13 @@ const noteImageStudio = (() => {
     function fit(){
         if(!session?.ready)return;
         const g=sceneGeometry(),v=el('studio-viewport');if(!v.clientWidth||!v.clientHeight)return;
+        // Small pictures are shown larger, up to three times.
         // Use the actual space around the image. The previous 64px allowance
         // was smaller than its 48px + 48px padding, so scrollbars oscillated.
         const space=getComputedStyle(v.querySelector('.studio-space'));
         const inset=(a,b)=>(parseFloat(space[a])||0)+(parseFloat(space[b])||0);
         const width=Math.max(1,v.clientWidth-inset('paddingLeft','paddingRight')-2),height=Math.max(1,v.clientHeight-inset('paddingTop','paddingBottom')-2);
-        session.zoom=Math.max(.01,Math.min(width/g.w,height/g.h,1));session.fit=true;render();update();
+        session.zoom=Math.max(.01,Math.min(width/g.w,height/g.h,3));session.fit=true;render();update();
     }
     function zoomAt(factor,x,y){
         const s=session;if(!s?.ready)return;const v=el('studio-viewport'),vr=v.getBoundingClientRect(),r=el('studio-artboard').getBoundingClientRect();x=x??vr.left+vr.width/2;y=y??vr.top+vr.height/2;
@@ -201,8 +249,8 @@ const noteImageStudio = (() => {
     }
     function value(id,next){const node=el(id);if(node&&document.activeElement!==node)node.value=next;}
     function update(){
-        const s=session;if(!s)return;const ready=s.ready&&!s.busy,items=selected(),o=items.length===1?items[0]:null,locked=items.some(o=>o.locked),style=o||s.defaults;
-        el('noteImageEditModal').querySelectorAll('button').forEach(button=>button.disabled=!ready&&!['cancel','discard','continue','fullscreen','inspector'].includes(button.dataset.studioAction));
+        const s=session;if(!s)return;const ready=s.ready&&!s.busy,items=selected(),o=items.length===1?items[0]:null,locked=items.some(o=>o.locked),marker=!items.length&&s.tool==='highlight',style=o?{...o,color:o.type==='highlight'?o.fill||o.color:o.color}:marker?{...s.defaults,color:s.highlight}:s.defaults;
+        el('noteImageEditModal').querySelectorAll('button').forEach(button=>button.disabled=!ready&&!['cancel','discard','continue','fullscreen','inspector'].includes(button.dataset.studioAction)&&!button.dataset.studioPop);
         el('studio-inspector').querySelectorAll('input,select').forEach(node=>node.disabled=!ready||locked&&!!node.closest('#studio-object-properties'));
         for(const action of ['duplicate','group','ungroup','delete','front','back','up','down','align-left','align-center','align-right','align-top','align-middle','align-bottom','distribute-x','distribute-y','flip-x','flip-y','image-crop','image-reset','edit-text']){
             const min=action==='group'?2:action.startsWith('distribute')?3:1;
@@ -211,12 +259,15 @@ const noteImageStudio = (() => {
         el('noteImageEditModal').querySelector('[data-studio-action="undo"]').disabled=!ready||!s.undo.length;el('noteImageEditModal').querySelector('[data-studio-action="redo"]').disabled=!ready||!s.redo.length;
         el('noteImageEditModal').querySelectorAll('[data-studio-tool]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.studioTool===s.tool)));
         el('studio-zoom-value').textContent=Math.round(s.zoom*100)+'%';
-        const drawing=!['select','hand','crop'].includes(s.tool);el('studio-object-properties').hidden=!items.length&&!drawing;
-        const textContext=items.length?items.every(o=>['text','callout','badge'].includes(o.type)):s.tool==='text';
-        el('studio-textbar').hidden=false;el('studio-textbar').querySelectorAll('input,select,[data-studio-action^="font-"]').forEach(node=>node.disabled=!ready||locked||!textContext);el('studio-edit-text').textContent=s.textEdit?'完成輸入':'編輯文字';el('studio-edit-text').disabled=!ready||locked||!o||!textContext;el('studio-textbar').querySelector('small').textContent=textContext?'只在 Enter 換行':'選取文字以調整';
-        el('studio-stroke-label').hidden=false;el('studio-dash-label').hidden=false;el('studio-stroke').disabled=!ready||locked||textContext;el('studio-dash').disabled=!ready||locked||textContext;
-        el('studio-property-title').textContent=items.length>1?'已選 '+items.length+' 個物件':o?(o.name||names[o.type]):drawing?'工具樣式':'畫布設定';
-        el('studio-selection-help').textContent=locked?'已鎖定；在進階調整按「解鎖舊物件」。':items.length>1?'可群組、對齊或一起調整透明度。':o?.type==='text'?'雙擊或按 Enter 編輯；邊緣把手調框大小，角落調整字級。':drawing?'這些設定會用於接下來建立的物件。':'拖曳選取，Shift 加選；Alt 可單獨選取群組內物件。';
+        const drawing=!['select','hand','crop','eraser'].includes(s.tool),kind=sizeKind();el('studio-object-properties').hidden=!items.length&&!drawing;
+        el('studio-stroke-label').hidden=kind==='font';el('studio-font-label').hidden=kind!=='font';
+        for(const node of el('noteImageEditModal').querySelectorAll('#studio-stroke,#studio-text-size,[data-studio-action="size-up"],[data-studio-action="size-down"]'))node.disabled=!ready||locked||!kind;
+        el('noteImageEditModal').querySelectorAll('[data-studio-action="edit-text"]').forEach(button=>{button.disabled=!ready||locked||!o||!TEXTS.includes(o.type);if(button.closest('#studio-menu'))button.hidden=button.disabled;});
+        el('studio-dash').disabled=!ready||locked||kind!=='stroke';
+        el('studio-crop-bar').hidden=s.tool!=='crop'||!ready;
+        el('noteImageEditModal').querySelector('.studio-end [data-studio-pop]').classList.toggle('on',['arrow','ellipse'].includes(s.tool));
+        el('studio-property-title').textContent=items.length>1?'選了 '+items.length+' 個標記':o?(o.name||names[o.type]):drawing?'接下來畫的':'整張圖片';
+        el('studio-selection-help').textContent=locked?'這個標記鎖住了，按最下面的「解鎖舊標記」。':items.length>1?'可以群組、對齊，或一起調整。':o?.type==='text'?'拉邊調框的大小，拉角調字的大小。':drawing?'接下來畫的都用這些設定。':'選取標記後，可以調整它的設定。';
         el('studio-name').closest('label').hidden=!o;el('studio-x').closest('.studio-property-grid').hidden=!items.length;
         el('studio-canvas-properties').hidden=!!items.length&&s.tool!=='crop';el('studio-vector-properties').hidden=o?.type==='image'||items.length>1&&items.every(o=>o.type==='image');
         el('studio-text-properties').hidden=!(o&&['text','callout','badge'].includes(o.type)||!items.length&&['text','callout','badge'].includes(s.tool));
@@ -229,57 +280,53 @@ const noteImageStudio = (() => {
             value('studio-padding-left',Math.max(0,-s.doc.bounds.x));value('studio-padding-top',Math.max(0,-s.doc.bounds.y));value('studio-padding-right',Math.max(0,s.doc.bounds.x+s.doc.bounds.w-s.w));value('studio-padding-bottom',Math.max(0,s.doc.bounds.y+s.doc.bounds.h-s.h));}
         colorMemory.render(style.color,ready);
         for(const button of el('noteImageEditModal').querySelectorAll('[data-studio-color]')){button.disabled=!ready||locked;button.setAttribute('aria-pressed',String(button.dataset.studioColor===style.color));}
-        for(const node of el('noteImageEditModal').querySelectorAll('.studio-stylebar input,.studio-stylebar select'))node.disabled=!ready||locked||textContext&&['studio-stroke','studio-dash'].includes(node.id);
+        el('studio-color').disabled=!ready||locked;
         el('noteImageEditModal').querySelector('[data-studio-action="multi"]').setAttribute('aria-pressed',String(!!s.multi));
         for(const [name,key,test] of [['unlock-all','locked',true],['show-all','visible',false]]){const button=el('noteImageEditModal').querySelector('[data-studio-action="'+name+'"]');if(button)button.hidden=!s.doc?.objects.some(o=>o[key]===test);}
         el('studio-artboard').style.cursor=space||s.tool==='hand'?'grab':s.tool==='select'?'default':'crosshair';
     }
-    /* 連續繪製 (continuous drawing) setting, remembered on this device; on by default. */
+    /* What − ＋ change now: the thickness of a line, the size of the letters, or nothing. */
+    function sizeKind(){const s=session,items=selected();if(items.length)return items.every(o=>TEXTS.includes(o.type))?'font':items.some(o=>LINES.includes(o.type))?'stroke':null;return s.tool==='text'?'font':['highlight','eraser','crop'].includes(s.tool)?null:'stroke';}
+    function stepSize(direction){
+        const s=session,kind=sizeKind();if(!kind)return;const now=(selected().find(o=>(kind==='font'?TEXTS:LINES).includes(o.type))||s.defaults)[kind],step=Math.max(1,Math.round(now*.1));
+        setStyle({[kind]:M.clamp(Math.round(now)+direction*step,kind==='font'?8:1,kind==='font'?500:200)});
+    }
+    /* 畫完留在同一個工具: remembered on this device; on by default. */
     function studioContinuous(){try{return localStorage.getItem('nd-studio-continuous')!=='0';}catch(_){return true;}}
-    function setStudioContinuous(on){try{localStorage.setItem('nd-studio-continuous',on?'1':'0');}catch(_){}const b=document.querySelector('[data-studio-continuous]');if(b)b.setAttribute('aria-pressed',String(on));}
-    document.addEventListener('click',event=>{const b=event.target.closest?.('[data-studio-continuous]');if(!b)return;setStudioContinuous(!studioContinuous());message(studioContinuous()?'連續繪製：開啟。畫完方框等形狀會留在同一個工具，按 Esc 或 V 回到選取。':'連續繪製：關閉。畫完一個形狀就回到選取。');});
-    /* 直線／箭頭／圓形共用一個按鈕：選了哪個，按鈕就換成哪個（下次也記得）。 */
-    function toggleShapeMenu(open){
-        const menu=el('noteImageEditModal').querySelector('.studio-shape-menu'),more=el('noteImageEditModal').querySelector('[data-studio-shape-more]');if(!menu)return;
-        const show=open??menu.hidden;menu.hidden=!show;more?.setAttribute('aria-expanded',String(show));
-        if(show){   // fixed position, so the scrolling tool column cannot cut the menu off
-            const r=menu.parentElement.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
-            const side=r.right+6+w<=innerWidth;
-            menu.style.left=(side?r.right+6:Math.max(6,Math.min(r.left,innerWidth-w-6)))+'px';
-            menu.style.top=(side?Math.min(r.top,innerHeight-h-6):Math.min(r.bottom+4,innerHeight-h-6))+'px';
-        }
-    }
-    function showShape(tool){
-        if(!noteStudioUI.SHAPES.includes(tool))return;
-        const main=el('noteImageEditModal').querySelector('[data-studio-shape-main]');if(!main)return;
-        const [,icon,label]=noteStudioUI.shapeInfo(tool);
-        main.dataset.studioTool=tool;main.title=label+'（W／S 上下切換工具）';main.querySelector('b').textContent=icon;main.querySelector('span').textContent=label;
-        try{localStorage.setItem('nd-studio-shape',tool);}catch(_){}
-    }
     function stepTool(delta){
         const s=session;if(!s?.ready||s.busy)return;
-        const buttons=[...el('noteImageEditModal').querySelectorAll('.studio-tools [data-studio-tool]')].filter(b=>!b.disabled&&b.getClientRects().length);
-        if(!buttons.length)return;
-        const at=buttons.findIndex(b=>b.dataset.studioTool===s.tool);
-        const next=buttons[((at<0?0:at+delta)%buttons.length+buttons.length)%buttons.length];
-        setTool(next.dataset.studioTool);
-        next.scrollIntoView({block:'nearest',inline:'nearest'});
+        const list=noteStudioUI.tools.map(t=>t[0]),at=list.indexOf(s.tool);
+        setTool(list[((at<0?0:at+delta)%list.length+list.length)%list.length]);
     }
-    function setTool(tool){if(!session?.ready||session.busy)return;if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');showShape(tool);finishText();cancelGesture();session.tool=tool;session.selected=[];update();if(tool==='crop')fit();else schedule();message(({select:'拖曳空白處移動畫面；拖曳標記可移動它；Ctrl+拖曳框選；Shift 多選，Alt 選群組內物件。',hand:'拖曳移動畫布；滾輪縮放。',crop:'拖曳選取裁切範圍，設定比例後按「完成裁切」。',text:'點畫布新增文字，雙擊已有文字編輯。',eraser:'拖曳擦掉畫筆的筆跡（只擦畫筆，圖片和其他標記不會被擦到）；滾輪放大可以擦得更細。'})[tool]||'在畫布上拖曳新增'+(names[tool]||'標記')+'；W／S 換工具，Esc 回到選取。');}
+    function setTool(tool){
+        const s=session;if(!s?.ready||s.busy)return;
+        if(tool!=='eraser'&&el('studio-eraser-cursor'))el('studio-eraser-cursor').hidden=true;el('studio-viewport')?.classList.toggle('studio-erasing',tool==='eraser');
+        finishText();cancelGesture();
+        const cropped=s.tool==='crop'&&tool!=='crop';if(cropped)endCrop(true);
+        if(tool==='crop'&&s.tool!=='crop'){closePops();s.cropBefore=snapshot();el('studio-crop-ratio').value='0';}
+        s.tool=tool;s.selected=[];update();if(tool==='crop'||cropped)fit();else schedule();message();
+    }
+    /* 裁切 is one step for 復原, however often the frame was moved. While it is on, `cropBefore` holds the picture as it was. */
+    function endCrop(keep){const s=session,before=s?.cropBefore;if(before==null)return;s.cropBefore=null;if(keep)commit(before);else s.doc.crop=JSON.parse(before).crop;}
+    function cancelCrop(){cancelGesture();endCrop(false);session.tool='select';update();fit();}
     function setStyle(values){
         const s=session;if(!s?.ready||s.busy)return;const items=editable();
         if(Object.hasOwn(values,'bold'))values={...values,weight:values.bold?700:400};if(Object.hasOwn(values,'weight'))values={...values,bold:values.weight>=600};
-        if(values.color){s.color=values.color;colorMemory.remember(values.color,selected().map(o=>o.color));}if(values.stroke)s.stroke=values.stroke;if(values.font)s.font=values.font;
-        for(const[key,value]of Object.entries(values))if(Object.hasOwn(s.defaults,key))s.defaults[key]=value;
-        if(items.length)change(()=>{for(const o of editable()){Object.assign(o,values);M.fitText(o);}});else update();
+        // The highlighter keeps its own colour; the other tools share one.
+        const chosen=selected(),marker=!!values.color&&(chosen.length?chosen.every(o=>o.type==='highlight'):s.tool==='highlight');
+        if(marker){s.highlight=values.color;colorMemory.adopt([values.color]);keepStyle({highlight:values.color});}
+        else if(values.color){s.color=values.color;colorMemory.remember(values.color,chosen.map(o=>o.color));}
+        if(values.stroke)s.stroke=values.stroke;if(values.font)s.font=values.font;keepStyle({stroke:values.stroke,font:values.font});
+        for(const[key,value]of Object.entries(values))if(Object.hasOwn(s.defaults,key)&&!(marker&&key==='color'))s.defaults[key]=value;
+        if(items.length)change(()=>{for(const o of editable()){Object.assign(o,values);if(values.color&&o.type==='highlight')o.fill=values.color;M.fitText(o);}});else update();
     }
     function propertyChange(event){
         const s=session;if(!s?.ready||s.busy)return;const id=event.target.id,v=event.target.value,items=selected(),o=items.length===1?items[0]:null;
         if(id==='studio-image-ratio'){if(id==='studio-image-ratio')resetCropRatio();return;}
-        if(id==='studio-snap')return;
+        if(id==='studio-snap'||id==='studio-continuous'||id==='studio-export-scale')return;
         if(id==='studio-background'||id==='studio-transparent'){change(()=>s.doc.background=el('studio-transparent').checked?null:el('studio-background').value);return;}
         if(id==='studio-canvas-angle'){change(()=>s.doc.angle=M.clamp(v,-36000,36000));fit();return;}
-        if(id==='studio-crop-ratio'){if(s.tool==='crop')change(()=>s.doc.crop=ratioRect(s.doc.crop,Number(v),s.doc.bounds));return;}
+        if(id==='studio-crop-ratio'){if(s.tool==='crop'){s.doc.crop=ratioRect(s.doc.crop,Number(v),s.doc.bounds);schedule();}return;}
         if(items.some(o=>o.locked))return;
         if(id==='studio-text-size'){setStyle({font:M.clamp(v,8,500)});return;}
         if(id==='studio-text-weight'){setStyle({weight:M.clamp(v,100,900)});return;}
@@ -296,7 +343,7 @@ const noteImageStudio = (() => {
     function applyTransform(matrix,originals=null){const items=editable();for(const o of items){const original=originals?.find(item=>item.id===o.id)||o;o.matrix=M.mul(matrix,original.matrix);}}
     function beginText(id,before=null){
         const s=session;if(!s?.ready||s.busy)return;finishText();cancelGesture();const o=s.doc.objects.find(o=>o.id===id);if(!o||o.locked||!['text','badge','callout'].includes(o.type))return;
-        s.tool='select';setSelection([id],{individual:true});s.textEdit={id,before:before||snapshot(),composing:false};const input=el('studio-text-editor');input.value=o.text;input.maxLength=o.type==='badge'?12:4000;input.hidden=false;update();positionText();render();input.focus({preventScroll:true});input.select();message('直接編輯文字；Enter 換行，按「完成輸入」或 Ctrl／⌘ + Enter 完成。');
+        s.tool='select';setSelection([id],{individual:true});s.textEdit={id,before:before||snapshot(),composing:false};const input=el('studio-text-editor');input.value=o.text;input.maxLength=o.type==='badge'?12:4000;input.hidden=false;update();positionText();render();input.focus({preventScroll:true});input.select();
     }
     function finishText(cancel=false){
         const s=session,e=s?.textEdit;if(!e)return;s.textEdit=null;const o=s.doc.objects.find(o=>o.id===e.id);
@@ -323,17 +370,21 @@ const noteImageStudio = (() => {
     }
     async function action(name){
         const s=session;if(!s)return;
-        if(name==='cancel')return close();if(name==='discard')return close(true);if(name==='continue'){el('studio-discard').hidden=true;return el('studio-artboard').focus();}
+        if(name==='cancel')return close();if(name==='discard')return close(true);if(name==='continue'){el('studio-discard').hidden=true;return el('studio-artboard').focus({preventScroll:true});}
         if(name==='fullscreen'){const root=el('noteImageEditModal'),on=root.classList.toggle('studio-fullscreen');root.querySelector('[data-studio-action="fullscreen"]').setAttribute('aria-pressed',String(on));if(s.ready)fit();return;}
-        if(name==='inspector'){const on=el('noteImageEditModal').classList.toggle('studio-inspector-open');el('noteImageEditModal').querySelector('.studio-commandbar [data-studio-action="inspector"]').setAttribute('aria-pressed',String(on));if(!on)el('noteImageEditModal').querySelector('.studio-commandbar [data-studio-action="inspector"]').focus({preventScroll:true});if(s.ready&&s.fit)scheduleViewportResize();return;}
+        if(name==='inspector'){const root=el('noteImageEditModal'),on=root.classList.toggle('studio-inspector-open');root.querySelector('#studio-more [data-studio-action="inspector"]').setAttribute('aria-pressed',String(on));if(s.ready&&s.fit)scheduleViewportResize();return;}
         if(name==='multi'){s.multi=!s.multi;update();message(s.multi?'多選已開啟：逐一點選物件即可加選／取消。':'多選已關閉。');return;}
         if(name==='edit-text'){if(s.textEdit){finishText();el('studio-artboard').focus({preventScroll:true});}else beginText(selected()[0]?.id);return;}
         if(!s.ready||s.busy)return;finishText();if(!name.startsWith('crop-'))cancelGesture();
         if(name==='next-object'){const objects=s.doc.objects.filter(o=>o.visible);if(objects.length){s.tool='select';const index=objects.findIndex(o=>o.id===s.selected.at(-1)),o=objects[(index+1)%objects.length];setSelection([o.id],{individual:true});message('已選取：'+(o.name||names[o.type])+(o.locked?'（已鎖定）':''));}return;}
-        if(name==='apply')return apply();if(name==='png'||name==='jpg')return exportImage(name);
-        if(name==='font-up'||name==='font-down')return setStyle({font:M.clamp((selected()[0]||s.defaults).font+(name==='font-up'?2:-2),8,500)});
         if(name==='fit'){clearWheel();return fit();}if(name==='zoom-in'||name==='zoom-out')return zoomAt(name==='zoom-in'?1.25:.8);
-        
+        if(s.tool==='crop'){
+            if(name==='uncrop'){s.doc.crop={...s.doc.bounds};update();schedule();return;}
+            if(name==='cancel-crop'||name==='undo')return cancelCrop();
+            setTool('select');if(name==='finish-crop')return;   // anything else: the frame counts first
+        }
+        if(name==='apply')return apply();if(name==='png'||name==='jpg')return exportImage(name);
+        if(name==='size-up'||name==='size-down')return stepSize(name==='size-up'?1:-1);
         if(name==='image-crop')return openImageCrop();if(name==='crop-cancel'){closeImageCrop();return;}
         if(name==='crop-reset'){if(s.imageCrop){const a=s.doc.assets[s.imageCrop.assetId];s.imageCrop.rect={x:0,y:0,w:a.w,h:a.h};drawImageCrop();}return;}
         if(name==='crop-apply'){if(s.imageCrop){const crop=s.imageCrop,o=s.doc.objects.find(o=>o.id===crop.id);closeImageCrop();change(()=>{o.crop={...crop.rect};o.h=o.w*o.crop.h/o.crop.w;});}return;}
@@ -353,7 +404,6 @@ const noteImageStudio = (() => {
             change(()=>{if(name==='canvas-left')s.doc.angle-=90;if(name==='canvas-right')s.doc.angle+=90;if(name==='canvas-flip-x')s.doc.flipX=!s.doc.flipX;if(name==='canvas-flip-y')s.doc.flipY=!s.doc.flipY;
                 if(name==='uncrop')s.doc.crop={...s.doc.bounds};if(name==='padding'){const p=Object.fromEntries(['left','right','top','bottom'].map(key=>[key,M.clamp(el('studio-padding-'+key).value,0,10000)]));s.doc.bounds={x:-p.left,y:-p.top,w:s.w+p.left+p.right,h:s.h+p.top+p.bottom};s.doc.crop={...s.doc.bounds};}});fit();return;
         }
-        if(name==='finish-crop'){setTool('select');fit();return;}
         arrange(name);
     }
     function eventPoint(event){const r=el('studio-artboard').getBoundingClientRect(),g=sceneGeometry(),display={x:(event.clientX-r.left)/session.zoom,y:(event.clientY-r.top)/session.zoom};return {display,world:M.inverse(display,g.m)};}
@@ -385,8 +435,12 @@ const noteImageStudio = (() => {
         if(event.pointerType==='touch'&&s.pointers.size===2){cancelGesture();const values=[...s.pointers.values()];s.pinch={distance:Math.hypot(values[1].x-values[0].x,values[1].y-values[0].y),center:{x:(values[0].x+values[1].x)/2,y:(values[0].y+values[1].y)/2}};for(const id of s.pointers.keys())viewport.setPointerCapture(id);return;}
         if(s.pointers.size>1)return;
         const point=eventPoint(event),before=snapshot(),g={id:event.pointerId,before,start:point.world,startDisplay:point.display,startClient:{x:event.clientX,y:event.clientY},previous:[...s.selected],originals:[],frame:null};
-        const handle=event.target.closest('[data-studio-handle]');
+        const handle=event.target.closest('[data-studio-handle]');if(s.tool!=='select'&&s.tool!=='crop'&&!menuOpen())s.selected=[];
         if(space||s.tool==='hand'||event.button===1){g.mode='pan';g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
+        else if(s.tool==='crop'){
+            const c=s.doc.crop,b=s.doc.bounds,p=point.world,whole=c.w>=b.w-1&&c.h>=b.h-1;
+            g.mode='crop';g.rect={...c};g.grab=handle?.dataset.side||(!whole&&p.x>c.x&&p.x<c.x+c.w&&p.y>c.y&&p.y<c.y+c.h?'move':'new');
+        }
         else if(handle&&editable().length===selected().length){g.mode=handle.dataset.studioHandle;g.corner=handle.hasAttribute('data-corner')?Number(handle.dataset.corner):null;g.edge=handle.hasAttribute('data-edge')?Number(handle.dataset.edge):null;g.frame=frameFor();g.originals=M.copy(editable());g.center={x:(g.frame[0].x+g.frame[2].x)/2,y:(g.frame[0].y+g.frame[2].y)/2};g.angle=Math.atan2(point.world.y-g.center.y,point.world.x-g.center.x);}
         else if(s.tool==='select'){
             const id=event.target.closest('[data-studio-object]')?.dataset.studioObject,o=s.doc.objects.find(o=>o.id===id);
@@ -399,7 +453,6 @@ const noteImageStudio = (() => {
             // 按住左鍵拖曳照片的空白處（或鎖定的底圖）＝移動畫面；框選改成 Ctrl+拖曳。只點一下照樣選取／取消選取。
             else{setSelection(o?[o.id]:[]);g.mode='pan';g.clickId=o?.id||null;g.scroll={x:viewport.scrollLeft,y:viewport.scrollTop};}
         }else if(s.tool==='eraser'){g.mode='erase';g.last=point.world;eraseAt(point.world);}
-        else if(s.tool==='crop'){g.mode='crop';}
         else if(s.tool==='text'){
             const hit=event.target.closest('[data-studio-object]'),existing=s.doc.objects.find(o=>o.id===hit?.dataset.studioObject);if(existing?.type==='text'&&!existing.locked){beginText(existing.id);return;}
             if(s.doc.objects.length>=1000){message('這張圖片已達 1000 個物件，請先整理標記。');return;}
@@ -455,11 +508,13 @@ const noteImageStudio = (() => {
             for(let i=1;i<=steps;i++)eraseAt({x:g.last.x+(p.x-g.last.x)*i/steps,y:g.last.y+(p.y-g.last.y)*i/steps});
             g.last=p;
         }
-        else if(g.mode==='crop'){const b=M.box([g.start,p]),bounds=s.doc.bounds;s.doc.crop=ratioRect({x:M.clamp(b.x,bounds.x,bounds.x+bounds.w-1),y:M.clamp(b.y,bounds.y,bounds.y+bounds.h-1),w:Math.max(1,b.w),h:Math.max(1,b.h)},Number(el('studio-crop-ratio').value),bounds);}
+        else if(g.mode==='crop'){if(g.grab!=='new'||g.moved||Math.hypot(event.clientX-g.startClient.x,event.clientY-g.startClient.y)>3){g.moved=true;s.doc.crop=cropRect(g,p);}}
         else if(g.mode==='draw'){
             const o=s.doc.objects.find(o=>o.id===g.objectId);if(!o)return;
             if(o.type==='pen'){const point={x:p.x-g.start.x,y:p.y-g.start.y},last=o.points.at(-1);if(o.points.length<20000&&Math.hypot(point.x-last.x,point.y-last.y)*s.zoom>1.2)o.points.push(point);}
             else{let q=p;if(event.shiftKey&&['rect','ellipse','highlight'].includes(o.type)){const length=Math.max(Math.abs(p.x-g.start.x),Math.abs(p.y-g.start.y));q={x:g.start.x+Math.sign(p.x-g.start.x)*length,y:g.start.y+Math.sign(p.y-g.start.y)*length};}if(['line','arrow'].includes(o.type)&&event.shiftKey){const angle=Math.round(Math.atan2(p.y-g.start.y,p.x-g.start.x)/(Math.PI/4))*Math.PI/4,length=Math.hypot(p.x-g.start.x,p.y-g.start.y);q={x:g.start.x+length*Math.cos(angle),y:g.start.y+length*Math.sin(angle)};}
+                // Nearly level (or upright): made level, so an underline is straight. Ctrl = exactly as drawn.
+                if(['line','arrow'].includes(o.type)&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){const dx=Math.abs(p.x-g.start.x),dy=Math.abs(p.y-g.start.y),near=12/s.zoom;if(dy<=near&&dy<dx*.15)q={x:p.x,y:g.start.y};else if(dx<=near&&dx<dy*.15)q={x:g.start.x,y:p.y};}
                 const b=M.box([g.start,q]);o.w=Math.max(1,b.w);o.h=Math.max(1,b.h);o.matrix=M.translate(b.x,b.y);if(['line','arrow'].includes(o.type))o.points=[{x:g.start.x-b.x,y:g.start.y-b.y},{x:q.x-b.x,y:q.y-b.y}];}
         }
         schedule();
@@ -475,10 +530,36 @@ const noteImageStudio = (() => {
             const o=s.doc.objects.find(o=>o.id===g.objectId);
             if(o?.type==='pen'){const b=M.box(o.points);o.points=o.points.map(p=>({x:p.x-b.x,y:p.y-b.y}));o.matrix=M.mul(o.matrix,M.translate(b.x,b.y));o.w=Math.max(1,b.w);o.h=Math.max(1,b.h);}
             else if(Math.hypot(event.clientX-g.startClient.x,event.clientY-g.startClient.y)<3){s.doc=JSON.parse(g.before);s.selected=[];}
-            // 連續繪製: stay on the shape tool so several boxes can be drawn in a row.
-            if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';
+            // 畫完留在同一個工具: several in a row. What was just drawn is not selected then: it shows no frame, and choosing the colour of the next one
+            // used to change it, too.
+            if(!['pen','highlight'].includes(s.tool)&&!studioContinuous())s.tool='select';else s.selected=[];
         }
+        if(g.mode==='crop'){notePersistence.changed();update();schedule();return;}   // one step when 裁切 is done (endCrop)
+        if(g.mode==='resize'&&g.corner!=null&&g.originals.length===1&&g.originals[0].type==='text'){const o=s.doc.objects.find(o=>o.id===g.originals[0].id);if(o&&snapshot()!==g.before){s.font=s.defaults.font=Math.round(o.font);keepStyle({font:o.font});}}
         commit(g.before);
+    }
+    /* The frame of 裁切 for a drag: from a corner or a side, moved as a whole, or drawn anew. Always inside the picture. */
+    function cropRect(g,p){
+        const b=session.doc.bounds,r=g.rect,ratio=Number(el('studio-crop-ratio').value)||0,side=g.grab,least=Math.min(16/session.zoom,b.w/4,b.h/4);
+        const px=M.clamp(p.x,b.x,b.x+b.w),py=M.clamp(p.y,b.y,b.y+b.h);
+        if(side==='move')return {x:M.clamp(r.x+p.x-g.start.x,b.x,b.x+b.w-r.w),y:M.clamp(r.y+p.y-g.start.y,b.y,b.y+b.h-r.h),w:r.w,h:r.h};
+        if(side.length===1){
+            let {x,y,w,h}=r;
+            if(side==='e')w=Math.max(least,px-x);if(side==='s')h=Math.max(least,py-y);
+            if(side==='w'){w=Math.max(least,x+w-px);x=r.x+r.w-w;}if(side==='n'){h=Math.max(least,y+h-py);y=r.y+r.h-h;}
+            if(ratio){   // the other two sides follow, around the middle
+                if(side==='e'||side==='w'){const next=Math.min(w/ratio,b.h);w=next*ratio;if(side==='w')x=r.x+r.w-w;y=M.clamp(r.y+r.h/2-next/2,b.y,b.y+b.h-next);h=next;}
+                else {const next=Math.min(h*ratio,b.w);h=next/ratio;if(side==='n')y=r.y+r.h-h;x=M.clamp(r.x+r.w/2-next/2,b.x,b.x+b.w-next);w=next;}
+            }
+            return {x,y,w,h};
+        }
+        // A corner: the one opposite stays where it is.
+        const from=side==='new'?{x:M.clamp(g.start.x,b.x,b.x+b.w),y:M.clamp(g.start.y,b.y,b.y+b.h)}:{x:side.includes('w')?r.x+r.w:r.x,y:side.includes('n')?r.y+r.h:r.y};
+        const left=side==='new'?px<from.x:side.includes('w'),up=side==='new'?py<from.y:side.includes('n');
+        let w=Math.max(least,left?from.x-px:px-from.x),h=Math.max(least,up?from.y-py:py-from.y);const roomX=left?from.x-b.x:b.x+b.w-from.x,roomY=up?from.y-b.y:b.y+b.h-from.y;
+        if(ratio){if(w/h>ratio)h=w/ratio;else w=h*ratio;}
+        const k=Math.min(1,roomX/w,roomY/h);if(ratio){w*=k;h*=k;}else{w=Math.min(w,roomX);h=Math.min(h,roomY);}
+        w=Math.max(1,w);h=Math.max(1,h);return {x:left?from.x-w:from.x,y:up?from.y-h:from.y,w,h};
     }
     /* 橡皮擦：只擦畫筆（pen）的筆跡。擦到中間的筆畫會分成兩段，各自仍可選取、移動、復原。 */
     const ERASER_SIZE=24;   // 螢幕上的直徑（像素）；放大圖片就能擦得更細
@@ -569,9 +650,10 @@ const noteImageStudio = (() => {
             if(event.shiftKey&&(document.activeElement===first||!el('noteImageEditModal').contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}return;
         }
         if(event.target===el('studio-text-editor')){if(event.key==='Escape'){event.preventDefault();finishText(true);}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();finishText();el('studio-artboard').focus();}return;}
-        if(event.key==='Escape'){event.preventDefault();if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
+        if(event.key==='Escape'){event.preventDefault();if(closePops())return;if(!el('studio-discard').hidden){el('studio-discard').hidden=true;el('studio-artboard').focus({preventScroll:true});return;}if(s.imageCrop)closeImageCrop();else if(s.gesture)cancelGesture();else if(s.tool==='crop')cancelCrop();else if(['arrow','rect','line','ellipse','pen','eraser','highlight','text'].includes(s.tool))setTool('select');else if(s.selected.length)setSelection([]);else close();return;}
         if(s.imageCrop){if(event.key==='Enter'&&!inputTarget(event.target)){event.preventDefault();void action('crop-apply');}return;}
         if(inputTarget(event.target))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
+        if(s.tool==='crop'&&event.key==='Enter'&&!mod){event.preventDefault();void action('finish-crop');return;}
         if(mod&&(key==='c'||key==='v'||key==='x'))return;
         if(mod&&key==='z'){event.preventDefault();void action(event.shiftKey?'redo':'undo');}else if(mod&&key==='y'){event.preventDefault();void action('redo');}
         else if(mod&&key==='d'){event.preventDefault();void action('duplicate');}else if(mod&&key==='g'){event.preventDefault();void action(event.shiftKey?'ungroup':'group');}
@@ -590,9 +672,9 @@ const noteImageStudio = (() => {
     document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInteraction();});
     async function openImageCrop(){
         const s=session,o=selected()[0];if(!s?.ready||!o||o.type!=='image'||o.locked)return;
-        const image=s.loaded.get(o.assetId);if(!image)return;finishText();s.imageCrop={id:o.id,assetId:o.assetId,rect:{...o.crop},image,drag:null};el('studio-image-ratio').value='0';el('studio-image-crop-panel').hidden=false;el('noteImageEditModal').classList.add('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=true;drawImageCrop();el('studio-crop-preview').focus();
+        const image=s.loaded.get(o.assetId);if(!image)return;finishText();s.imageCrop={id:o.id,assetId:o.assetId,rect:{...o.crop},image,drag:null};el('studio-image-ratio').value='0';el('studio-image-crop-panel').hidden=false;el('noteImageEditModal').classList.add('studio-cropping');closePops();for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-bar'))node.inert=true;drawImageCrop();el('studio-crop-preview').focus();
     }
-    function closeImageCrop(){if(session)session.imageCrop=null;el('studio-image-crop-panel').hidden=true;el('noteImageEditModal').classList.remove('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-commandbar,.studio-stylebar,.studio-textbar,.studio-footer'))node.inert=false;el('studio-artboard').focus({preventScroll:true});}
+    function closeImageCrop(){if(session)session.imageCrop=null;el('studio-image-crop-panel').hidden=true;el('noteImageEditModal').classList.remove('studio-cropping');for(const node of el('noteImageEditModal').querySelectorAll('.studio-workspace,.studio-bar'))node.inert=false;el('studio-artboard').focus({preventScroll:true});}
     function drawImageCrop(){
         const s=session,c=s?.imageCrop;if(!c)return;const canvas=el('studio-crop-preview'),ctx=canvas.getContext('2d'),a=s.doc.assets[c.assetId],scale=Math.min((canvas.width-24)/a.w,(canvas.height-24)/a.h),x=(canvas.width-a.w*scale)/2,y=(canvas.height-a.h*scale)/2;
         c.view={scale,x,y};ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#e2e8f0';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(c.image,x,y,a.w*scale,a.h*scale);
@@ -613,7 +695,7 @@ const noteImageStudio = (() => {
         return {src,metadata:{v:4,sourceKey:s.originalKey,storedKey:noteImageStorage.sourceKey(s.original),w:s.w,h:s.h,doc:d}};
     }
     async function apply(){
-        const s=session;if(!s?.ready||s.busy)return;finishText();cancelGesture();if(snapshot()===s.initial&&!s.needsTextMigration&&!/^https?:/i.test(s.source)){close(true);return;}s.busy=true;update();message('正在校驗並產生可再次編輯的圖片…');
+        const s=session;if(!s?.ready||s.busy)return;if(s.imageCrop){void action('crop-apply');return;}finishText();cancelGesture();closePops();if(s.tool==='crop')setTool('select');if(snapshot()===s.initial&&!s.needsTextMigration&&!/^https?:/i.test(s.source)){close(true);return;}s.busy=true;update();message('正在放回筆記…',true);
         try{
             const {src,metadata}=await packageImage();if(session!==s)return;
             if(s.target.image){
@@ -624,7 +706,7 @@ const noteImageStudio = (() => {
                 if(currentPastedImages[s.target.gallery]!==s.source)throw Error('原圖片順序已變更，請重新開啟');const key=noteImageStorage.galleryKey(src);currentPastedImages[s.target.gallery]=src;currentGalleryImageEdits[key]=metadata;renderPreviewGrid();
             }
             close(true);
-        }catch(error){if(session===s){el('noteModal').inert=true;s.busy=false;update();message('套用未完成：'+error.message+'。原筆記與編輯草稿仍保留。');}}
+        }catch(error){if(session===s){el('noteModal').inert=true;s.busy=false;update();message('沒有放回筆記：'+error.message+'。原筆記與編輯草稿仍保留。',true);}}
     }
     async function exportImage(type){
         const s=session;if(!s?.ready||s.busy)return;finishText();s.busy=true;update();
@@ -640,13 +722,13 @@ const noteImageStudio = (() => {
         const s=session;if(!s?.ready)return null;const initial=JSON.parse(s.initial),used=new Set([...Object.keys(s.doc.assets),...Object.keys(initial.assets)]);
         return {studioVersion:4,source:s.original,sourceKey:s.originalKey,doc:M.copy(s.doc),initial,textLayoutUpgrade:!!s.needsTextMigration,images:Object.fromEntries([...used].filter(id=>id!=='original'&&s.sources[id]).map(id=>[id,s.sources[id]])),imageIndex:s.target.image?[...el('modal-text').querySelectorAll('img[data-inline-image="1"]')].indexOf(s.target.image):null,gallery:s.target.gallery??null};
     }
-    return {open,close,isOpen,identity,exportDraft};
+    return {open,close,isOpen,identity,exportDraft,apply};
 })();
 
 const noteImageEditor={
     open:noteImageStudio.open,close:noteImageStudio.close,isOpen:noteImageStudio.isOpen,
     galleryKey:noteImageStorage.galleryKey,galleryData:noteImageStorage.galleryData,
-    imageIdentity:noteImageStudio.identity,sourceKey:noteImageStorage.sourceKey,
+    apply:noteImageStudio.apply,imageIdentity:noteImageStudio.identity,sourceKey:noteImageStorage.sourceKey,
     compactPayload:noteImageStorage.compactPayload,exportDraft:noteImageStudio.exportDraft
 };
 

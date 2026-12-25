@@ -101,7 +101,7 @@
         noteLinkedImages.initialize();
         noteAppearance.initialize();
         noteDrawLog.refreshEntry();
-        noteImageSearch.start();
+        noteImageSearch.start(); notePictureWords.start();
         await notePersistence.start();
     };
 
@@ -352,7 +352,8 @@
         );
 
         /* 編輯／新增筆記時，側邊上鍵直接等同「儲存筆記」。
-           若上面另有表格、圖片或其他子視窗，則先不誤觸儲存。 */
+           圖片編輯打開時＝「完成」；若上面另有表格或其他子視窗，則先不誤觸儲存。 */
+        if (noteImageEditor.isOpen()) {void noteImageEditor.apply(); return;}
         if (
             noteModalActive &&
             activeOverlays.length === 1 &&
@@ -1285,8 +1286,9 @@
         });
     }
 
-    function openImageViewer(src) {
-        return noteImageViewer.open(src);
+    // `image`: the picture in a note that was clicked, for 上一張／下一張 and 標記.
+    function openImageViewer(src, context = {}) {
+        return noteImageViewer.open(src, context);
     }
 
     function closeImageViewer() {
