@@ -79,5 +79,8 @@ const noteCloudNews = (() => {
         }, {type: 'keep', close: never});
         question();
     }
-    return {show, applied, clash, say, outdated, isShown, askToStay, hide: () => {if (kind === 'news') hide();}};
+    /* 「接著上次看到的地方・從頭看」 (72-long-notes.js): never over something else that is shown; gone with the page. */
+    function tell(text, action, click, options = {}) {if (!box || box.hidden || kind === 'place') display(text, action, () => {hide(); click();}, {...options, type: 'place'});}
+    const untell = () => {if (kind === 'place') hide();};
+    return {show, applied, clash, say, outdated, isShown, askToStay, tell, untell, hide: () => {if (kind === 'news') hide();}};
 })();

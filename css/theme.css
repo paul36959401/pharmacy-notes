@@ -9,7 +9,7 @@
  * exactly as they are. */
 html[data-theme="dark"] {
   filter: invert(1) hue-rotate(180deg);
-  background: #fff;
+  background: #e3e0db;   /* the same as the page below: a short note leaves the lower part of the window to this one */
   color-scheme: light;   /* the page is drawn light, then inverted */
 }
 html[data-theme="dark"] body,
@@ -1156,3 +1156,55 @@ body.inline-image-drag-active #object-tools {visibility: hidden !important;}
 #note-floating-keyboard .nk-symbol-grid button[data-nk-script]:disabled {opacity: .45;}
 .nk-script-sample {font-size: 15px; line-height: 1;}
 .nk-script-sample :is(sup, sub) {font-size: 11px; line-height: 0;}
+
+/* ==================== v64 ==================== */
+/* 以前貼上的字留著別的網頁的大小（14～17 點），和自己打的（16.8 點）排在一起高高低低。這裡只是「看起來」一樣大，筆記內容沒有改。
+   放大過的字、上標下標、12～13 點以下的小字不動。 */
+:is(.note-text, #modal-text) {--note-size: 1.05rem;}
+:is(.note-text, #modal-text) :is([style*="font-size: 1rem"], [style*="font-size: 1.05rem"], [style*="font-size: 14px"], [style*="font-size: 14."], [style*="font-size: 15px"], [style*="font-size: 15."], [style*="font-size: 16px"], [style*="font-size: 16."], [style*="font-size: 17px"], [style*="font-size: medium"], [style*="font-size: 12pt"], [style*="font-size: 11pt"], [style*="font-size: 10.5pt"], [style*="font-size: 11.5pt"], [style*="font-size:1rem"], [style*="font-size:1.05rem"], [style*="font-size:14px"], [style*="font-size:14."], [style*="font-size:15px"], [style*="font-size:15."], [style*="font-size:16px"], [style*="font-size:16."], [style*="font-size:17px"], [style*="font-size:medium"], [style*="font-size:12pt"], [style*="font-size:11pt"], [style*="font-size:10.5pt"], [style*="font-size:11.5pt"], font[size="3"]):not(sup, sub, sup *, sub *, table *) {font-size: var(--note-size) !important;}
+:is(.note-text, #modal-text) table :is([style*="font-size: 1rem"], [style*="font-size: 1.05rem"], [style*="font-size: 14px"], [style*="font-size: 14."], [style*="font-size: 15px"], [style*="font-size: 15."], [style*="font-size: 16px"], [style*="font-size: 16."], [style*="font-size: 17px"], [style*="font-size: medium"], [style*="font-size: 12pt"], [style*="font-size: 11pt"], [style*="font-size: 10.5pt"], [style*="font-size: 11.5pt"], [style*="font-size:1rem"], [style*="font-size:1.05rem"], [style*="font-size:14px"], [style*="font-size:14."], [style*="font-size:15px"], [style*="font-size:15."], [style*="font-size:16px"], [style*="font-size:16."], [style*="font-size:17px"], [style*="font-size:medium"], [style*="font-size:12pt"], [style*="font-size:11pt"], [style*="font-size:10.5pt"], [style*="font-size:11.5pt"], font[size="3"]):not(sup, sub, sup *, sub *) {font-size: inherit !important;}
+
+/* 很長的筆記：下面很遠的段落，畫面出來之後才排（72-long-notes.js，不到一秒就全部排好、拿掉這個）。 */
+.note-later {content-visibility: auto;}
+
+/* 目錄：在整排的左邊外面，和右邊的「↩ 回 87」一樣，出現或消失時其他按鈕都不會動。 */
+#dock-outline {
+  position: absolute; z-index: 200; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 5px;
+  height: 36px; margin: 0; padding: 0 11px 0 9px; border: 1px solid #cfe0d6; border-radius: 12px; background: #fff; color: #2c6741;
+  font: 600 13px/1 system-ui, sans-serif; white-space: nowrap; cursor: pointer; box-shadow: 0 4px 14px #24493a14;
+}
+#dock-outline[hidden] {display: none;}
+#dock-outline:hover, #dock-outline[aria-expanded="true"] {background: #eaf5ef;}
+#dock-outline:focus-visible {outline: 2px solid #248779; outline-offset: 1px;}
+#dock-outline svg {width: 17px; height: 17px; pointer-events: none;}
+#dock-outline.dock-outline-small {padding: 0 9px;}
+#dock-outline.dock-outline-small .dock-outline-word {display: none;}
+#dock-outline.dock-outline-above {right: auto; left: 0; top: auto; bottom: calc(100% + 8px); transform: none;}
+#note-reader-dock > #dock-outline::before {display: none;}
+#note-outline {
+  position: fixed; z-index: 950; display: flex; box-sizing: border-box; width: 320px; padding: 6px; border: 1px solid #d5e3db; border-radius: 14px;
+  background: #fff; box-shadow: 0 10px 34px #24493a26;
+}
+#note-outline[hidden] {display: none;}
+.note-outline-list {flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;}
+.note-outline-list button {
+  display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: #33473d;
+  font: 400 14px/1.4 inherit; font-family: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.note-outline-list button[data-level="0"] {font-weight: 600; color: #1f3a2d;}
+.note-outline-list button[data-level="1"] {padding-left: 24px;}
+.note-outline-list button[data-level="2"] {padding-left: 38px; font-size: 13px;}
+.note-outline-list button[data-level="3"] {padding-left: 52px; font-size: 13px; color: #5b6f64;}
+.note-outline-list button:hover {background: #f0f7f3;}
+.note-outline-list button[aria-current="true"] {background: #dff0e6; color: #14532d;}
+.note-outline-list button:focus-visible {outline: 2px solid #248779; outline-offset: -2px;}
+.note-outline-hit {animation: note-outline-hit 1.4s ease-out;}
+@keyframes note-outline-hit {0%, 35% {background-color: #d3ecde;} 100% {background-color: transparent;}}
+@media (max-width: 650px) {   /* 手機：翻頁那一排的左邊空位，只有圖示 */
+  #dock-outline {right: auto; left: 4px; top: 5px; transform: none; height: 36px; padding: 0 9px; box-shadow: none;}
+  .dock-outline-word {display: none;}
+  #note-outline {left: 8px; right: 8px; width: auto;}
+  .note-outline-list button {padding-top: 10px; padding-bottom: 10px;}
+}
+@media (prefers-reduced-motion: reduce) {.note-outline-hit {animation: none; background-color: #d3ecde;}}
+@media print {#note-outline {display: none !important;} .note-later {content-visibility: visible;}}

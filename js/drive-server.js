@@ -96,12 +96,29 @@ const noteDriveServer = (() => {
     })();
 
     /* ---------- HTTP ---------- */
+    /* One request with a limit (v64). Without it a connection that dies silently (weak phone network) kept the whole save waiting:
+       「同步中」 for ever. No sign of life for `patience` ms = given up, and the caller tries again. Sending gets extra time for its
+       size (15 KB per second is enough); receiving counts from the last piece that arrived, so slow is fine, silent is not. */
+    const PATIENCE = 20000, SLOWEST = 15;   // ms, bytes per ms
+    async function exchange(url, options = {}, patience = PATIENCE) {
+        const stop = new AbortController(), size = options.body?.size ?? options.body?.length ?? 0; let timer = 0;
+        const wait = ms => {clearTimeout(timer); timer = setTimeout(() => stop.abort(), ms);};
+        try {
+            wait(patience + size / SLOWEST);
+            const response = await fetch(url, {...options, signal: stop.signal});
+            if (!response.body || response.status === 204) return response;
+            const reader = response.body.getReader(), parts = [];
+            for (;;) {wait(patience); const {done, value} = await reader.read(); if (done) break; parts.push(value);}
+            return new Response(new Blob(parts), {status: response.status, statusText: response.statusText, headers: response.headers});
+        } finally {clearTimeout(timer);}
+    }
     async function http(url, options = {}, attempt = 0) {
         if (navigator.onLine === false) throw fail('目前沒有網路，修改先存在這台裝置，連上網路後會自動上傳。', 'NETWORK');
         const token = await noteAuth.getToken();
         let response;
         try {
-            response = await fetch(url, {...options, headers: {Authorization: 'Bearer ' + token, ...(options.headers || {})}});
+            const {patience, ...rest} = options;
+            response = await exchange(url, {...rest, headers: {Authorization: 'Bearer ' + token, ...(options.headers || {})}}, patience);
         } catch (_) {
             if (attempt < 2) {await new Promise(r => setTimeout(r, 800 * (attempt + 1))); return http(url, options, attempt + 1);}
             throw fail('無法連線到 Google Drive，請檢查網路；本機草稿仍保留。', 'NETWORK');
@@ -327,7 +344,7 @@ const noteDriveServer = (() => {
             const end = Math.min(offset + piece, blob.size);
             let response;
             try {
-                response = await fetch(session, {method: 'PUT', headers: {'Content-Range': 'bytes ' + offset + '-' + (end - 1) + '/' + blob.size}, body: blob.slice(offset, end)});
+                response = await exchange(session, {method: 'PUT', headers: {'Content-Range': 'bytes ' + offset + '-' + (end - 1) + '/' + blob.size}, body: blob.slice(offset, end)});
             } catch (_) {response = null;}
             if (response && (response.status === 200 || response.status === 201)) {result = await response.json(); offset = blob.size; break;}
             if (response && response.status === 308) {
@@ -336,7 +353,7 @@ const noteDriveServer = (() => {
             }
             if (++tries > 4) throw fail('原圖上傳中斷，請稍後重試；本機草稿仍保留。', 'UPLOAD');
             await new Promise(r => setTimeout(r, 1500 * tries));
-            const status = await fetch(session, {method: 'PUT', headers: {'Content-Range': 'bytes */' + blob.size}}).catch(() => null);
+            const status = await exchange(session, {method: 'PUT', headers: {'Content-Range': 'bytes */' + blob.size}}).catch(() => null);
             if (status && (status.status === 200 || status.status === 201)) {result = await status.json(); break;}
             if (status && status.status === 308) {const range = status.headers.get('Range'); offset = range ? Number(range.split('-').pop()) + 1 : 0;}
         }
@@ -962,7 +979,7 @@ const noteDriveServer = (() => {
             const boundary = 'nd_ocr_' + uuid().replace(/-/g, '');
             const metadata = {name: '_note_ocr_' + d.key + '_' + index, mimeType: 'application/vnd.google-apps.document', parents: [root]};
             const body = new Blob(['--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: ' + mime + '\r\n\r\n', bytes, '\r\n--' + boundary + '--\r\n']);
-            const created = await http(UPLOAD + '/files?uploadType=multipart&fields=id', {method: 'POST', headers: {'Content-Type': 'multipart/related; boundary=' + boundary}, body});
+            const created = await http(UPLOAD + '/files?uploadType=multipart&fields=id', {method: 'POST', headers: {'Content-Type': 'multipart/related; boundary=' + boundary}, body, patience: 120000});   // Google reads the picture before it answers
             await ocrHttp(created, '上傳圖片並轉換文字');
             documentId = (await created.json()).id;
             const exported = await http(API + '/files/' + encodeURIComponent(documentId) + '/export?mimeType=text%2Fplain');
@@ -997,8 +1014,8 @@ const noteDriveServer = (() => {
         if (!proxy) throw fail('圖片代理尚未設定；圖片連結與筆記都會保留。截圖貼上或「複製圖片」再貼上仍可使用。', 'EXTERNAL_IMAGE_PROXY', false);
         let response;
         try {
-            response = await fetch(proxy, {method: 'POST', credentials: 'omit', redirect: 'follow',
-                headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(noteAuth.keepKey() ? {url, device: noteAuth.keepKey()} : {url, token: await noteAuth.getToken()})});
+            response = await exchange(proxy, {method: 'POST', credentials: 'omit', redirect: 'follow',
+                headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(noteAuth.keepKey() ? {url, device: noteAuth.keepKey()} : {url, token: await noteAuth.getToken()})}, 90000);
         } catch (_) {throw fail('無法連到圖片代理，請檢查網路；圖片連結仍保留。', 'EXTERNAL_IMAGE_PROXY');}
         if (!response.ok) throw fail('圖片代理回覆 ' + response.status + '；圖片連結仍保留。', 'EXTERNAL_IMAGE_PROXY');
         let value;

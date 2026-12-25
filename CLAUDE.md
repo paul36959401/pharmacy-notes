@@ -65,6 +65,15 @@
 - 「↩ 回 87」 (`src/app/71-return-point.js`, `#dock-return`, v60): places in the whole list (note ids), fed by `noteBrowse` (`shown`, `flipped`);
   a jump = more than one page at once, a filter, or a hold over 5+ pages; a place he only passed (< 4 s) does not count. It stands outside
   the bar (phone: free end of the page row; no room: above the right end), so no other button ever moves. The lower side button uses it too.
+- Long notes (`src/app/72-long-notes.js`, v64; he has notes of 20 000–70 000 characters, 30–60 screens): test every change with such a note.
+  目錄 (`#dock-outline`, outside the bar on the left; `#note-outline`): `collect()` reads the headings from the rendered note (h1–h6, larger bold lines, lines all in
+  bold that are not list items, `summary`; nothing from closed folds or tables). 記住看到哪裡: `leave()` before another note is shown, `resume()` instead of going to
+  the beginning; only with one note per page, only for page buttons / ↩ / opening the site, never while running through pages, searching or in 抽筆記; localStorage
+  `nd-reading-<book>` (way of child numbers + first letters, 30 notes). `.note-later` = parts far below are laid out in idle time after the first picture, then the class is
+  taken off again; `finish()` before anything that needs the full height. `noteBrowse.scrollToNote()` / `locateNote()` = always the beginning of the note.
+  Text sizes: `evenSizes()` (06-clipboard-content.js) makes pasted text as large as the note (words from his own notes keep theirs); old pasted sizes of 14–17 px are only SHOWN
+  at the normal size (theme.css, v64). Every Drive request has a limit (`exchange()` in drive-server.js, 20 s without a sign of life), use `http()`, never a bare `fetch`.
+  Test: `node test/harness.mjs test/long-notes.js` (all must PASS).
 - Top row (v60): one green; a colour only for "switched on" (star, preview) and the cloud. Groups with `.tool-gap`: 新增 | 分類 星號 抽筆記 | 預覽 移動
   紀錄 | 雲朵. 還沒分類 = `NO_CATEGORY` (`'__none'`), only a filter, never stored on a note: use `activeCategory()` / `noteInCategory()`.
   Test for all of this: `node test/harness.mjs test/toolbars.js` (all must PASS).

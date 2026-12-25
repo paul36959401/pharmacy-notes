@@ -216,6 +216,7 @@
                 </div>
             `;
 
+            noteLong.prepare(item, String(note.id));
             notePersistence.prepareRenderedImages(item);
             noteSearchViewport.add(update, note, item);
         });
@@ -228,6 +229,7 @@
         if (typeof noteMath !== 'undefined') list.querySelectorAll('.note-text').forEach(text => noteMath.convertDelimiters(text));
         noteSearchNavigation.decorate(list,{preserveViewport:options.background});
         window.noteStickiesDecorate?.(list);
+        noteLong.shown();
     }
 
     function openGalleryImageViewer(index) {

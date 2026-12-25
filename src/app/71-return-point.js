@@ -38,7 +38,7 @@ const noteReturn=(()=>{
         places.pop();
         const kept=places;places=[];   // going back is not a jump itself
         if(now?.normal&&now.size)noteBrowse.goTo(pageOf(place.id));
-        else {resetFiltersForNoteJump();noteBrowse.requestReveal(place.id);filterNotes();if(now?.size===1)window.scrollTo(0,0);else locateNote(place.id);}
+        else {noteLong.leave(true);resetFiltersForNoteJump();noteBrowse.requestReveal(place.id);filterNotes();if(now?.size===1)noteBrowse.toStart(true);else locateNote(place.id);}
         places=kept;landed=false;since=Date.now();arrived();paint();noteSearchNavigation.layoutDock();
         return true;
     }

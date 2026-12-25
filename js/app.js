@@ -1935,13 +1935,64 @@ const noteClipboardContent=(()=>{
         const comments=[],commentWalker=document.createTreeWalker(root,NodeFilter.SHOW_COMMENT);while(node=commentWalker.nextNode())comments.push(node);comments.forEach(n=>n.remove());
         return root.innerHTML;
     }
-    function html(value,plain=null){
+    function html(value,plain=null,own=isOwn(plain)){
         const root=document.createElement('div');root.innerHTML=sanitizeNoteHtml(selectedHtml(value));
-        if(typeof plain==='string'){plain=plain.replace(/\r\n?/g,'\n');const exact=selectedTextMarkup(root,plain);if(exact!==null)return exact;}
-        return compactStructures(root,plain);
+        if(typeof plain==='string'){plain=plain.replace(/\r\n?/g,'\n');const exact=selectedTextMarkup(root,plain);if(exact!==null)return evenSizes(exact,own);}
+        return evenSizes(compactStructures(root,plain),own);
+    }
+    /* Text sizes (v64). Other pages have 14, 15, 16 or 18 px as their normal text: next to the notes' own text that looked uneven.
+       Now their normal size (the one most of the copied words have) and everything smaller becomes the size of the place it is
+       pasted into, and only what stood out as a heading stays larger, in proportion. Colours, bold, highlights are not touched.
+       Words copied from the notes themselves keep the sizes the owner gave them. */
+    const WORDS={'xx-small':9,'x-small':10,small:13,medium:16,large:18,'x-large':24,'xx-large':32},FONT=[10,10,13,16,18,24,32,48],HEAD=[2,1.5,1.17,1,.83,.67],OWN_NORMAL=/^(1(\.05)?rem|16(\.8)?px|medium)$/;
+    const squeeze=text=>String(text||'').replace(/\s+/g,'');
+    let copied={text:'',at:0};
+    document.addEventListener('copy',rememberCopy,true);document.addEventListener('cut',rememberCopy,true);
+    function rememberCopy(){
+        const selection=getSelection(),node=selection?.anchorNode,box=node&&(node.nodeType===1?node:node.parentElement)?.closest('#modal-text,#note-list');
+        copied={text:box?squeeze(selection.toString()):'',at:Date.now()};
+    }
+    function isOwn(plain){return typeof plain==='string'&&!!copied.text&&squeeze(plain)===copied.text;}
+    function pixels(el,parent){
+        const value=el.style?.fontSize;
+        if(!value){
+            if(el.localName==='font'&&el.hasAttribute('size'))return FONT[Math.max(1,Math.min(7,parseInt(el.getAttribute('size'),10)||3))];
+            return /^h[1-6]$/.test(el.localName)?parent*HEAD[Number(el.localName[1])-1]:parent;
+        }
+        if(WORDS[value])return WORDS[value];if(value==='smaller')return parent*.83;if(value==='larger')return parent*1.2;
+        const found=/^([\d.]+)(px|pt|em|rem|%)$/.exec(value);if(!found)return parent;
+        const n=Number(found[1]);return {px:n,pt:n*4/3,em:n*parent,rem:n*16,'%':n*parent/100}[found[2]];
+    }
+    function evenSizes(value,own){
+        if(!/font-size|<font[^>]*\ssize/i.test(value))return value;
+        const root=document.createElement('div');root.innerHTML=value;
+        const fixed='sup,sub,h1,h2,h3,h4,h5,h6',has=el=>!!el.style?.fontSize||el.localName==='font'&&el.hasAttribute('size');
+        const drop=el=>{if(el.style?.fontSize){el.style.removeProperty('font-size');if(!el.style.length)el.removeAttribute('style');}if(el.localName==='font')el.removeAttribute('size');};
+        const tidy=el=>{if((el.localName==='font'||el.localName==='span')&&!el.attributes.length)el.replaceWith(...el.childNodes);};
+        if(own){
+            for(const el of [...root.querySelectorAll('[style],font[size="3"]')])if(OWN_NORMAL.test(el.style.fontSize)||!el.style.fontSize&&el.matches('font[size="3"]')){if(el.parentElement.closest('font[size],[style*="font-size"]'))continue;drop(el);tidy(el);}
+            return root.innerHTML;
+        }
+        const letters=new Map();
+        (function count(el,size){for(const kid of el.childNodes){
+            if(kid.nodeType===3){const n=squeeze(kid.data).length;if(n){const key=Math.round(size*2)/2;letters.set(key,(letters.get(key)||0)+n);}}
+            else if(kid.nodeType===1&&!kid.matches(fixed+',[data-note-math],script,style'))count(kid,pixels(kid,size));
+        }})(root,16);
+        let normal=[...letters].sort((a,b)=>b[1]-a[1])[0]?.[0]||16;if(normal>19.5)normal=16;   // only a heading was copied: it stays one
+        (function set(el,size,shown){for(const kid of [...el.children]){
+            if(kid.matches('[data-note-math]'))continue;
+            if(kid.matches(fixed)){for(const inside of [kid,...kid.querySelectorAll('*')])if(!inside.closest('[data-note-math]'))drop(inside);for(const inside of [...kid.querySelectorAll('font,span')])tidy(inside);continue;}
+            const now=pixels(kid,size);let show=shown;
+            if(has(kid)){
+                const ratio=now/normal;show=ratio>=1.15?Math.min(2,Math.round(ratio*100)/100):1;
+                drop(kid);if(Math.abs(show-shown)>.02)kid.style.fontSize=Math.round(show/shown*100)/100+'em';
+            }
+            set(kid,now,show);tidy(kid);
+        }})(root,16,1);
+        return root.innerHTML;
     }
     function text(value){const root=document.createElement('div');addText(root,String(value||'').replace(/\r\n?/g,'\n'));return root.innerHTML;}
-    return {html,text};
+    return {html,text,isOwn};
 })();
 
 /* Source: 07-actions.js */
@@ -3287,7 +3338,8 @@ const noteActions = (() => {
         requestAnimationFrame(() => {
             const item = document.querySelector(`.note-item[data-id="${CSS.escape(id)}"]`);
             if (!item) return;
-            item.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            // Always the beginning of the note, right under the search bar (v64: the middle of a long note is of no use).
+            noteBrowse.scrollToNote(item);
             item.classList.remove('history-flash');
             void item.offsetWidth;
             item.classList.add('history-flash');
@@ -3657,6 +3709,7 @@ const noteActions = (() => {
                 </div>
             `;
 
+            noteLong.prepare(item, String(note.id));
             notePersistence.prepareRenderedImages(item);
             noteSearchViewport.add(update, note, item);
         });
@@ -3669,6 +3722,7 @@ const noteActions = (() => {
         if (typeof noteMath !== 'undefined') list.querySelectorAll('.note-text').forEach(text => noteMath.convertDelimiters(text));
         noteSearchNavigation.decorate(list,{preserveViewport:options.background});
         window.noteStickiesDecorate?.(list);
+        noteLong.shown();
     }
 
     function openGalleryImageViewer(index) {
@@ -4432,7 +4486,7 @@ const noteActions = (() => {
         return true;
     }
 
-    function sanitizePastedCellHtml(rawHtml,plainText=null) { return noteClipboardContent.html(rawHtml,plainText); }
+    function sanitizePastedCellHtml(rawHtml,plainText=null,own=noteClipboardContent.isOwn(plainText)) { return noteClipboardContent.html(rawHtml,plainText,own); }
 
     function clipboardHtmlTableMatrix(html,plainText=null) {
         if (!html) return null;
@@ -5773,7 +5827,7 @@ const noteActions = (() => {
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
             // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
-            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null, noteClipboardContent.isOwn(clipboardData.getData('text/plain'))) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
             const tables = html ? notePastedTables.prepare(clean) : null;
             if (tables?.only) {
                 const range = savedEditorRange?.cloneRange();
@@ -9220,7 +9274,10 @@ const noteCloudNews = (() => {
         }, {type: 'keep', close: never});
         question();
     }
-    return {show, applied, clash, say, outdated, isShown, askToStay, hide: () => {if (kind === 'news') hide();}};
+    /* 「接著上次看到的地方・從頭看」 (72-long-notes.js): never over something else that is shown; gone with the page. */
+    function tell(text, action, click, options = {}) {if (!box || box.hidden || kind === 'place') display(text, action, () => {hide(); click();}, {...options, type: 'place'});}
+    const untell = () => {if (kind === 'place') hide();};
+    return {show, applied, clash, say, outdated, isShown, askToStay, tell, untell, hide: () => {if (kind === 'news') hide();}};
 })();
 /* Source: 70-workspace-and-pagination.js */
 function initializeDriveWorkspace(){
@@ -9367,21 +9424,27 @@ const noteBrowse=(()=>{
         update();
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
-    function scrollToStart(){
+    function scrollToStart(resume=false){
         noteAppearance.showTopBar();
         cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(()=>{
             scrollFrame=0;
             const list=el('note-list'),inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;
-            window.scrollTo({top:Math.max(0,scrollY+list.getBoundingClientRect().top-inset),behavior:'auto'});
+            if(!resume||!noteLong.resume())window.scrollTo({top:Math.max(0,scrollY+list.getBoundingClientRect().top-inset),behavior:'auto'});
             notePersistence.prepareRenderedImages(list);
         });
     }
-    function go(index){
+    /* A note that was asked for (備忘錄, 編輯紀錄, 「去看」…): its beginning, right under the search bar. */
+    function scrollToNote(item){
+        noteAppearance.showTopBar();
+        const inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;
+        window.scrollTo({top:Math.max(0,scrollY+item.getBoundingClientRect().top-inset),behavior:size===1||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+    }
+    function go(index,resume=true){
         if(document.querySelector('.container').inert||!size)return false;
         if(context()!==lastContext)filterNotes();
         const next=Math.max(0,Math.min(Number(index)||0,pageCount()-1));
         if(next===page)return false;
-        savedNoteFocusSession++;page=next;message('');window.scrollTo(0,0);filterNotes();if(!hold)remember();scrollToStart();return true;
+        noteLong.leave(resume);savedNoteFocusSession++;page=next;message('');window.scrollTo(0,0);filterNotes();if(!hold)remember();scrollToStart(resume);return true;
     }
     function typingTarget(node){return !!(node?.isContentEditable||node?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"]'));}
     function readingAllowed(event,kind='page'){
@@ -9403,7 +9466,7 @@ const noteBrowse=(()=>{
         if(!go(page+direction)){stopHold();return;}
         function repeat(){
             if(hold!==session)return;
-            if(!readingAllowed()||!go(page+direction)){stopHold();return;}
+            if(!readingAllowed()||!go(page+direction,false)){stopHold();return;}   // running through the pages: always the beginning
             if(page===0||page===pageCount()-1){stopHold();return;}
             session.timer=setTimeout(repeat,performance.now()-session.started>1100?45:90);
         }
@@ -9582,7 +9645,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,scrollToNote,toStart:scrollToStart,single:()=>size===1&&!printState&&items.length?String(items[page]?.id??''):'',adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */
@@ -9747,7 +9810,7 @@ const noteReturn=(()=>{
         places.pop();
         const kept=places;places=[];   // going back is not a jump itself
         if(now?.normal&&now.size)noteBrowse.goTo(pageOf(place.id));
-        else {resetFiltersForNoteJump();noteBrowse.requestReveal(place.id);filterNotes();if(now?.size===1)window.scrollTo(0,0);else locateNote(place.id);}
+        else {noteLong.leave(true);resetFiltersForNoteJump();noteBrowse.requestReveal(place.id);filterNotes();if(now?.size===1)noteBrowse.toStart(true);else locateNote(place.id);}
         places=kept;landed=false;since=Date.now();arrived();paint();noteSearchNavigation.layoutDock();
         return true;
     }
@@ -9763,6 +9826,248 @@ const noteReturn=(()=>{
         button.dataset.toolDetail=(title?title+'\n':'')+'滑鼠側鍵（後面那顆）也可以';
     }
     return {shown,flipped,back,paint,here:()=>now&&{...now}};
+})();
+/* Long notes (v64). The owner has notes of 20 000–70 000 characters, 30–60 screens high. Three things for them:
+ *  - 記住看到哪裡: turning to another note and back, ↩, or opening the site again goes on where he was reading (one note per page).
+ *    Kept on this device only (localStorage nd-reading-<book>, 30 notes at most): the way to the paragraph under the search bar
+ *    plus its first letters, so it is found again after the note was changed. Only notes higher than 1.5 windows.
+ *  - 目錄: a small button outside the bottom bar (left; ↩ 回 87 stands on the right), so no other button moves. The list is read from the
+ *    note as it is on the screen: real headings, bold lines in larger letters, 摺疊區 titles, bold lines of their own.
+ *  - Turning the page: what lies far below is laid out right after the first picture is on the screen (`later`), not before.
+ * All of this is about the screen: nothing here ever changes a note. */
+const noteLong = (() => {
+    'use strict';
+    const BLOCK = 'div,p,li,ul,ol,h1,h2,h3,h4,h5,h6,summary,details,table,blockquote,pre';
+    const KEY = 'nd-reading-' + noteDriveBoot.book, MAX = 30, KEEP_MS = 60 * 86400000, REMIND_MS = 10 * 60000;
+    const $ = id => document.getElementById(id);
+    const textOf = id => id && document.querySelector('#note-list > .note-item[data-id="' + CSS.escape(id) + '"] .note-text');
+    const barBottom = () => Math.max(0, document.querySelector('.top-bar')?.getBoundingClientRect().bottom || 0);
+    const open = () => !!document.querySelector('.modal-overlay.active');
+    const searching = () => !!$('search-input').value.trim();
+    const start = node => node.textContent.slice(0, 160).replace(/\s+/g, '').slice(0, 24);
+
+    /* ---------- the place in a note ---------- */
+    let places = null, shownId = '', shownAt = 0, acted = false, moved = false, timer = 0, resuming = true;
+    function read() {
+        if (!places) {try {places = JSON.parse(localStorage.getItem(KEY) || '{}') || {};} catch (_) {places = {};}}
+        return places;
+    }
+    function keep(id, place) {
+        const all = read(); if (place) all[id] = place; else if (all[id]) delete all[id]; else return;
+        const list = Object.entries(all).filter(([, p]) => Date.now() - p.at < KEEP_MS).sort((a, b) => b[1].at - a[1].at).slice(0, MAX);
+        places = Object.fromEntries(list);
+        try {localStorage.setItem(KEY, JSON.stringify(places));} catch (_) {}
+    }
+    const known = id => {const p = id && read()[id]; return p && Date.now() - p.at < KEEP_MS && Array.isArray(p.way) ? p : null;};
+    /* The paragraph right under the search bar. null = at (or near) the beginning. */
+    function look(text) {
+        const box = text.getBoundingClientRect(), y = barBottom() + 2;
+        if (box.height < innerHeight * 1.5 || y - box.top < innerHeight * .4) return null;
+        const way = []; let node = text;
+        for (;;) {
+            let next = null, at = -1;
+            for (let i = 0; i < node.children.length; i++) {
+                const kid = node.children[i]; if (!kid.matches(BLOCK)) continue;
+                const r = kid.getBoundingClientRect(); if (!r.height) continue;
+                if (r.top > y) break; next = kid; at = i;
+            }
+            if (!next) break;
+            way.push(at); node = next; if (node.localName === 'table') break;
+        }
+        if (!way.length) return {way, start: '', y: Math.round(y - box.top), h: Math.round(box.height), at: Date.now()};
+        const r = node.getBoundingClientRect();
+        return {way, start: start(node), y: Math.round(y - r.top), h: Math.round(r.height), at: Date.now()};
+    }
+    function find(text, place) {
+        let node = text; for (const i of place.way) {const next = node.children[i]; if (!next) break; node = next;}
+        if (node === text || start(node) === place.start) return node;
+        // The note was changed in the meantime: the same words, nearest to where they were.
+        const all = [...text.querySelectorAll(BLOCK)], was = all.indexOf(node), same = place.start.length > 3 ? all.map((el, i) => [el, i]).filter(([el]) => start(el) === place.start) : [];
+        // (Of boxes in boxes with the same words the innermost counts.)
+        return same.sort((a, b) => Math.abs(a[1] - was) - Math.abs(b[1] - was) || b[1] - a[1])[0]?.[0] || node;
+    }
+    function note() {   // write down where he is now
+        clearTimeout(timer); timer = 0;
+        if (!moved || !acted || searching() || open() || noteBrowse.isFlipping() || noteBrowse.single() !== shownId) return;
+        const text = textOf(shownId); if (!text) return;
+        moved = false; keep(shownId, look(text));
+    }
+    /* Before another note is shown (the old one is still on the screen). resume = go on where he was in the next one. */
+    function leave(resume = false) {if (timer || moved) note(); resuming = resume; noteCloudNews.untell();}
+    /* Called instead of going to the beginning; false = there is nothing to go on with. */
+    function resume() {
+        const id = noteBrowse.single(), place = known(id), text = place && !searching() && !randomDrawState.active && textOf(id);
+        if (!text) return false;
+        const node = find(text, place);
+        for (let fold = node.closest('details'); fold && text.contains(fold); fold = fold.parentElement.closest('details')) fold.open = true;
+        const go = () => {
+            const r = node.getBoundingClientRect(), off = place.h > 0 && r.height ? place.y * Math.min(1, r.height / place.h) : place.y;
+            const top = Math.max(0, scrollY + r.top + off - barBottom() - 2); if (Math.abs(top - scrollY) > 2) window.scrollTo({top, behavior: 'instant'});
+        };
+        go(); if (scrollY < innerHeight * .3) return false;
+        // Formulas and pictures above may still change their height: put it right once, unless he has moved already.
+        setTimeout(() => {if (!acted && node.isConnected && shownId === id && !open()) go();}, 350);
+        if (Date.now() - place.at > REMIND_MS) noteCloudNews.tell('接著上次看到的地方', '從頭看', () => {acted = moved = true; noteBrowse.toStart(); note();}, {seconds: 7});
+        return true;
+    }
+
+    /* ---------- what lies far below comes a moment later ---------- */
+    let waiting = [], idle = 0;
+    const soon = fn => typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, {timeout: 250}) : setTimeout(fn, 30);
+    const cancel = id => typeof cancelIdleCallback === 'function' ? cancelIdleCallback(id) : clearTimeout(id);
+    const show = part => {part.classList.remove('note-later'); part.style.removeProperty('contain-intrinsic-block-size'); if (!part.classList.length) part.removeAttribute('class'); if (!part.style.length) part.removeAttribute('style');};
+    /* All at once: before a jump, printing, the end of the note. */
+    function finish() {cancel(idle); idle = 0; const all = waiting; waiting = []; for (const [part] of all) if (part.isConnected) show(part);}
+    /* Before the note is put on the page. */
+    function prepare(item, id) {
+        const text = item.querySelector('.note-text'); if (!text || text.textContent.length < 6000 || searching() || !noteBrowse.single()) return;
+        const parts = [], small = innerWidth <= 650, letters = small ? 20 : 42;
+        (function split(box) {
+            for (const el of box.children) {
+                if (!el.matches(BLOCK)) continue;
+                if (el.matches('div,ul,ol,li,details[open]') && !el.matches('.note-table-block') && el.textContent.length > 900) split(el);
+                else if (!el.parentElement.matches('details') || el.localName !== 'summary') parts.push(el);
+            }
+        })(text);
+        if (parts.length < 40 || text.querySelector('.image-align-left, .image-align-right')) return;   // (text beside a picture runs on over several paragraphs)
+        // Everything down to the place where he goes on reading, and three windows after it, is there at once.
+        let from = 0; const place = resuming && known(id);
+        if (place) {const node = find(text, place); from = Math.max(0, parts.findIndex(p => p === node || p.contains(node) || node.contains(p)));}
+        let room = innerHeight * 3;
+        for (let i = from; i < parts.length; i++) {
+            const part = parts[i], height = Math.ceil((part.textContent.length || 1) / letters) * 28 + part.querySelectorAll('img').length * 260 + part.querySelectorAll('tr').length * 14;
+            if (room > 0) {room -= height; continue;}
+            part.classList.add('note-later'); part.style.containIntrinsicBlockSize = height + 'px'; waiting.push([part, height]);
+        }
+    }
+    function goOn() {
+        idle = 0; if (noteBrowse.isFlipping()) {idle = soon(goOn); return;}
+        let height = 0; while (waiting.length && height < 6000) {const [part, h] = waiting.shift(); if (part.isConnected) {show(part); height += h;}}
+        if (waiting.length) idle = soon(goOn); else outline();
+    }
+
+    /* ---------- 目錄 ---------- */
+    let heads = [], button = null, panel = null, frame = 0;
+    const LINE = 'div,p,li,h1,h2,h3,h4,h5,h6,summary', LIMIT = 46;
+    /* The first line of a block: its words, and the elements that carry them. */
+    function firstLine(el) {
+        let words = ''; const carriers = [];
+        const take = node => {
+            for (const kid of node.childNodes) {
+                if (kid.nodeType === 3) {if (kid.data.trim()) {words += kid.data; carriers.push([kid.parentElement, kid.data.trim().length]);} else if (words) words += ' '; if (words.length > LIMIT + 30) return false; continue;}
+                if (kid.nodeType !== 1 || kid.matches('button,.inline-image-controls,script,style')) continue;
+                if (kid.localName === 'br' || kid.matches(BLOCK) || kid.localName === 'img') {if (words.trim()) return false; if (kid.matches(BLOCK)) return false; continue;}
+                if (kid.matches('[data-note-math]')) {words += ' … '; continue;}
+                if (take(kid) === false) return false;
+            }
+            return true;
+        };
+        take(el); return {words: words.replace(/\s+/g, ' ').trim(), carriers};
+    }
+    function collect(text) {
+        const lines = [], weight = new Map();
+        for (const el of text.querySelectorAll(LINE)) {
+            if (el.closest('table') || el.closest('[data-note-math]')) continue;
+            const fold = el.closest('details:not([open])'); if (fold && !(el.localName === 'summary' && el.parentElement === fold && !fold.parentElement.closest('details:not([open])'))) continue;
+            const {words, carriers} = firstLine(el); if (!words) continue;
+            const styles = carriers.map(([node]) => getComputedStyle(node)), sizes = styles.map(s => Math.round(parseFloat(s.fontSize) * 2) / 2), size = Math.min(...sizes);
+            weight.set(size, (weight.get(size) || 0) + words.length);
+            if (words.length > LIMIT) continue;
+            lines.push({el, words, size, bold: styles.every(s => Number(s.fontWeight) >= 600), tag: el.localName});
+        }
+        const normal = [...weight].sort((a, b) => b[1] - a[1])[0]?.[0] || 17;
+        let found = lines.map(line => {
+            const large = line.size >= normal * 1.08, mark = /^(?:第?[一二三四五六七八九十百]+[、章節.．]|[【《〔■◆])/.test(line.words);
+            const kind = /^h[1-6]$/.test(line.tag) ? 'h' : line.tag === 'summary' ? 'fold' : large && (line.bold || line.size >= normal * 1.35) ? 'large' : line.bold && (line.tag !== 'li' || mark) ? 'bold' : '';
+            return {...line, kind};
+        }).filter(line => line.kind && !/[。；;，,]$/.test(line.words) && !/^[(（][A-Ea-e][)）]/.test(line.words) && /[\p{L}\p{N}]/u.test(line.words));
+        // Larger letters = higher up. Sizes that differ by less than a point are the same level.
+        const steps = []; for (const size of [...new Set(found.filter(line => line.kind !== 'fold').map(line => line.size))].sort((a, b) => b - a)) if (!steps.length || steps.at(-1) - size >= 1) steps.push(size);
+        const level = line => line.kind === 'fold' ? 0 : steps.findIndex(size => line.size > size - 1);
+        found = found.map(line => {let deep = 0; for (let f = line.el.parentElement.closest('details'); f && text.contains(f); f = f.parentElement.closest('details')) deep++; if (line.kind === 'fold') deep--; return {...line, level: level(line), deep};});
+        for (let top = steps.length; found.length > 120 && top > 0; top--) found = found.filter(line => line.level < top || line.kind === 'fold');   // very many: only the main ones
+        const used = [...new Set(found.map(line => line.level))].sort((a, b) => a - b);
+        return found.map(line => ({el: line.el, words: line.words.replace(/[：:]$/, ''), level: Math.min(3, used.indexOf(line.level) + line.deep)}));
+    }
+    /* Is there something to list for the note on the screen? */
+    function outline() {
+        const text = textOf(noteBrowse.single()), high = text && text.getBoundingClientRect().height > innerHeight * 1.5;
+        heads = high ? collect(text) : [];
+        if (heads.length < 3) heads = [];
+        if (!button) return;
+        if (button.hidden === !!heads.length) {button.hidden = !heads.length; noteSearchNavigation.layoutDock();}
+        if (!heads.length) close(); else if (panel && !panel.hidden) draw();
+    }
+    const current = () => {const y = barBottom() + 24; let at = -1; heads.forEach((head, i) => {const r = head.el.getBoundingClientRect(); if (r.height && r.top <= y) at = i;}); return at;};
+    function paint() {
+        frame = 0; if (!panel || panel.hidden) return;
+        const at = current(); panel.querySelectorAll('button[data-head]').forEach((row, i) => {
+            if (i === at) {if (row.getAttribute('aria-current') !== 'true') {row.setAttribute('aria-current', 'true'); row.scrollIntoView({block: 'nearest'});}} else row.removeAttribute('aria-current');
+        });
+    }
+    function draw() {
+        const list = panel.querySelector('.note-outline-list'), top = list.scrollTop;
+        list.replaceChildren(...heads.map((head, i) => {const row = document.createElement('button'); row.type = 'button'; row.dataset.head = i; row.dataset.level = head.level; row.textContent = head.words; return row;}));
+        list.scrollTop = top; paint();
+    }
+    function place() {
+        const phone = innerWidth <= 650, dock = $('note-reader-dock').getBoundingClientRect(), at = button.getBoundingClientRect();
+        panel.style.bottom = Math.round(innerHeight - Math.min(dock.top, at.top) + 8) + 'px';
+        // Computer: in the empty space left of the text when that is wide enough (half of his 27-inch screen is), else above the button.
+        const text = textOf(noteBrowse.single())?.getBoundingClientRect().left || 0, beside = !phone && text >= 250, width = beside ? Math.min(320, text - 20) : 320;
+        panel.style.width = phone ? '' : Math.round(width) + 'px';
+        panel.style.left = phone ? '' : Math.round(beside ? text - 12 - width : Math.max(8, Math.min(at.left, innerWidth - 328))) + 'px';
+        panel.style.maxHeight = Math.round(Math.min(phone ? innerHeight * .55 : 620, Math.min(dock.top, at.top) - barBottom() - 20)) + 'px';
+    }
+    function toggle() {if (panel && !panel.hidden) return close(); finish(); outline(); if (!heads.length) return; panel.hidden = false; button.setAttribute('aria-expanded', 'true'); draw(); place(); paint();}
+    function close() {if (!panel || panel.hidden) return; const inside = panel.contains(document.activeElement); panel.hidden = true; button.setAttribute('aria-expanded', 'false'); if (inside) button.focus({preventScroll: true});}
+    function jump(i) {
+        const head = heads[i]; if (!head?.el.isConnected) return outline();
+        for (let fold = head.el.parentElement.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(head.el)) fold.open = true;
+        noteAppearance.showTopBar(); savedNoteFocusSession++; acted = moved = true;
+        window.scrollTo({top: Math.max(0, scrollY + head.el.getBoundingClientRect().top - (document.querySelector('.top-bar')?.offsetHeight || 0) - 14), behavior: 'instant'});
+        head.el.classList.remove('note-outline-hit'); void head.el.offsetWidth; head.el.classList.add('note-outline-hit');
+        setTimeout(() => {head.el.classList.remove('note-outline-hit'); if (!head.el.classList.length) head.el.removeAttribute('class');}, 1500);
+        // The list stays open while there is room beside the text, so he can go from one part to the next.
+        const text = textOf(noteBrowse.single()); if (innerWidth <= 650 || text && panel.getBoundingClientRect().right > text.getBoundingClientRect().left + 4) close(); else paint();
+    }
+    function buildButton(icon) {
+        button = document.createElement('button'); button.id = 'dock-outline'; button.type = 'button'; button.hidden = true;
+        button.setAttribute('aria-label', '目錄'); button.setAttribute('aria-expanded', 'false'); button.dataset.toolLabel = '目錄'; button.dataset.toolDetail = '這則筆記的標題，點一下就跳過去';
+        button.innerHTML = icon('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6"/>') + '<span class="dock-outline-word">目錄</span>';
+        button.addEventListener('click', toggle);
+        panel = document.createElement('div'); panel.id = 'note-outline'; panel.hidden = true; panel.setAttribute('role', 'navigation'); panel.setAttribute('aria-label', '這則筆記的目錄');
+        panel.innerHTML = '<div class="note-outline-list"></div>';
+        panel.addEventListener('click', event => {const row = event.target.closest('button[data-head]'); if (row) jump(Number(row.dataset.head));});
+        document.body.append(panel);
+        document.addEventListener('pointerdown', event => {if (!panel.hidden && !panel.contains(event.target) && !button.contains(event.target)) close();}, true);
+        window.addEventListener('keydown', event => {if (event.key === 'Escape' && !panel.hidden && !open()) {event.preventDefault(); event.stopImmediatePropagation(); close();}}, true);
+        window.addEventListener('resize', () => {if (!panel.hidden) place();}, {passive: true});
+        return button;
+    }
+
+    /* ---------- every time the list was drawn ---------- */
+    function shown() {
+        const id = noteBrowse.single();
+        if (id !== shownId) {shownId = id; shownAt = performance.now(); acted = moved = false; close();}
+        cancel(idle); waiting = waiting.filter(([part]) => part.isConnected); idle = soon(waiting.length ? goOn : () => {idle = 0; if (noteBrowse.isFlipping()) {idle = soon(goOn); return;} outline();});
+        if (resuming && first && id) {first = false; requestAnimationFrame(resume);}   // the site was just opened
+        resuming = false;
+    }
+    let first = true;
+
+    try {history.scrollRestoration = 'manual';} catch (_) {}   // the notes come after the page: the browser would only guess
+    const act = event => {if (event.isTrusted !== false) acted = true;};
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown']) window.addEventListener(type, act, {passive: true, capture: true});
+    window.addEventListener('scroll', () => {
+        if (panel && !panel.hidden && !frame) frame = requestAnimationFrame(paint);
+        if (!shownId || performance.now() - shownAt < 250) return;
+        moved = true; clearTimeout(timer); timer = setTimeout(note, 300);
+    }, {passive: true});
+    window.addEventListener('pagehide', note); document.addEventListener('visibilitychange', () => {if (document.hidden) note();});
+    window.addEventListener('beforeprint', finish);
+    window.addEventListener('keydown', event => {if (event.key === 'End' || event.key === 'F3') finish();}, true);
+    return {leave, resume, prepare, shown, finish, buildButton, outline};
 })();
 /* Source: 80-ocr-search.js */
 /* OCR is derived, resumable and low priority. It never enters a note revision. */
@@ -9930,11 +10235,11 @@ const noteSearchNavigation = (() => {
             const show=!pages.hidden||!panel.hidden||notesData.length>0;
             for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
             dock.classList.toggle('dock-searching',!panel.hidden);
-            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return');
+            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return'||node.id==='dock-outline');
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
             let lineTop=null;
             for(const node of dock.children){
-                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return')continue;
+                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return'||node.id==='dock-outline')continue;
                 const top=node.offsetTop;
                 node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
                 lineTop=top;
@@ -9950,6 +10255,12 @@ const noteSearchNavigation = (() => {
                 back.classList.toggle('dock-return-above',above);
             }
             document.body.classList.toggle('note-return-above',above);
+            // 目錄 stands to the left of the bar; without room there only its icon, or above the bar's left end.
+            const outline=document.getElementById('dock-outline');
+            if(outline&&!outline.hidden&&innerWidth>650){
+                const room=dock.getBoundingClientRect().left-14;
+                outline.classList.toggle('dock-outline-small',room<84);outline.classList.toggle('dock-outline-above',room<40);
+            }
         });
     }
     const query = () => normalizeSearchText(document.getElementById('search-input').value);
@@ -10116,6 +10427,7 @@ const noteSearchNavigation = (() => {
             const item = findRenderedNoteElement(list[index].id), targets = item ? [...item.querySelectorAll('mark[data-search-hit]')] : [];
             if (hit < 0) hit = Math.max(0, targets.length-1);
             cursor = {id:String(list[index].id),hit};
+            noteLong.finish();
             const target = targets[hit] || item;
             // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
             for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;
@@ -10178,7 +10490,7 @@ const noteSearchNavigation = (() => {
             +iconButton('data-reader-quick="top"','回到頂端','<path d="M5 4h14"/><path d="M12 20V8"/><path d="m7 13 5-5 5 5"/>')
             +iconButton('data-reader-quick="bottom"','到這一頁底部','<path d="M5 20h14"/><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/>');
         quick.querySelector('#dock-memo').insertAdjacentHTML('beforeend','<span class="dock-memo-dot" hidden></span>');
-        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='ask')noteAskInbox.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
+        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;noteLong.finish();if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='ask')noteAskInbox.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
         // Page buttons: their names move from the browser's title tag to the same name tag as the other icons.
         pagination.querySelectorAll(':scope > button[title]').forEach(button=>{const [name,detail]=button.title.split('（');button.dataset.toolLabel=name;if(detail)button.dataset.toolDetail=detail.replace(/）$/,'').replace('；',' · ');button.removeAttribute('title');button.classList.add('dock-icon');});
         quick.querySelector('#dock-ask').insertAdjacentHTML('beforeend','<span class="dock-ask-count" hidden></span>');
@@ -10187,7 +10499,7 @@ const noteSearchNavigation = (() => {
         const back=document.createElement('button');back.id='dock-return';back.type='button';back.hidden=true;
         back.innerHTML=icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')+'<span class="dock-return-word">回</span><b></b>';
         back.addEventListener('click',()=>noteReturn.back());
-        pagination.before(dock);dock.append(book,quick,panel,pagination,back);if(message)dock.append(message);
+        pagination.before(dock);dock.append(book,quick,panel,pagination,back,noteLong.buildButton(icon));if(message)dock.append(message);
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();

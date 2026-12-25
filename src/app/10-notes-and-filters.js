@@ -1273,7 +1273,8 @@
         requestAnimationFrame(() => {
             const item = document.querySelector(`.note-item[data-id="${CSS.escape(id)}"]`);
             if (!item) return;
-            item.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            // Always the beginning of the note, right under the search bar (v64: the middle of a long note is of no use).
+            noteBrowse.scrollToNote(item);
             item.classList.remove('history-flash');
             void item.offsetWidth;
             item.classList.add('history-flash');

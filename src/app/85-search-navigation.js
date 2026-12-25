@@ -21,11 +21,11 @@ const noteSearchNavigation = (() => {
             const show=!pages.hidden||!panel.hidden||notesData.length>0;
             for(const id of ['note-dock-book-group','note-quick-actions'])document.getElementById(id).hidden=!show;
             dock.classList.toggle('dock-searching',!panel.hidden);
-            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return');
+            dock.hidden=[...dock.children].every(node=>node.hidden||node.id==='dock-return'||node.id==='dock-outline');
             document.body.classList.toggle('note-reader-docked',!dock.hidden);
             let lineTop=null;
             for(const node of dock.children){
-                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return')continue;
+                if(node.hidden||node.id==='note-reader-message'||node.id==='dock-return'||node.id==='dock-outline')continue;
                 const top=node.offsetTop;
                 node.toggleAttribute('data-line-start',lineTop===null||Math.abs(top-lineTop)>4);
                 lineTop=top;
@@ -41,6 +41,12 @@ const noteSearchNavigation = (() => {
                 back.classList.toggle('dock-return-above',above);
             }
             document.body.classList.toggle('note-return-above',above);
+            // 目錄 stands to the left of the bar; without room there only its icon, or above the bar's left end.
+            const outline=document.getElementById('dock-outline');
+            if(outline&&!outline.hidden&&innerWidth>650){
+                const room=dock.getBoundingClientRect().left-14;
+                outline.classList.toggle('dock-outline-small',room<84);outline.classList.toggle('dock-outline-above',room<40);
+            }
         });
     }
     const query = () => normalizeSearchText(document.getElementById('search-input').value);
@@ -207,6 +213,7 @@ const noteSearchNavigation = (() => {
             const item = findRenderedNoteElement(list[index].id), targets = item ? [...item.querySelectorAll('mark[data-search-hit]')] : [];
             if (hit < 0) hit = Math.max(0, targets.length-1);
             cursor = {id:String(list[index].id),hit};
+            noteLong.finish();
             const target = targets[hit] || item;
             // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
             for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;
@@ -269,7 +276,7 @@ const noteSearchNavigation = (() => {
             +iconButton('data-reader-quick="top"','回到頂端','<path d="M5 4h14"/><path d="M12 20V8"/><path d="m7 13 5-5 5 5"/>')
             +iconButton('data-reader-quick="bottom"','到這一頁底部','<path d="M5 20h14"/><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/>');
         quick.querySelector('#dock-memo').insertAdjacentHTML('beforeend','<span class="dock-memo-dot" hidden></span>');
-        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='ask')noteAskInbox.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
+        quick.addEventListener('click',event=>{const name=event.target.closest('[data-reader-quick]')?.dataset.readerQuick;noteLong.finish();if(name==='search'){const input=document.getElementById('search-input');input.focus({preventScroll:true});input.select();}else if(name==='add')openAddModal();else if(name==='categories')openCategoryOverviewModal();else if(name==='memo')noteMemo.open();else if(name==='ask')noteAskInbox.open();else if(name==='top'||name==='bottom')window.scrollTo({top:name==='top'?0:(document.scrollingElement||document.documentElement).scrollHeight,behavior:'instant'});});
         // Page buttons: their names move from the browser's title tag to the same name tag as the other icons.
         pagination.querySelectorAll(':scope > button[title]').forEach(button=>{const [name,detail]=button.title.split('（');button.dataset.toolLabel=name;if(detail)button.dataset.toolDetail=detail.replace(/）$/,'').replace('；',' · ');button.removeAttribute('title');button.classList.add('dock-icon');});
         quick.querySelector('#dock-ask').insertAdjacentHTML('beforeend','<span class="dock-ask-count" hidden></span>');
@@ -278,7 +285,7 @@ const noteSearchNavigation = (() => {
         const back=document.createElement('button');back.id='dock-return';back.type='button';back.hidden=true;
         back.innerHTML=icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')+'<span class="dock-return-word">回</span><b></b>';
         back.addEventListener('click',()=>noteReturn.back());
-        pagination.before(dock);dock.append(book,quick,panel,pagination,back);if(message)dock.append(message);
+        pagination.before(dock);dock.append(book,quick,panel,pagination,back,noteLong.buildButton(icon));if(message)dock.append(message);
         if(typeof bindNoteToolbarTooltip==='function')bindNoteToolbarTooltip(dock);
         if(typeof ResizeObserver==='function')new ResizeObserver(layoutDock).observe(dock);
         window.addEventListener('resize',layoutDock,{passive:true});layoutDock();

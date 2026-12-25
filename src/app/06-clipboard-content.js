@@ -83,12 +83,63 @@ const noteClipboardContent=(()=>{
         const comments=[],commentWalker=document.createTreeWalker(root,NodeFilter.SHOW_COMMENT);while(node=commentWalker.nextNode())comments.push(node);comments.forEach(n=>n.remove());
         return root.innerHTML;
     }
-    function html(value,plain=null){
+    function html(value,plain=null,own=isOwn(plain)){
         const root=document.createElement('div');root.innerHTML=sanitizeNoteHtml(selectedHtml(value));
-        if(typeof plain==='string'){plain=plain.replace(/\r\n?/g,'\n');const exact=selectedTextMarkup(root,plain);if(exact!==null)return exact;}
-        return compactStructures(root,plain);
+        if(typeof plain==='string'){plain=plain.replace(/\r\n?/g,'\n');const exact=selectedTextMarkup(root,plain);if(exact!==null)return evenSizes(exact,own);}
+        return evenSizes(compactStructures(root,plain),own);
+    }
+    /* Text sizes (v64). Other pages have 14, 15, 16 or 18 px as their normal text: next to the notes' own text that looked uneven.
+       Now their normal size (the one most of the copied words have) and everything smaller becomes the size of the place it is
+       pasted into, and only what stood out as a heading stays larger, in proportion. Colours, bold, highlights are not touched.
+       Words copied from the notes themselves keep the sizes the owner gave them. */
+    const WORDS={'xx-small':9,'x-small':10,small:13,medium:16,large:18,'x-large':24,'xx-large':32},FONT=[10,10,13,16,18,24,32,48],HEAD=[2,1.5,1.17,1,.83,.67],OWN_NORMAL=/^(1(\.05)?rem|16(\.8)?px|medium)$/;
+    const squeeze=text=>String(text||'').replace(/\s+/g,'');
+    let copied={text:'',at:0};
+    document.addEventListener('copy',rememberCopy,true);document.addEventListener('cut',rememberCopy,true);
+    function rememberCopy(){
+        const selection=getSelection(),node=selection?.anchorNode,box=node&&(node.nodeType===1?node:node.parentElement)?.closest('#modal-text,#note-list');
+        copied={text:box?squeeze(selection.toString()):'',at:Date.now()};
+    }
+    function isOwn(plain){return typeof plain==='string'&&!!copied.text&&squeeze(plain)===copied.text;}
+    function pixels(el,parent){
+        const value=el.style?.fontSize;
+        if(!value){
+            if(el.localName==='font'&&el.hasAttribute('size'))return FONT[Math.max(1,Math.min(7,parseInt(el.getAttribute('size'),10)||3))];
+            return /^h[1-6]$/.test(el.localName)?parent*HEAD[Number(el.localName[1])-1]:parent;
+        }
+        if(WORDS[value])return WORDS[value];if(value==='smaller')return parent*.83;if(value==='larger')return parent*1.2;
+        const found=/^([\d.]+)(px|pt|em|rem|%)$/.exec(value);if(!found)return parent;
+        const n=Number(found[1]);return {px:n,pt:n*4/3,em:n*parent,rem:n*16,'%':n*parent/100}[found[2]];
+    }
+    function evenSizes(value,own){
+        if(!/font-size|<font[^>]*\ssize/i.test(value))return value;
+        const root=document.createElement('div');root.innerHTML=value;
+        const fixed='sup,sub,h1,h2,h3,h4,h5,h6',has=el=>!!el.style?.fontSize||el.localName==='font'&&el.hasAttribute('size');
+        const drop=el=>{if(el.style?.fontSize){el.style.removeProperty('font-size');if(!el.style.length)el.removeAttribute('style');}if(el.localName==='font')el.removeAttribute('size');};
+        const tidy=el=>{if((el.localName==='font'||el.localName==='span')&&!el.attributes.length)el.replaceWith(...el.childNodes);};
+        if(own){
+            for(const el of [...root.querySelectorAll('[style],font[size="3"]')])if(OWN_NORMAL.test(el.style.fontSize)||!el.style.fontSize&&el.matches('font[size="3"]')){if(el.parentElement.closest('font[size],[style*="font-size"]'))continue;drop(el);tidy(el);}
+            return root.innerHTML;
+        }
+        const letters=new Map();
+        (function count(el,size){for(const kid of el.childNodes){
+            if(kid.nodeType===3){const n=squeeze(kid.data).length;if(n){const key=Math.round(size*2)/2;letters.set(key,(letters.get(key)||0)+n);}}
+            else if(kid.nodeType===1&&!kid.matches(fixed+',[data-note-math],script,style'))count(kid,pixels(kid,size));
+        }})(root,16);
+        let normal=[...letters].sort((a,b)=>b[1]-a[1])[0]?.[0]||16;if(normal>19.5)normal=16;   // only a heading was copied: it stays one
+        (function set(el,size,shown){for(const kid of [...el.children]){
+            if(kid.matches('[data-note-math]'))continue;
+            if(kid.matches(fixed)){for(const inside of [kid,...kid.querySelectorAll('*')])if(!inside.closest('[data-note-math]'))drop(inside);for(const inside of [...kid.querySelectorAll('font,span')])tidy(inside);continue;}
+            const now=pixels(kid,size);let show=shown;
+            if(has(kid)){
+                const ratio=now/normal;show=ratio>=1.15?Math.min(2,Math.round(ratio*100)/100):1;
+                drop(kid);if(Math.abs(show-shown)>.02)kid.style.fontSize=Math.round(show/shown*100)/100+'em';
+            }
+            set(kid,now,show);tidy(kid);
+        }})(root,16,1);
+        return root.innerHTML;
     }
     function text(value){const root=document.createElement('div');addText(root,String(value||'').replace(/\r\n?/g,'\n'));return root.innerHTML;}
-    return {html,text};
+    return {html,text,isOwn};
 })();
 

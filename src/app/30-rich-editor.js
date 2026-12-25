@@ -629,7 +629,7 @@
         return true;
     }
 
-    function sanitizePastedCellHtml(rawHtml,plainText=null) { return noteClipboardContent.html(rawHtml,plainText); }
+    function sanitizePastedCellHtml(rawHtml,plainText=null,own=noteClipboardContent.isOwn(plainText)) { return noteClipboardContent.html(rawHtml,plainText,own); }
 
     function clipboardHtmlTableMatrix(html,plainText=null) {
         if (!html) return null;
@@ -1970,7 +1970,7 @@
             const mathHtml = html ? noteMath.preparePaste(html) : null;
             const mathText = !html ? noteMath.preparePlain(clipboardData.getData('text/plain')) : null;
             // 表格（Excel、網頁、AI 的回答）貼上後就是這個網站的表格：有框線，也能用表格工具。
-            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
+            const clean = !html ? '' : mathHtml ? sanitizePastedCellHtml(mathHtml.html, null, noteClipboardContent.isOwn(clipboardData.getData('text/plain'))) : sanitizePastedCellHtml(html,clipboardData.getData('text/plain'));
             const tables = html ? notePastedTables.prepare(clean) : null;
             if (tables?.only) {
                 const range = savedEditorRange?.cloneRange();

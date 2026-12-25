@@ -143,21 +143,27 @@ const noteBrowse=(()=>{
         update();
         return size?list.slice(page*size,(page+1)*size):infinite?list.slice(0,loaded):list;
     }
-    function scrollToStart(){
+    function scrollToStart(resume=false){
         noteAppearance.showTopBar();
         cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(()=>{
             scrollFrame=0;
             const list=el('note-list'),inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;
-            window.scrollTo({top:Math.max(0,scrollY+list.getBoundingClientRect().top-inset),behavior:'auto'});
+            if(!resume||!noteLong.resume())window.scrollTo({top:Math.max(0,scrollY+list.getBoundingClientRect().top-inset),behavior:'auto'});
             notePersistence.prepareRenderedImages(list);
         });
     }
-    function go(index){
+    /* A note that was asked for (備忘錄, 編輯紀錄, 「去看」…): its beginning, right under the search bar. */
+    function scrollToNote(item){
+        noteAppearance.showTopBar();
+        const inset=(document.querySelector('.top-bar')?.offsetHeight||0)+12;
+        window.scrollTo({top:Math.max(0,scrollY+item.getBoundingClientRect().top-inset),behavior:size===1||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+    }
+    function go(index,resume=true){
         if(document.querySelector('.container').inert||!size)return false;
         if(context()!==lastContext)filterNotes();
         const next=Math.max(0,Math.min(Number(index)||0,pageCount()-1));
         if(next===page)return false;
-        savedNoteFocusSession++;page=next;message('');window.scrollTo(0,0);filterNotes();if(!hold)remember();scrollToStart();return true;
+        noteLong.leave(resume);savedNoteFocusSession++;page=next;message('');window.scrollTo(0,0);filterNotes();if(!hold)remember();scrollToStart(resume);return true;
     }
     function typingTarget(node){return !!(node?.isContentEditable||node?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"]'));}
     function readingAllowed(event,kind='page'){
@@ -179,7 +185,7 @@ const noteBrowse=(()=>{
         if(!go(page+direction)){stopHold();return;}
         function repeat(){
             if(hold!==session)return;
-            if(!readingAllowed()||!go(page+direction)){stopHold();return;}
+            if(!readingAllowed()||!go(page+direction,false)){stopHold();return;}   // running through the pages: always the beginning
             if(page===0||page===pageCount()-1){stopHold();return;}
             session.timer=setTimeout(repeat,performance.now()-session.started>1100?45:90);
         }
@@ -358,7 +364,7 @@ const noteBrowse=(()=>{
         }
         return[...ids];
     }
-    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
+    return {initialize,keepSizeForNextSubject,select,requestReveal,reveal,scrollToNote,toStart:scrollToStart,single:()=>size===1&&!printState&&items.length?String(items[page]?.id??''):'',adjacentImageIds,step:delta=>go(page+delta),isFlipping:()=>!!hold,goTo:index=>go(index),currentId,bottomInset:()=>{const dock=el('note-reader-dock')||el('note-page-dock');return dock&&!dock.hidden?dock.offsetHeight+16+(parseFloat(getComputedStyle(dock).bottom)||8):18;},state:()=>({size,page,count:pageCount(),total:items.length})};
 })();
 
 /* Background search updates keep existing rows, decoded images and the reader's viewport. */

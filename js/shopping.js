@@ -105,12 +105,28 @@
     })();
 
     /* ================= Google Drive ================= */
+    /* One request with a limit (v64, the same as in drive-server.js). Without it a connection that dies silently (weak phone network) kept the whole save waiting for ever.
+       No sign of life for `patience` ms = given up, and the caller tries again. Sending gets extra time for its
+       size (15 KB per second is enough); receiving counts from the last piece that arrived, so slow is fine, silent is not. */
+    const PATIENCE = 20000, SLOWEST = 15;   // ms, bytes per ms
+    async function exchange(url, options = {}, patience = PATIENCE) {
+        const stop = new AbortController(), size = options.body?.size ?? options.body?.length ?? 0; let timer = 0;
+        const wait = ms => {clearTimeout(timer); timer = setTimeout(() => stop.abort(), ms);};
+        try {
+            wait(patience + size / SLOWEST);
+            const response = await fetch(url, {...options, signal: stop.signal});
+            if (!response.body || response.status === 204) return response;
+            const reader = response.body.getReader(), parts = [];
+            for (;;) {wait(patience); const {done, value} = await reader.read(); if (done) break; parts.push(value);}
+            return new Response(new Blob(parts), {status: response.status, statusText: response.statusText, headers: response.headers});
+        } finally {clearTimeout(timer);}
+    }
     async function http(url, options = {}, attempt = 0) {
         if (navigator.onLine === false) throw fail('目前沒有網路。修改會先存在這台裝置，連上網路後自動上傳。', 'NETWORK');
         const token = await noteAuth.getToken();
         let response;
         try {
-            response = await fetch(url, {...options, headers: {Authorization: 'Bearer ' + token, ...(options.headers || {})}});
+            response = await exchange(url, {...options, headers: {Authorization: 'Bearer ' + token, ...(options.headers || {})}});
         } catch (_) {
             if (attempt < 2) {await sleep(800 * (attempt + 1)); return http(url, options, attempt + 1);}
             throw fail('無法連線到 Google Drive，請檢查網路。', 'NETWORK');
