@@ -56,6 +56,12 @@ const noteSafeContent = (() => {
     function html(value = '') {
         const source = String(value || '');
         if (cache.has(source)) {const result=cache.get(source);cache.delete(source);cache.set(source,result);return result;}
+        const result = piece(source);
+        if(source.length<2*1024*1024){cache.set(source,result);cacheSize+=source.length+result.length;while(cache.size>8000||cacheSize>48*1024*1024){const key=cache.keys().next().value;cacheSize-=key.length+cache.get(key).length;cache.delete(key);}}
+        return result;
+    }
+    /* The same without the memory for whole notes (35-note-pieces.js keeps its small parts itself). */
+    function piece(source) {
         const template = document.createElement('template');
         template.innerHTML = source;
         for (const element of [...template.content.querySelectorAll('*')]) {
@@ -88,9 +94,7 @@ const noteSafeContent = (() => {
                 if (/^https?:/i.test(element.getAttribute('href')||'')) element.setAttribute('target','_blank');
             }
         }
-        const result = template.innerHTML;
-        if(source.length<2*1024*1024){cache.set(source,result);cacheSize+=source.length+result.length;while(cache.size>8000||cacheSize>48*1024*1024){const key=cache.keys().next().value;cacheSize-=key.length+cache.get(key).length;cache.delete(key);}}
-        return result;
+        return template.innerHTML;
     }
     function note(record) {
         const next = {...record, text: html(record.text)};
@@ -100,7 +104,7 @@ const noteSafeContent = (() => {
         if (next.image) next.image = url(next.image, true);
         return next;
     }
-    return {html, url, note};
+    return {html, piece, url, note};
 })();
 
 function sanitizeNoteHtml(value) { return noteSafeContent.html(value); }

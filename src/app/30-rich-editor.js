@@ -2041,8 +2041,14 @@
         const editor = document.getElementById('modal-text');
         if (prepare) prepareArrowNoteLists();
         const clone = editor.cloneNode(true);
+        cleanEditorCopy(clone, {packAssets, images: editor.querySelectorAll('img')});
+        return sanitizeNoteHtml(clone.innerHTML.trim());
+    }
+    /* A copy of the note (or of one part of it, inside a box: 35-note-pieces.js) → how it is saved. Every step looks only at the element
+       itself and what is inside it, never at its neighbours, so that parts can be done one by one. images = the pictures in the editor. */
+    function cleanEditorCopy(clone, {packAssets = false, images = null} = {}) {
         noteInstantEditor.clean(clone);
-        if (packAssets) notePersistence.packImages(clone, editor);
+        if (packAssets) notePersistence.packImages(clone, images);
         clone.querySelectorAll(
             '.inline-image-controls, .inline-drop-marker, ' +
             '.inline-annotation-overlay, .annotation-badge, ' +
@@ -2095,7 +2101,6 @@
         });
         noteScripts.clean(clone);
         noteFolds.toSaved(clone);
-        return sanitizeNoteHtml(clone.innerHTML.trim());
     }
 
 

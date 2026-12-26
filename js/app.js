@@ -1787,6 +1787,12 @@ const noteSafeContent = (() => {
     function html(value = '') {
         const source = String(value || '');
         if (cache.has(source)) {const result=cache.get(source);cache.delete(source);cache.set(source,result);return result;}
+        const result = piece(source);
+        if(source.length<2*1024*1024){cache.set(source,result);cacheSize+=source.length+result.length;while(cache.size>8000||cacheSize>48*1024*1024){const key=cache.keys().next().value;cacheSize-=key.length+cache.get(key).length;cache.delete(key);}}
+        return result;
+    }
+    /* The same without the memory for whole notes (35-note-pieces.js keeps its small parts itself). */
+    function piece(source) {
         const template = document.createElement('template');
         template.innerHTML = source;
         for (const element of [...template.content.querySelectorAll('*')]) {
@@ -1819,9 +1825,7 @@ const noteSafeContent = (() => {
                 if (/^https?:/i.test(element.getAttribute('href')||'')) element.setAttribute('target','_blank');
             }
         }
-        const result = template.innerHTML;
-        if(source.length<2*1024*1024){cache.set(source,result);cacheSize+=source.length+result.length;while(cache.size>8000||cacheSize>48*1024*1024){const key=cache.keys().next().value;cacheSize-=key.length+cache.get(key).length;cache.delete(key);}}
-        return result;
+        return template.innerHTML;
     }
     function note(record) {
         const next = {...record, text: html(record.text)};
@@ -1831,7 +1835,7 @@ const noteSafeContent = (() => {
         if (next.image) next.image = url(next.image, true);
         return next;
     }
-    return {html, url, note};
+    return {html, piece, url, note};
 })();
 
 function sanitizeNoteHtml(value) { return noteSafeContent.html(value); }
@@ -5902,8 +5906,14 @@ const noteActions = (() => {
         const editor = document.getElementById('modal-text');
         if (prepare) prepareArrowNoteLists();
         const clone = editor.cloneNode(true);
+        cleanEditorCopy(clone, {packAssets, images: editor.querySelectorAll('img')});
+        return sanitizeNoteHtml(clone.innerHTML.trim());
+    }
+    /* A copy of the note (or of one part of it, inside a box: 35-note-pieces.js) → how it is saved. Every step looks only at the element
+       itself and what is inside it, never at its neighbours, so that parts can be done one by one. images = the pictures in the editor. */
+    function cleanEditorCopy(clone, {packAssets = false, images = null} = {}) {
         noteInstantEditor.clean(clone);
-        if (packAssets) notePersistence.packImages(clone, editor);
+        if (packAssets) notePersistence.packImages(clone, images);
         clone.querySelectorAll(
             '.inline-image-controls, .inline-drop-marker, ' +
             '.inline-annotation-overlay, .annotation-badge, ' +
@@ -5956,7 +5966,6 @@ const noteActions = (() => {
         });
         noteScripts.clean(clone);
         noteFolds.toSaved(clone);
-        return sanitizeNoteHtml(clone.innerHTML.trim());
     }
 
 
@@ -7454,6 +7463,113 @@ const noteScripts = (() => {
     const clean = box => box.querySelectorAll('sup, sub').forEach(el => {if (!el.textContent && !solid(el)) el.remove();});
     return {toggle, isOn, clean};
 })();
+/* Source: 35-note-pieces.js */
+/* The text of the open note, piece by piece (v74). He writes in notes of 50 000–70 000 characters with hundreds of 摺疊區. The draft is
+ * kept after every short pause in typing (0.18 s), and each time the WHOLE note was copied, cleaned and read again: 40–80 ms in which
+ * no key gets through. Now every part of the note (a line, a list, a table, a 摺疊區) keeps its cleaned text, and only the parts that
+ * were touched since are cleaned again. A very large <div> (some notes are one or two of them) is not one part, its children are.
+ *
+ * serializeEditorContent() stays the one that counts: opening, closing, 完成, leaving the page and everything else use it. This is only
+ * for the two timers that run while he types. Both do the same steps (cleanEditorCopy + sanitizeNoteHtml). Once per opening the two are
+ * compared; if they ever differ for a note (`trusted`), the timers use the exact way for that note, too. */
+const notePieces = (() => {
+    'use strict';
+    const PLAIN = new Set('style class align dir lang title'.split(' ')), MANY = 5, LARGE = 30;
+    const END = {raw: '</div>', safe: '</div>'};
+    let kept = new WeakMap();      // node → {raw, safe} (one part) or {raw, safe, box: true} (only the opening tag, the children are parts)
+    let editor = null, observer = null, session = 0, trusted = false, warm = false, touched = false;
+
+    /* ---------- what was changed ---------- */
+    function forget(node) {kept.delete(node); for (let kid = node.firstChild; kid; kid = kid.nextSibling) forget(kid);}
+    function note(records) {
+        if (records.length) touched = true;
+        for (const record of records) {
+            for (let node = record.target; node && node !== editor; node = node.parentNode) kept.delete(node);
+            // What was taken out may be changed and put back while nobody looks.
+            for (const node of record.removedNodes) forget(node);
+        }
+    }
+
+    /* ---------- one part ---------- */
+    function isBox(node) {
+        return node.localName === 'div' && node.childNodes.length > MANY && !node.classList.length && node.getAttributeNames().every(name => PLAIN.has(name))
+            && node.getElementsByTagName('*').length > LARGE;
+    }
+    function clean(copy, images) {
+        const holder = document.createElement('div'); holder.append(copy);
+        cleanEditorCopy(holder, {packAssets: true, images}); return holder.innerHTML;
+    }
+    function make(node) {
+        if (node.nodeType === 3 && !/[&<>\u00a0\u200b\r\0]/.test(node.data)) return {raw: node.data, safe: node.data};
+        if (node.nodeType === 1 && isBox(node)) {
+            const raw = clean(node.cloneNode(false), []), safe = noteSafeContent.piece(raw);
+            if (raw.endsWith('</div>') && safe.endsWith('</div>')) return {raw: raw.slice(0, -6), safe: safe.slice(0, -6), box: true};
+        }
+        const images = node.nodeType !== 1 ? [] : node.localName === 'img' ? [node] : [...node.querySelectorAll('img')];
+        const raw = clean(node.cloneNode(true), images); return {raw, safe: noteSafeContent.piece(raw)};
+    }
+    /* The empty line below a last 摺疊區 is only there to be typed in (noteFolds.toSaved): depends on what stands around it, so it is looked at every time. */
+    const isExit = node => node.nodeType === 1 && node.hasAttribute('data-fold-exit');
+    function exitLine(line) {
+        const spare = line.parentNode === editor && !line.nextSibling && !line.textContent.replace(/[\u200b\ufeff]/g, '').trim()
+            && !line.querySelector('img,table,hr,[data-note-math],[data-note-table],.note-fold') && line.previousElementSibling?.matches('.note-fold');
+        return spare ? {raw: '', safe: ''} : make(line);
+    }
+    /* until: stop at that time (performance.now()); → false when it was not finished. */
+    function collect(parent, out, until = Infinity) {
+        for (let node = parent.firstChild; node; node = node.nextSibling) {
+            let part = isExit(node) ? exitLine(node) : kept.get(node);
+            if (!part) {if (performance.now() > until) return false; part = make(node); kept.set(node, part);}
+            out.push(part);
+            if (part.box) {if (!collect(node, out, until)) return false; out.push(END);}
+        }
+        return true;
+    }
+
+    /* ---------- the whole text ---------- */
+    function join(parts) {
+        // Same as raw.trim() before cleaning: spaces and line breaks at both ends do not count.
+        let from = 0, to = parts.length, first = '', last = '';
+        for (; from < to; from++) {const raw = parts[from].raw.trimStart(); if (raw) {first = raw === parts[from].raw ? parts[from].safe : noteSafeContent.piece(from === to - 1 ? raw.trimEnd() : raw); break;}}
+        for (; to > from + 1; to--) {const raw = parts[to - 1].raw.trimEnd(); if (raw) {last = raw === parts[to - 1].raw ? parts[to - 1].safe : noteSafeContent.piece(raw); break;}}
+        if (from >= to) return '';
+        if (from === to - 1) return parts[from].raw === parts[from].raw.trim() ? parts[from].safe : noteSafeContent.piece(parts[from].raw.trim());
+        let text = first; for (let i = from + 1; i < to - 1; i++) text += parts[i].safe;
+        return text + last;
+    }
+    function text() {note(observer.takeRecords()); const parts = []; collect(editor, parts); return join(parts);}
+
+    /* ---------- when the editor opens ---------- */
+    const idle = fn => typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, {timeout: 1500}) : setTimeout(() => fn(), 60);
+    /* exact = the note as serializeEditorContent() gave it a moment ago (null = not known). The parts are made in small steps while nothing else happens. */
+    function open(exact = null) {
+        if (!editor) start();
+        const mine = ++session; kept = new WeakMap(); trusted = warm = false; observer.takeRecords(); touched = false;
+        const step = deadline => {
+            if (mine !== session) return;
+            note(observer.takeRecords());
+            const parts = [], done = collect(editor, parts, performance.now() + Math.max(4, Math.min(12, deadline?.timeRemaining?.() || 0)));
+            if (!done) return void idle(step);
+            if (!touched && exact != null) check(join(parts) === exact); else {warm = true; if (!noteTypingActive()) quick();}   // (already typing: compared with the next draft)
+        };
+        idle(step);
+    }
+    function check(same) {warm = false; trusted = same; if (!same) console.warn('筆記分段整理的結果和完整整理不同，這則改用完整整理。');}
+    function close() {session++; trusted = warm = false; kept = new WeakMap(); observer?.takeRecords();}
+    function start() {
+        editor = document.getElementById('modal-text'); if (!editor) return;
+        observer = new MutationObserver(note);
+        observer.observe(editor, {subtree: true, childList: true, characterData: true, attributes: true});
+    }
+    /* For the timers while typing. */
+    function quick() {
+        if (trusted) return text();
+        const exact = serializeEditorContent({prepare: false, packAssets: true});
+        if (warm) check(text() === exact);
+        return exact;
+    }
+    return {open, close, quick, text, isTrusted: () => trusted};
+})();
 /* Source: 40-cache.js */
     function createNoteReadCache(space) {
         let db = null, opening = null, writable = true;
@@ -8183,7 +8299,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             return found;
         }
         function packImages(clone, original = null) {
-            const originals=original?.querySelectorAll('img');
+            const originals=original?.querySelectorAll?original.querySelectorAll('img'):original;   // an element, or its pictures
             clone.querySelectorAll('img').forEach((img,index)=>{
                 const real=originals?.[index] || img;
                 let cache=imageCache.get(real); if (!cache) { cache={}; imageCache.set(real,cache); }
@@ -8211,6 +8327,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         const packedTextCache=new Map();let packedTextSize=0;
         function rememberPackedText(source,text){
             if(source.length>2*1024*1024)return;
+            if(packedTextCache.has(source)){packedTextSize-=source.length+packedTextCache.get(source).length;packedTextCache.delete(source);}
             packedTextCache.set(source,text);packedTextSize+=source.length+text.length;
             while(packedTextCache.size>8000||packedTextSize>48*1024*1024){const key=packedTextCache.keys().next().value;packedTextSize-=key.length+packedTextCache.get(key).length;packedTextCache.delete(key);}
         }
@@ -8673,11 +8790,12 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if(!db)writeTail();else tailTimer=setTimeout(writeTail,1500);
             void persist();status();
         }
-        function capture() {
+        /* quick = one of the timers while typing: only the parts of the note that were changed are cleaned again (35-note-pieces.js). */
+        function capture(quick=false) {
             clearTimeout(captureTimer);captureTimer=null;firstCaptureAt=0;
             if (restoring || !editSession || !$('noteModal').classList.contains('active')) return;
             const imageDraft=noteImageEditor.exportDraft?.();capturePending=false;
-            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,seen:editSession.seen||null,imageEditor:packImageDraft(imageDraft)};
+            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:quick?notePieces.quick():serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,seen:editSession.seen||null,imageEditor:packImageDraft(imageDraft)};
             if(sameShape(next,draft)){status();return;}draft=next;
             touch();
         }
@@ -8687,8 +8805,8 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             if (!initialized || restoring || !editSession) return;
             editorPending=true;capturePending=true;clearTimeout(tailTimer);tailTimer=null;status();
             const now=Date.now();if(!firstCaptureAt)firstCaptureAt=now;if(!firstCheckpointAt)firstCheckpointAt=now;
-            clearTimeout(captureTimer);captureTimer=setTimeout(capture,Math.max(0,Math.min(180,1000-(now-firstCaptureAt))));
-            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(checkpoint,Math.max(0,Math.min(1200,8000-(now-firstCheckpointAt))));
+            clearTimeout(captureTimer);captureTimer=setTimeout(()=>capture(true),Math.max(0,Math.min(180,1000-(now-firstCaptureAt))));
+            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(()=>checkpoint(true),Math.max(0,Math.min(1200,8000-(now-firstCheckpointAt))));
         }
         function begin() {
             if (restoring) return;
@@ -8697,26 +8815,34 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             editSession={id:editingNoteId||('note-'+uid()),isNew:!original,createdAt:original?.createdAt||new Date().toISOString(),original:original?{...original}:null,historyRecorded:false};
             capture();
             if(original&&draft){editSession.seen={note:contentFields(packNote(original)),shown:contentFields({...draft,title:cleanNoteTitle(draft.title)})};draft.seen=editSession.seen;}
+            if(draft)notePieces.open(draft.text);
         }
-        function checkpoint() {
+        function checkpoint(quick=false) {
             clearTimeout(checkpointTimer);checkpointTimer=null;firstCheckpointAt=0;
             if (!editSession || restoring || !$('noteModal').classList.contains('active') || noteImageEditor.isOpen()) return;
-            saveCurrent({automatic:true,close:false});
+            saveCurrent({automatic:true,close:false,quick});
         }
         const contentFields=n=>({title:n.title||'',text:n.text||'',images:n.images||[],galleryImageEdits:n.galleryImageEdits||{},categoryIds:n.categoryIds||[]});
         /* The open note was changed on another device and merged in while the editor still shows this device's
-           text. Join both instead of writing the editor's text over the other device's lines. */
+           text. Join both instead of writing the editor's text over the other device's lines.
+           seen = {note: the stored note at the last save, shown: the editor's text then, apart: the stored note has lines of another
+           device that the editor does not show}. While they are apart EVERY save has to join: before v74 only the first one did,
+           and the next save (or 完成) took the other device's lines out again. */
         function joinOutsideChange(existing,next){
             const seen=editSession.seen;if(!existing||!seen)return null;
-            const stored=contentFields(packNote(existing));if(sameShape(stored,seen.note))return null;
+            const stored=contentFields(packNote(existing));if(!seen.apart&&sameShape(stored,seen.note))return null;
             const joined=noteMerge.notes(seen.shown,contentFields(packNote(next)),stored);
             if(joined.clash){noteRecovery.keepOther(existing);noteCloudNews.clash(1);}
             return joined.note;
         }
-        function saveCurrent({automatic=false,close=true}={}) {
+        /* Other words, formatting or title: certainly a change. (sameNote() looks at the pictures of both versions one by one, about 60 ms
+           for a long note, and is only needed when nothing but the pictures' data looks different.) */
+        const withoutPictures=text=>(text||'').replace(/<img\b[^>]*>/g,'<img>');
+        const plainlyDifferent=(a,b)=>(a.title||'')!==(b.title||'')||withoutPictures(a.text)!==withoutPictures(b.text);
+        function saveCurrent({automatic=false,close=true,quick=false}={}) {
             if (noteImageEditor.isOpen()) return;
             if (!editSession) begin();
-            capture();if(!draft)return;
+            capture(quick);if(!draft)return;
             const text=unpackHtml(draft.text),title=cleanNoteTitle(draft.title),existing=notesData.find(n=>n.id===draft.id);
             const empty=!title&&!$('modal-text').textContent.trim()&&!currentPastedImages.length&&(!text||text==='<br>'||text==='<div><br></div>');
             if (empty&&!existing) {editorPending=false;status();if(!automatic)alert('請至少輸入文字或附上一張圖片！');return;}
@@ -8733,14 +8859,17 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             }
             const comparison=n=>[n?.title||'',n?.text||'',n?.images||[],n?.galleryImageEdits||{},n?.categoryIds||[]];
             let updated=false;
-            if(!existing||(!sameShape(comparison(existing),comparison(next))&&!sameNote(packNote(existing),packNote(next)))){
+            const changedNote=()=>{const a=packNote(existing),b=packNote(next);return plainlyDifferent(a,b)||!sameNote(a,b);};
+            if(!existing||(!sameShape(comparison(existing),comparison(next))&&changedNote())){
                 if(existing)noteRecovery.beforeEdit(existing,editSession);
                 next.updatedAt=now;const index=notesData.findIndex(n=>n.id===next.id);if(index<0)notesData.push(next);else notesData[index]=next;
                 // 同一份 DOM 的緊湊 HTML 可重用，避免每次鍵入重新解析大圖。
                 htmlCache.set(next,{source:next.text,text:packedText});updated=true;
+                rememberPackedText(next.text,packedText);if(next.text!==packedText)rememberPackedText(packedText,packedText);   // (read back after the save: not parsed again)
             }
             editingNoteId=next.id;draft.id=next.id;
-            editSession.seen={note:contentFields(packNote(notesData.find(n=>n.id===next.id)||next)),shown};draft.seen=editSession.seen;
+            const kept=contentFields(packNote(notesData.find(n=>n.id===next.id)||next));
+            editSession.seen={note:kept,shown,...(joined&&!sameShape(kept,shown)?{apart:true}:{})};draft.seen=editSession.seen;
             editorPending=false;
             if (!automatic) recordHistory();
             if(updated||!automatic)queueSave(automatic?null:100);
@@ -8758,7 +8887,8 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             const closedId=draft?.id||editingNoteId||editSession?.id;
             // After everything around the closing editor is done (題目暫存區 waits for this).
             if(closedId)setTimeout(()=>window.dispatchEvent(new CustomEvent('note-editor-closed',{detail:{id:closedId}})),0);
-            clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;touch();
+            clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;notePieces.close();touch();
+            if(listBehind){listBehind=false;setTimeout(()=>{if(!editSession)refreshUi();},0);}
         }
         /* The note was only opened behind the curtain (標記 in 看大圖) and nothing was done: close it without saving. */
         function leaveUnchanged(){if(editSession&&!noteImageEditor.isOpen())finishSession();}
@@ -8843,6 +8973,13 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
         function refreshUi() {
             try{const folds=noteFolds.readingState();updateCategoryUi();filterNotes({background:true});noteFolds.reopen(folds);updateHistoryBadge();updatePreviewModeUi();viewError='';}
             catch(e){viewError='雲端資料已讀取，但畫面更新未完成。內容仍保留，可先下載備份再重整。';console.error('筆記畫面更新失敗：',e.name);}
+        }
+        /* After a save of this device. While the editor is open, the page behind it cannot be seen, and drawing a long note there again
+           after every save held the keys up for 0.1–0.2 s. It is drawn when the editor closes (filterNotes / finishSession). */
+        let listBehind=false;
+        function refreshAfterSave() {
+            if(!editSession||!$('noteModal').classList.contains('active')||noteImageEditor.isOpen()){refreshUi();return;}
+            listBehind=true;viewError='';updateHistoryBadge();
         }
         async function protectUpgradeSnapshot() {
             if(!upgradePending)return null;
@@ -8939,7 +9076,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
             workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
             base=sent.map(settled);baseHead=savedHead;ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
             cloudVerified=!dirty;cloudCount=countNotes(base);lastSaveMs=performance.now()-started;
-            await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
+            await nextTask();normalizeLoadedData(workspace);await nextTask();refreshAfterSave();touch();
             yieldingSince=0;if(turnAsked){turnAsked=false;void chunkCloud.endTurn().catch(()=>{});}
             scheduleStrayCheck();
         }
@@ -9106,7 +9243,7 @@ function createNoteChunkCloud(options){return createNoteDriveCloud(options);}
                 const range=document.createRange();range.selectNodeContents($('modal-text'));range.collapse(false);setInlineImageRange(range);
                 if(savedDraft.imageEditor){const recovered=unpackImageDraft(savedDraft.imageEditor);const target=recovered.gallery!=null?{gallery:recovered.gallery}:{image:$('modal-text').querySelectorAll('img[data-inline-image="1"]')[recovered.imageIndex]};if(target.image||target.gallery!=null)await noteImageEditor.open(target,recovered);}
                 showPreviewModeToast('已還原上次尚未關閉的筆記草稿。');
-            }finally{restoring=false;changed();}
+            }finally{restoring=false;if(editSession)notePieces.open();changed();}
         }
         async function start() {
             installUi();initialized=true;

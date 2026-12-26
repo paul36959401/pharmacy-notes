@@ -48,7 +48,7 @@
             return found;
         }
         function packImages(clone, original = null) {
-            const originals=original?.querySelectorAll('img');
+            const originals=original?.querySelectorAll?original.querySelectorAll('img'):original;   // an element, or its pictures
             clone.querySelectorAll('img').forEach((img,index)=>{
                 const real=originals?.[index] || img;
                 let cache=imageCache.get(real); if (!cache) { cache={}; imageCache.set(real,cache); }
@@ -76,6 +76,7 @@
         const packedTextCache=new Map();let packedTextSize=0;
         function rememberPackedText(source,text){
             if(source.length>2*1024*1024)return;
+            if(packedTextCache.has(source)){packedTextSize-=source.length+packedTextCache.get(source).length;packedTextCache.delete(source);}
             packedTextCache.set(source,text);packedTextSize+=source.length+text.length;
             while(packedTextCache.size>8000||packedTextSize>48*1024*1024){const key=packedTextCache.keys().next().value;packedTextSize-=key.length+packedTextCache.get(key).length;packedTextCache.delete(key);}
         }
@@ -538,11 +539,12 @@
             if(!db)writeTail();else tailTimer=setTimeout(writeTail,1500);
             void persist();status();
         }
-        function capture() {
+        /* quick = one of the timers while typing: only the parts of the note that were changed are cleaned again (35-note-pieces.js). */
+        function capture(quick=false) {
             clearTimeout(captureTimer);captureTimer=null;firstCaptureAt=0;
             if (restoring || !editSession || !$('noteModal').classList.contains('active')) return;
             const imageDraft=noteImageEditor.exportDraft?.();capturePending=false;
-            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,seen:editSession.seen||null,imageEditor:packImageDraft(imageDraft)};
+            const next={id:editingNoteId||editSession.id,isNew:editSession.isNew,title:$('note-title-input').value,text:quick?notePieces.quick():serializeEditorContent({prepare:false,packAssets:true}),images:currentPastedImages.map(src=>src.startsWith('data:')?asset(src):src),galleryImageEdits:Object.fromEntries(Object.entries(noteImageEditor.galleryData()).map(([k,v])=>[k,typeof v==='string'&&v.startsWith(tokenPrefix)?v:asset(JSON.stringify(v))])),categoryIds:[...pendingCategoryIds],createdAt:editSession.createdAt,original:editSession.original?packNote(editSession.original):null,seen:editSession.seen||null,imageEditor:packImageDraft(imageDraft)};
             if(sameShape(next,draft)){status();return;}draft=next;
             touch();
         }
@@ -552,8 +554,8 @@
             if (!initialized || restoring || !editSession) return;
             editorPending=true;capturePending=true;clearTimeout(tailTimer);tailTimer=null;status();
             const now=Date.now();if(!firstCaptureAt)firstCaptureAt=now;if(!firstCheckpointAt)firstCheckpointAt=now;
-            clearTimeout(captureTimer);captureTimer=setTimeout(capture,Math.max(0,Math.min(180,1000-(now-firstCaptureAt))));
-            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(checkpoint,Math.max(0,Math.min(1200,8000-(now-firstCheckpointAt))));
+            clearTimeout(captureTimer);captureTimer=setTimeout(()=>capture(true),Math.max(0,Math.min(180,1000-(now-firstCaptureAt))));
+            clearTimeout(checkpointTimer);checkpointTimer=setTimeout(()=>checkpoint(true),Math.max(0,Math.min(1200,8000-(now-firstCheckpointAt))));
         }
         function begin() {
             if (restoring) return;
@@ -562,26 +564,34 @@
             editSession={id:editingNoteId||('note-'+uid()),isNew:!original,createdAt:original?.createdAt||new Date().toISOString(),original:original?{...original}:null,historyRecorded:false};
             capture();
             if(original&&draft){editSession.seen={note:contentFields(packNote(original)),shown:contentFields({...draft,title:cleanNoteTitle(draft.title)})};draft.seen=editSession.seen;}
+            if(draft)notePieces.open(draft.text);
         }
-        function checkpoint() {
+        function checkpoint(quick=false) {
             clearTimeout(checkpointTimer);checkpointTimer=null;firstCheckpointAt=0;
             if (!editSession || restoring || !$('noteModal').classList.contains('active') || noteImageEditor.isOpen()) return;
-            saveCurrent({automatic:true,close:false});
+            saveCurrent({automatic:true,close:false,quick});
         }
         const contentFields=n=>({title:n.title||'',text:n.text||'',images:n.images||[],galleryImageEdits:n.galleryImageEdits||{},categoryIds:n.categoryIds||[]});
         /* The open note was changed on another device and merged in while the editor still shows this device's
-           text. Join both instead of writing the editor's text over the other device's lines. */
+           text. Join both instead of writing the editor's text over the other device's lines.
+           seen = {note: the stored note at the last save, shown: the editor's text then, apart: the stored note has lines of another
+           device that the editor does not show}. While they are apart EVERY save has to join: before v74 only the first one did,
+           and the next save (or 完成) took the other device's lines out again. */
         function joinOutsideChange(existing,next){
             const seen=editSession.seen;if(!existing||!seen)return null;
-            const stored=contentFields(packNote(existing));if(sameShape(stored,seen.note))return null;
+            const stored=contentFields(packNote(existing));if(!seen.apart&&sameShape(stored,seen.note))return null;
             const joined=noteMerge.notes(seen.shown,contentFields(packNote(next)),stored);
             if(joined.clash){noteRecovery.keepOther(existing);noteCloudNews.clash(1);}
             return joined.note;
         }
-        function saveCurrent({automatic=false,close=true}={}) {
+        /* Other words, formatting or title: certainly a change. (sameNote() looks at the pictures of both versions one by one, about 60 ms
+           for a long note, and is only needed when nothing but the pictures' data looks different.) */
+        const withoutPictures=text=>(text||'').replace(/<img\b[^>]*>/g,'<img>');
+        const plainlyDifferent=(a,b)=>(a.title||'')!==(b.title||'')||withoutPictures(a.text)!==withoutPictures(b.text);
+        function saveCurrent({automatic=false,close=true,quick=false}={}) {
             if (noteImageEditor.isOpen()) return;
             if (!editSession) begin();
-            capture();if(!draft)return;
+            capture(quick);if(!draft)return;
             const text=unpackHtml(draft.text),title=cleanNoteTitle(draft.title),existing=notesData.find(n=>n.id===draft.id);
             const empty=!title&&!$('modal-text').textContent.trim()&&!currentPastedImages.length&&(!text||text==='<br>'||text==='<div><br></div>');
             if (empty&&!existing) {editorPending=false;status();if(!automatic)alert('請至少輸入文字或附上一張圖片！');return;}
@@ -598,14 +608,17 @@
             }
             const comparison=n=>[n?.title||'',n?.text||'',n?.images||[],n?.galleryImageEdits||{},n?.categoryIds||[]];
             let updated=false;
-            if(!existing||(!sameShape(comparison(existing),comparison(next))&&!sameNote(packNote(existing),packNote(next)))){
+            const changedNote=()=>{const a=packNote(existing),b=packNote(next);return plainlyDifferent(a,b)||!sameNote(a,b);};
+            if(!existing||(!sameShape(comparison(existing),comparison(next))&&changedNote())){
                 if(existing)noteRecovery.beforeEdit(existing,editSession);
                 next.updatedAt=now;const index=notesData.findIndex(n=>n.id===next.id);if(index<0)notesData.push(next);else notesData[index]=next;
                 // 同一份 DOM 的緊湊 HTML 可重用，避免每次鍵入重新解析大圖。
                 htmlCache.set(next,{source:next.text,text:packedText});updated=true;
+                rememberPackedText(next.text,packedText);if(next.text!==packedText)rememberPackedText(packedText,packedText);   // (read back after the save: not parsed again)
             }
             editingNoteId=next.id;draft.id=next.id;
-            editSession.seen={note:contentFields(packNote(notesData.find(n=>n.id===next.id)||next)),shown};draft.seen=editSession.seen;
+            const kept=contentFields(packNote(notesData.find(n=>n.id===next.id)||next));
+            editSession.seen={note:kept,shown,...(joined&&!sameShape(kept,shown)?{apart:true}:{})};draft.seen=editSession.seen;
             editorPending=false;
             if (!automatic) recordHistory();
             if(updated||!automatic)queueSave(automatic?null:100);
@@ -623,7 +636,8 @@
             const closedId=draft?.id||editingNoteId||editSession?.id;
             // After everything around the closing editor is done (題目暫存區 waits for this).
             if(closedId)setTimeout(()=>window.dispatchEvent(new CustomEvent('note-editor-closed',{detail:{id:closedId}})),0);
-            clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;touch();
+            clearTimeout(captureTimer);clearTimeout(checkpointTimer);firstCaptureAt=firstCheckpointAt=0;draft=null;editSession=null;editorPending=capturePending=false;notePieces.close();touch();
+            if(listBehind){listBehind=false;setTimeout(()=>{if(!editSession)refreshUi();},0);}
         }
         /* The note was only opened behind the curtain (標記 in 看大圖) and nothing was done: close it without saving. */
         function leaveUnchanged(){if(editSession&&!noteImageEditor.isOpen())finishSession();}
@@ -708,6 +722,13 @@
         function refreshUi() {
             try{const folds=noteFolds.readingState();updateCategoryUi();filterNotes({background:true});noteFolds.reopen(folds);updateHistoryBadge();updatePreviewModeUi();viewError='';}
             catch(e){viewError='雲端資料已讀取，但畫面更新未完成。內容仍保留，可先下載備份再重整。';console.error('筆記畫面更新失敗：',e.name);}
+        }
+        /* After a save of this device. While the editor is open, the page behind it cannot be seen, and drawing a long note there again
+           after every save held the keys up for 0.1–0.2 s. It is drawn when the editor closes (filterNotes / finishSession). */
+        let listBehind=false;
+        function refreshAfterSave() {
+            if(!editSession||!$('noteModal').classList.contains('active')||noteImageEditor.isOpen()){refreshUi();return;}
+            listBehind=true;viewError='';updateHistoryBadge();
         }
         async function protectUpgradeSnapshot() {
             if(!upgradePending)return null;
@@ -804,7 +825,7 @@
             workspace=workspace.map(n=>same(n,sentMap.get(n.id))?settled(n):n);
             base=sent.map(settled);baseHead=savedHead;ackSeq=sentSeq;dirty=seq!==sentSeq;lastCloudAt=new Date().toISOString();firstDirtyAt=dirty?Date.now():0;
             cloudVerified=!dirty;cloudCount=countNotes(base);lastSaveMs=performance.now()-started;
-            await nextTask();normalizeLoadedData(workspace);await nextTask();refreshUi();touch();
+            await nextTask();normalizeLoadedData(workspace);await nextTask();refreshAfterSave();touch();
             yieldingSince=0;if(turnAsked){turnAsked=false;void chunkCloud.endTurn().catch(()=>{});}
             scheduleStrayCheck();
         }
@@ -971,7 +992,7 @@
                 const range=document.createRange();range.selectNodeContents($('modal-text'));range.collapse(false);setInlineImageRange(range);
                 if(savedDraft.imageEditor){const recovered=unpackImageDraft(savedDraft.imageEditor);const target=recovered.gallery!=null?{gallery:recovered.gallery}:{image:$('modal-text').querySelectorAll('img[data-inline-image="1"]')[recovered.imageIndex]};if(target.image||target.gallery!=null)await noteImageEditor.open(target,recovered);}
                 showPreviewModeToast('已還原上次尚未關閉的筆記草稿。');
-            }finally{restoring=false;changed();}
+            }finally{restoring=false;if(editSession)notePieces.open();changed();}
         }
         async function start() {
             installUi();initialized=true;

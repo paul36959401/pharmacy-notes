@@ -2,7 +2,8 @@
 
 - Static site on GitHub Pages (paul36959401/pharmacy-notes). Notes live in the owner's Google Drive.
 - Edit `src/app/*.js`, then `node tools/build.mjs` (builds `js/app.js`). Test: `node test/e2e.mjs` (all must PASS).
-  Typing smoothness: `node test/typing-profile.mjs` (key echo max should stay under ~50 ms). One test snippet only:
+  Typing smoothness: `node test/typing-profile.mjs` (key echo max should stay under ~50 ms) and, for his long notes, `node test/typing-long.mjs` (also with
+  `IME=1`; must show no long tasks). One test snippet only:
   `node test/harness.mjs /tmp/snippet.js` (body of an async function with `page`, `check`; already signed in).
 - Release: `tools/release.sh "message"` bumps the version (`pages-vN`), copies to the repo and pushes.
 - 購物紀錄 (the owner's shopping records) is `shopping.html` + `js/shopping.js` + `css/shopping.css`, in the same
@@ -68,6 +69,13 @@
 - 「↩ 回 87」 (`src/app/71-return-point.js`, `#dock-return`, v60): places in the whole list (note ids), fed by `noteBrowse` (`shown`, `flipped`);
   a jump = more than one page at once, a filter, or a hold over 5+ pages; a place he only passed (< 4 s) does not count. It stands outside
   the bar (phone: free end of the page row; no room: above the right end), so no other button ever moves. The lower side button uses it too.
+- Typing in long notes (v74, `src/app/35-note-pieces.js`; 生物藥劑 153 = 60 000 characters, 410 摺疊區, 82 pictures): nothing that runs while he types may go through the whole note.
+  The two timers in 60-persistence.js (`changed()`: draft 0.18 s, automatic save 1.2 s) call `capture(true)` → `notePieces.quick()`: every part keeps its cleaned text, only changed parts are cleaned
+  again. Everything else (closing, 完成, leaving the page, `flush`) uses `serializeEditorContent()`, the exact way. Both go through `cleanEditorCopy()`: a new cleaning step belongs there and may look only at
+  an element and what is inside it, never at its neighbours. Parts and exact way are compared once per opening; if they differ, that note uses the exact way. `refreshAfterSave()`: the page behind the open editor
+  is drawn when the editor closes, not after every save. NEVER use `content-visibility` in the editor: faster for 注音, but Chrome then loses text (Ctrl+A Ctrl+X, Backspace beside a table).
+  `editSession.seen.apart` = another device's lines are in the stored note but not in the editor: every save has to join them (before v74 the second save took them out again).
+  Test: `node test/harness.mjs test/typing-pieces.js` (all must PASS; random edits, two devices in one note).
 - Long notes (`src/app/72-long-notes.js`, v64; he has notes of 20 000–70 000 characters, 30–60 screens): test every change with such a note.
   目錄 (`#dock-outline`, outside the bar on the left; `#note-outline`): `collect()` reads the headings from the rendered note (h1–h6, larger bold lines, lines all in
   bold that are not list items, `summary`; nothing from closed folds or tables). 記住看到哪裡: `leave()` before another note is shown, `resume()` instead of going to
