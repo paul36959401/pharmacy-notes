@@ -18,6 +18,8 @@ await page.evaluate(async () => {   // the ways his own notes write questions (�
     add('figure', '', '<div>63. 〔115-1〕下圖結構中 R1 為何種取代基？ (A)甲 (B)乙 (C)丙 (D)丁 → 答案 (B)</div><div>' + dot('題目圖') + '</div><div>圖後面的說明</div><div>' + dot('詳解圖') + '</div><div><br></div><div>64. 〔109-2〕下列何者為膽酸結合劑？ (A) (B) (C) (D) → 答案 (A)</div><div>' + dot('選項甲') + dot('選項乙') + '</div><div>65. 〔109-1〕下列何者用於治療高血脂？ (A)甲 (B)乙 (C)丙 (D)丁 → 答案 (C)</div><div>' + dot('詳解圖') + '</div>');
     const talk = Array.from({length: 12}, (_, i) => '<li>第 ' + i + ' 個重點：這裡是一段講解機轉的文字，說明病毒怎麼複製。</li>').join('');
     add('lecture', '抗病毒藥', '<ul>' + talk + '</ul><div>〔108-2 藥理藥化〕敘述何者錯誤？ (A) 毒性 (B) 潛伏期 (C) 釋放 (D) 預防 → (B)</div><ul>' + talk + '</ul>');
+    const three = '<ul>' + talk + '</ul>' + [1, 2, 3].map(i => '<div>〔11' + i + '-1 藥理〕第 ' + i + ' 題，下列何者正確？ (A) 甲 (B) 乙 (C) 丙 (D) 丁 → 答案 (B)</div><div>詳解' + i + '</div>').join('');
+    add('plain', '抗癌藥', three); add('named', '抗癌藥-題目', three); add('named2', '抗癌藥題庫', three);
     add('sum', '', '<div>(108-2)</div><div>(A)果膠的黏滯度隨半乳糖醛酸增加</div><div>(B)阿拉伯膠可溶於 60% 以下的<b>乙醇</b></div><div>(C)梧桐膠溶解度最低</div><div>(D)西黃耆膠最耐酸</div>');
     add('folded', '第1回 講義', '<div>' + '講解。'.repeat(20) + '</div><details><summary>原題｜101-1 第 78 題</summary><div><div>速率常數的單位是？</div><div>(A) 1/time</div><div>(B) time</div><div>(C) conc</div><div>(D) 無</div><details><summary>看答案</summary><div>官方答案：<b>A</b></div></details></div></details>');
     let long = '<div>抗原蟲（200 題）</div>'; for (let i = 1; i <= 200; i++) long += '<div><span>' + i + '. 〔1' + (i % 15 + 10) + '-1 藥理〕第 ' + i + ' 個問題，下列何者正確？ (A)<u>甲' + i + '</u> (B)乙 (C)丙 (D)丁 → 答案 (' + 'ABCD'[i % 4] + ')</span></div>' + (i % 3 ? '<ul>' + ('<li>詳解' + i + '：<b>因為</b>這樣所以那樣，這是一段比較長的說明文字，會把答案講出來。</li>').repeat(5) + '</ul>' : '') + '<div><br></div>';
@@ -56,6 +58,8 @@ await go('mark'); v = await view(); check(v.pills === 1 && (await look('div span
 await go('said'); v = await view(); check(v.pills === 1 && /\(B\) Neostigmine/.test(v.words) && /\(D\) Atropine/.test(v.words) && !/青光眼|刺激腸道|agonist|散瞳/.test(v.words), 'his remarks 「=> …」 behind the options', JSON.stringify(v));
 await go('figure'); check(JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#note-list .note-text img')].filter(i => i.getClientRects().length).map(i => i.alt))) === '["題目圖","選項甲","選項乙"]' && !/說明/.test((await view()).words), 'the picture that belongs to a question stays, pictures of the explanation go');
 for (const [id, why] of [['none', 'a question without any answer'], ['lecture', 'a lecture note with a question in it'], ['sum', 'a summary with (A)–(D)'], ['folded', 'answers in a 摺疊區 already']]) {await go(id); v = await view(); check(!v.pills, why + ': nothing is changed', JSON.stringify(v));}
+
+await go('plain'); check(!(await view()).pills, 'a summary with three questions at its end: not covered …'); for (const id of ['named', 'named2']) {await go(id); v = await view(); check(v.pills === 3 && !/詳解\d/.test(v.words) && /第 11 個重點/.test(v.words), '… until its title says 題目／題庫 (his way to choose, 使用說明書)', JSON.stringify(v));}
 
 /* ---------- the note itself ---------- */
 await go('bank'); await page.locator('#note-list .note-text p', {hasText: '4. 〔93-1'}).dblclick({position: {x: 200, y: 40}}); await page.waitForTimeout(500);
