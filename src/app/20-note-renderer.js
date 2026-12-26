@@ -13,6 +13,7 @@
         if (!list || list.dataset.interactionsBound === '1') return;
 
         list.dataset.interactionsBound = '1';
+        noteAnswers.start();
 
         list.addEventListener('click', async event => {
             const internalLink = internalNoteLinkFromElement(event.target);
@@ -46,7 +47,7 @@
 
         // Double click (or two quick taps) on a note = edit it, right at the words that were clicked.
         const editAt = (target, x, y) => {
-            if (isPreviewMode) return false;
+            if (isPreviewMode || noteAnswers.justPressed()) return false;
 
             if (
                 target.closest(
@@ -216,6 +217,7 @@
                 </div>
             `;
 
+            noteAnswers.cover(item);
             noteLong.prepare(item, String(note.id));
             notePersistence.prepareRenderedImages(item);
             noteSearchViewport.add(update, note, item);

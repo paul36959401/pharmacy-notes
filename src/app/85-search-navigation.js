@@ -100,6 +100,7 @@ const noteSearchNavigation = (() => {
             for (let child = node.firstChild; child; child = child.nextSibling) {
                 if (child.nodeType === 3) {if (child.data) run.push(child); continue;}
                 if (child.nodeType !== 1) continue;
+                if (child.matches('.note-answer-pill')) continue;   // 遮答案: not a part of the text
                 if (child.matches(SKIP)) {flush(); continue;}
                 const breaks = !INLINE.has(child.localName) || child.matches(ATOMIC);
                 if (breaks) flush();
@@ -222,8 +223,8 @@ const noteSearchNavigation = (() => {
             if (target) { target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}); }
         } finally { busy = false; update(); }
     }
-    // Inside a 摺疊區: open it (and the ones around it) so the word can be seen.
-    function openAround(target) {for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;}
+    // Inside a 摺疊區 (or under a covered answer): open it (and the ones around it) so the word can be seen.
+    function openAround(target) {noteAnswers.reveal(target); for (let fold = target?.parentElement?.closest('.note-text details'); fold; fold = fold.parentElement.closest('.note-text details')) if (!fold.querySelector(':scope > summary')?.contains(target)) fold.open = true;}
     /* From the list of results (85-search-results.js), at once and without a ride through the note: `hit` = the number of the word in the note,
        'picture' = the first picture with the word on it, null = the beginning of the note. */
     function goTo(id, hit = null) {

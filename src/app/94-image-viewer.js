@@ -47,7 +47,7 @@ const noteImageViewer=(()=>{
     const PICTURES='.note-text img.inline-note-image, .note-text .inline-note-image img, .note-text img[data-cloud-asset], .note-text img[data-cloud-original], .note-image-frame[data-view-src]';
     function around(image){
         const item=image?.closest?.('.note-item[data-id]');if(!item)return [];
-        const shown=[...item.querySelectorAll(PICTURES)].filter((node,i,all)=>all.indexOf(node)===i&&!node.closest('details:not([open])'));return shown.includes(image)?shown:[image];
+        const shown=[...item.querySelectorAll(PICTURES)].filter((node,i,all)=>all.indexOf(node)===i&&!node.closest('details:not([open]),[data-answer-tucked]'));return shown.includes(image)?shown:[image];
     }
     function step(by){
         const s=active;if(!s||s.list.length<2)return;const next=s.list[(s.index+by+s.list.length)%s.list.length];if(!next?.isConnected)return;

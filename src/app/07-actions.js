@@ -10,7 +10,7 @@
 const noteActions = (() => {
     'use strict';
     const EVENTS = ['click', 'mousedown', 'input', 'change', 'keydown'];
-    const OBJECTS = {noteImageEditor: () => noteImageEditor};
+    const OBJECTS = {noteImageEditor: () => noteImageEditor, noteAnswers: () => noteAnswers};
     const bound = new WeakMap(), cache = new Map();
     const resolve = name => {
         if (!cache.has(name)) {

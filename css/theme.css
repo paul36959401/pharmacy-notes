@@ -81,7 +81,7 @@ html[data-theme="dark"] ::selection {
   body .note-toolbar {
     width: 100%;
     box-sizing: border-box;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(9, minmax(0, 1fr));
     gap: 2px;
     padding: 3px;
   }
@@ -1465,3 +1465,21 @@ html.note-quick-mark #noteModal {opacity: 0 !important; pointer-events: none; tr
   .search-result .search-result-head {font-size: 16px;}
 }
 @media print {#search-results {display: none !important;}}
+
+/* ---------- 遮答案 (v71, 73-answer-cover.js): 整則都是題目的筆記，答案變成馬賽克，詳解先收起來 ---------- */
+#note-list [data-answer-tucked] {display: none !important;}
+#note-list [data-answer-plain] {color: inherit !important; background: none !important; font-weight: inherit !important; text-decoration: none !important; border-color: transparent !important;}
+.note-answer-pill {
+  display: inline-flex; align-items: center; gap: 5px; margin: -5px -3px; padding: 5px 3px; border: 0; background: none; color: #5b7a6a; font: 400 13px/1 system-ui, sans-serif; vertical-align: middle; cursor: pointer;
+  -webkit-user-select: none; user-select: none; touch-action: manipulation;
+}
+.note-answer-pill::before {
+  content: ""; width: 54px; height: 20px; border-radius: 5px; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  background: conic-gradient(#a9cbbb 25%, #dcebe4 0 50%, #bcd8cb 0 75%, #cfe3da 0) 0 0 / 12px 10px;
+}
+.note-answer-pill::after {content: attr(data-more);}
+.note-answer-pill:hover::before {box-shadow: 0 0 0 2px #7fb59c;}
+.note-answer-pill:focus-visible {outline: 2px solid #248779; outline-offset: -2px; border-radius: 7px;}
+.note-answer-pill[aria-expanded="true"]::before {width: 12px; height: 10px; border-radius: 3px; opacity: .8;}
+.note-answer-pill[aria-expanded="true"]::after {content: none;}
+@media (max-width: 650px) {.note-answer-pill {margin: -9px -4px; padding: 9px 4px;} .note-answer-pill::before {width: 60px; height: 22px;}}

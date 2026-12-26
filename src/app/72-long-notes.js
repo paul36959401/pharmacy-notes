@@ -69,7 +69,7 @@ const noteLong = (() => {
     function resume() {
         const id = noteBrowse.single(), place = known(id), text = place && !searching() && !randomDrawState.active && textOf(id);
         if (!text) return false;
-        const node = find(text, place);
+        const node = noteAnswers.standIn(find(text, place));
         for (let fold = node.closest('details'); fold && text.contains(fold); fold = fold.parentElement.closest('details')) fold.open = true;
         const go = () => {
             const r = node.getBoundingClientRect(), off = place.h > 0 && r.height ? place.y * Math.min(1, r.height / place.h) : place.y;
@@ -95,7 +95,7 @@ const noteLong = (() => {
         const parts = [], small = innerWidth <= 650, letters = small ? 20 : 42;
         (function split(box) {
             for (const el of box.children) {
-                if (!el.matches(BLOCK)) continue;
+                if (!el.matches(BLOCK) || el.hasAttribute('data-answer-tucked')) continue;
                 if (el.matches('div,ul,ol,li,details[open]') && !el.matches('.note-table-block') && el.textContent.length > 900) split(el);
                 else if (!el.parentElement.matches('details') || el.localName !== 'summary') parts.push(el);
             }
@@ -138,7 +138,7 @@ const noteLong = (() => {
     function collect(text) {
         const lines = [], weight = new Map();
         for (const el of text.querySelectorAll(LINE)) {
-            if (el.closest('table') || el.closest('[data-note-math]')) continue;
+            if (el.closest('table, [data-note-math], [data-answer-tucked]')) continue;
             const fold = el.closest('details:not([open])'); if (fold && !(el.localName === 'summary' && el.parentElement === fold && !fold.parentElement.closest('details:not([open])'))) continue;
             const {words, carriers} = firstLine(el); if (!words) continue;
             const styles = carriers.map(([node]) => getComputedStyle(node)), sizes = styles.map(s => Math.round(parseFloat(s.fontSize) * 2) / 2), size = Math.min(...sizes);

@@ -251,6 +251,7 @@ const noteOpenAt = (() => {
         noteLong.finish(); noteAppearance.showTopBar();
         const top = savedNoteStickyTopInset(), bottom = innerHeight - noteBrowse.bottomInset(); if (item.getBoundingClientRect().height < bottom - top) return false;
         const found = locate(text, spot); if (!found) return false;
+        noteAnswers.reveal(found[0]);
         for (let fold = found[0].parentElement.closest('details'); fold && text.contains(fold); fold = fold.parentElement.closest('details')) if (!fold.querySelector(':scope > summary')?.contains(found[0])) fold.open = true;
         const range = document.createRange(), session = ++savedNoteFocusSession; range.setStart(...found); range.collapse(true);
         const settle = (first = false) => {   // (first: the editor's window is still there, it is taken away right after this)

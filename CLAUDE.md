@@ -80,6 +80,11 @@
 - Top row (v65): 科目 | 搜尋 | tools | 說明書 vNN | ⚙ in ONE row from 880 px on. `header.drive-workspace` has height 0 and lies over `.top-bar` (both sticky at the top); it must stay OUTSIDE
   `.container`, which is `inert` during an import while the panel still has to work. 設定 = `<details id="drive-tools">`, a panel hanging from the gear (`setupPanel` in 98-appearance.js).
   Buttons are pale green or white with green text, windows' titles `.modal-heading`; no blue or violet (the test looks at every window). Tags in windows: `categoryTint()`, pale, one line each.
+- 遮答案 (v71, `src/app/73-answer-cover.js`, `#btn-cover-answers` in the top row; 「一鍵把全是題目的筆記，答案都暫時碼掉」): only the screen, never the note. `flow()` = the note as lines of text + where every node stands, `questionsOf()` =
+  (A)(B)(C)… in order with a question in front, `isQuestions()` = which notes (checked with his notes 12/2026: 藥理藥化 357 = 199/199, 358 = 185/185 questions; notes that mix lecture and questions, e.g. 355 抗病毒藥, stay as they are:
+  he asked for notes made of questions). Covered: the letter (mosaic `.note-answer-pill`), everything up to the next question or 「…（21 題）」 heading (`data-answer-tucked`), marks on the options (`data-answer-plain`), 「=> …」 remarks; a picture right
+  behind the answer stays when the question speaks of a 圖 or the options are empty. `noteSafeContent` drops these attributes, so nothing can get into a note. Whatever jumps into a note must call `noteAnswers.reveal(node)` (search, back from the editor) or
+  `standIn(node)` (places). sessionStorage `nd-answers-covered` (暫時 = until the site is closed). Test: `node test/harness.mjs test/answer-cover.js` (all must PASS).
 - 下載五科完整備份 (v65, `src/app/99-full-backup.js`): ZIP written in the browser: readable `<subject>.html`, `img/<checksum>.<ext>`, `data/<book>.json` (packed records + picture descriptors). Pictures come through
   `noteDriveCloud.plainFile` (nothing extra is cached), are put back with `decodeFrom` (every checksum checked). Import = the usual `#drive-file`, which takes the open subject out of the ZIP.
 - Old version files go by themselves (v65, `quietTidy` in 99-backups.js): one file after the other, never while he types or saves, once a week per subject; `versionPlan` keeps 7 days + 200 + one a month.

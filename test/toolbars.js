@@ -10,7 +10,7 @@ await page.selectOption('#note-page-size', '1'); await rest(300); const total = 
 /* ---------- looks ---------- */
 await page.setViewportSize({width: 1120, height: 800}); await go(3); await rest(300);
 const top = await off();
-check(top.map(t => t[0]).join() === 'fab-add,btn-category-overview,btn-filter-star,btn-random-draw,fab-preview-toggle,fab-sort-move,fab-history,sync-status', 'top row: new | find | look and tidy up | cloud', top.map(t => t[0]).join());
+check(top.map(t => t[0]).join() === 'fab-add,btn-category-overview,btn-filter-star,btn-random-draw,btn-cover-answers,fab-preview-toggle,fab-sort-move,fab-history,sync-status', 'top row: new | find | look and tidy up | cloud', top.map(t => t[0]).join());
 check(new Set(top.slice(0, 7).map(t => t[1])).size === 1, 'top row: one colour while nothing is switched on', JSON.stringify(top.map(t => t[1])));
 await page.click('#btn-filter-star'); await rest(300); const star = (await off()).find(t => t[0] === 'btn-filter-star')[1]; await page.click('#btn-filter-star'); await rest(300);
 check(star !== top[2][1], 'top row: the star gets its colour when it is on');

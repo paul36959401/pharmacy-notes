@@ -153,7 +153,7 @@
         } catch (error) {}
     }
 
-    function showPreviewModeToast(message) {
+    function showPreviewModeToast(message, ms = 1200) {
         const toast = document.getElementById('preview-mode-toast');
         if (!toast) return;
 
@@ -163,7 +163,7 @@
         if (previewToastTimer) clearTimeout(previewToastTimer);
         previewToastTimer = setTimeout(() => {
             toast.classList.remove('active');
-        }, 1200);
+        }, ms);
     }
 
     function resetEditingFiltersForPreview() {
